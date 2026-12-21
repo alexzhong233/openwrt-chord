@@ -1,0 +1,19 @@
+[package]
+name = "chord-helper"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Lightweight YAML AST compiler and transparent DNS tap/collector for OpenWrt Chord"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "sync", "io-util", "signal"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

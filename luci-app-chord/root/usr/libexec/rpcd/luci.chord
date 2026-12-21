@@ -1,0 +1,1641 @@
+#!/usr/bin/env ucode
+// SPDX-License-Identifier: MIT
+//
+// rpcd backend for luci-app-chord (ubus object: luci.chord).
+//
+// Implemented methods:
+//   status, service_action, list_profiles, get_profile, save_profile,
+//   delete_profile, update_subscription, list_groups, preview_dns,
+//   import_auto_dns, quick_override, dns_logs, dns_stats, dns_devices,
+//   install_ui, update_adblock
+//
+// Safety notes:
+//   - Profile names are validated against ^[A-Za-z0-9._-]+\.yaml$ and any
+//     ".." / path separator is rejected to prevent path traversal.
+//   - Runtime profile compilation stages to /tmp/chord/run/config.yaml.new,
+//     validates with `concord -t -c` (never passing -d), then atomically
+//     renames into place before sending SIGHUP.
+//   - Persistent profile writes use staging files in the same directory and
+//     rename(2); original profile YAML is never modified in place.
+
+'use strict';
+
+import * as fs from 'fs';
+
+const CONCORD = "/usr/bin/concord";
+const HELPER = "/usr/bin/chord-helper";
+const INIT_SCRIPT = "/etc/init.d/chord";
+const PROFILES_DIR = "/etc/chord/profiles";
+const GEO_LIB = "/usr/lib/chord/geo.uc";
+const RESOLV_AUTO = "/tmp/resolv.conf.d/resolv.conf.auto";
+const DEFAULT_RUN_DIR = "/tmp/chord/run";
+const DEFAULT_HOME_DIR = "/tmp/chord/home";
+const DEFAULT_HELPER_API = "127.0.0.1:1058";
+
+/* -------------------------------------------------------------------------
+ * Generic helpers
+ * ------------------------------------------------------------------------- */
+
+function as_str(v) {
+	if (v == null)
+		return "";
+	let t = type(v);
+	if (t == "array" || t == "object")
+		return "";
+	return "" + v;
+}
+
+function as_trim(v) {
+	return trim(as_str(v));
+}
+
+function as_bool(v, def) {
+	if (v == null)
+		return def;
+	if (type(v) == "bool")
+		return v;
+	let s = as_trim(v);
+	if (s == "1" || s == "true" || s == "TRUE" || s == "yes" || s == "YES" || s == "on" || s == "ON")
+		return true;
+	if (s == "0" || s == "false" || s == "FALSE" || s == "no" || s == "NO" || s == "off" || s == "OFF")
+		return false;
+	return def;
+}
+
+function parse_uint(v, def) {
+	let s = as_trim(v);
+	if (s == "")
+		return def;
+	let n = 0;
+	for (let i = 0; i < length(s); i++) {
+		let c = substr(s, i, 1);
+		if (c < "0" || c > "9")
+			return def;
+		n = n * 10 + (ord(c) - 48);
+		if (n > 4294967295)
+			return def;
+	}
+	return n;
+}
+
+function lower_ascii(v) {
+	let s = as_str(v);
+	let out = "";
+	for (let i = 0; i < length(s); i++) {
+		let c = substr(s, i, 1);
+		if (c >= "A" && c <= "Z")
+			out += chr(ord(c) + 32);
+		else
+			out += c;
+	}
+	return out;
+}
+
+function parse_numbers(s) {
+	let out = [];
+	let cur = "";
+	let str = as_str(s);
+	for (let i = 0; i < length(str); i++) {
+		let c = substr(str, i, 1);
+		if (c >= "0" && c <= "9") {
+			cur += c;
+		} else if (cur != "") {
+			out[length(out)] = cur;
+			cur = "";
+		}
+	}
+	if (cur != "")
+		out[length(out)] = cur;
+	return out;
+}
+
+function shquote(v) {
+	let str = as_str(v);
+	let out = "'";
+	for (let i = 0; i < length(str); i++) {
+		let c = substr(str, i, 1);
+		if (c == "'")
+			out += "'\\''";
+		else
+			out += c;
+	}
+	return out + "'";
+}
+
+function run(cmd) {
+	let p = fs.popen(cmd + " 2>&1", "r");
+	if (!p)
+		return { code: 127, output: "" };
+	let out = p.read("all");
+	let rc = p.close();
+	if (out == null)
+		out = "";
+	if (rc == null)
+		rc = 1;
+	return { code: rc, output: out };
+}
+
+function truncate(s, max) {
+	let t = as_str(s);
+	if (max > 0 && length(t) > max)
+		return substr(t, 0, max) + "...";
+	return t;
+}
+
+function parent_dir(path) {
+	let i = rindex(path, "/");
+	if (i <= 0)
+		return "/";
+	return substr(path, 0, i);
+}
+
+function ensure_dir(path) {
+	if (path == "" || path == "/")
+		return true;
+	if (fs.access(path))
+		return true;
+	let parts = split(path, "/");
+	let cur = "";
+	for (let i = 0; i < length(parts); i++) {
+		if (parts[i] == "")
+			continue;
+		cur += "/" + parts[i];
+		if (!fs.access(cur)) {
+			fs.mkdir(cur, 493);
+			if (!fs.access(cur))
+				return false;
+		}
+	}
+	return true;
+}
+
+function parse_json_output(out) {
+	let t = trim(as_str(out));
+	if (t == "")
+		return null;
+	return json(t);
+}
+
+function valid_section_ref(s) {
+	if (s == null)
+		return false;
+	let str = "" + s;
+	let n = length(str);
+	if (n < 1 || n > 64)
+		return false;
+	for (let i = 0; i < n; i++) {
+		let c = substr(str, i, 1);
+		let ok = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") ||
+			(c >= "0" && c <= "9") || c == "_" || c == "-" ||
+			c == "@" || c == "[" || c == "]";
+		if (!ok)
+			return false;
+	}
+	return true;
+}
+
+/* -------------------------------------------------------------------------
+ * UCI access (/etc/config/chord)
+ * ------------------------------------------------------------------------- */
+
+function find_section(sections, name) {
+	for (let i = 0; i < length(sections); i++) {
+		if (sections[i].name == name)
+			return sections[i];
+	}
+	return null;
+}
+
+function is_list_key(key) {
+	if (key == "bypass_cgroup" || key == "direct_dns" || key == "proxy_dns" || key == "preset")
+		return true;
+	let suffixes = ["_list", "_lists", "_domains", "_cgroups", "_macs", "_ips", "_presets"];
+	let n = length(key);
+	for (let i = 0; i < length(suffixes); i++) {
+		let suf = suffixes[i];
+		if (n >= length(suf) && substr(key, n - length(suf)) == suf)
+			return true;
+	}
+	return false;
+}
+
+// Tokenize a uci-show right-hand side into one or more values.
+// Handles UCI's single-quoted output and '\'' escaping.
+function parse_uci_values(rhs) {
+	let vals = [];
+	let cur = null;
+	let i = 0;
+	let n = length(rhs);
+	while (i < n) {
+		let c = substr(rhs, i, 1);
+		if (c == " " || c == "\t") {
+			if (cur != null) {
+				vals[length(vals)] = cur;
+				cur = null;
+			}
+			i++;
+			continue;
+		}
+		if (cur == null)
+			cur = "";
+		if (c == "'") {
+			i++;
+			while (i < n) {
+				let d = substr(rhs, i, 1);
+				i++;
+				if (d == "'")
+					break;
+				cur += d;
+			}
+		} else if (c == "\\") {
+			i++;
+			if (i < n) {
+				cur += substr(rhs, i, 1);
+				i++;
+			}
+		} else {
+			cur += c;
+			i++;
+		}
+	}
+	if (cur != null)
+		vals[length(vals)] = cur;
+	return vals;
+}
+
+function read_uci_sections() {
+	let sections = [];
+	let r = run("uci -q show chord");
+	let text = as_str(r.output);
+	if (trim(text) == "")
+		return sections;
+	let lines = split(text, "\n");
+	for (let li = 0; li < length(lines); li++) {
+		let line = trim(lines[li]);
+		if (substr(line, 0, 6) != "chord.")
+			continue;
+		let body = substr(line, 6);
+		let eq = index(body, "=");
+		if (eq <= 0)
+			continue;
+		let lhs = substr(body, 0, eq);
+		let rhs = substr(body, eq + 1);
+		let dot = index(lhs, ".");
+		if (dot < 0) {
+			let sec = find_section(sections, lhs);
+			if (sec == null) {
+				sec = { name: lhs, type: "", options: {}, option_order: [] };
+				sections[length(sections)] = sec;
+			}
+			sec.type = rhs;
+			continue;
+		}
+		let secname = substr(lhs, 0, dot);
+		let option = substr(lhs, dot + 1);
+		if (secname == "" || option == "")
+			continue;
+		let sec = find_section(sections, secname);
+		if (sec == null) {
+			sec = { name: secname, type: "", options: {}, option_order: [] };
+			sections[length(sections)] = sec;
+		}
+		let vals = parse_uci_values(rhs);
+		let val;
+		if (vals == null || length(vals) == 0)
+			val = "";
+		else if (is_list_key(option) || length(vals) > 1)
+			val = vals;
+		else
+			val = vals[0];
+		if (sec.options[option] == null)
+			sec.option_order[length(sec.option_order)] = option;
+		sec.options[option] = val;
+	}
+	return sections;
+}
+
+function opt(sec, key, def) {
+	if (sec == null)
+		return def;
+	let v = sec.options[key];
+	if (v == null)
+		return def;
+	if (type(v) == "array")
+		return length(v) > 0 ? v[0] : def;
+	if (v == "")
+		return def;
+	return v;
+}
+
+function opt_list(sec, key) {
+	if (sec == null)
+		return [];
+	let v = sec.options[key];
+	if (v == null)
+		return [];
+	if (type(v) == "array")
+		return v;
+	let s = trim(as_str(v));
+	if (s == "")
+		return [];
+	return split(s, /[ \t]+/);
+}
+
+function copy_value(v) {
+	if (type(v) == "array") {
+		let out = [];
+		for (let i = 0; i < length(v); i++)
+			out[length(out)] = v[i];
+		return out;
+	}
+	return v;
+}
+
+// Export the parsed UCI sections into the JSON shape expected by
+// chord-helper (named sections at top level, overrides in "overrides").
+function export_object(sections) {
+	let out = {};
+	let overrides = [];
+	for (let si = 0; si < length(sections); si++) {
+		let sec = sections[si];
+		let o = {};
+		for (let k = 0; k < length(sec.option_order); k++) {
+			let key = sec.option_order[k];
+			o[key] = copy_value(sec.options[key]);
+		}
+		if (sec.type == "override") {
+			overrides[length(overrides)] = o;
+			continue;
+		}
+		if (substr(sec.name, 0, 1) == "@")
+			continue;
+		out[sec.name] = o;
+	}
+	out["overrides"] = overrides;
+	return out;
+}
+
+function write_json_file(path, obj) {
+	if (!ensure_dir(parent_dir(path)))
+		return false;
+	let data = sprintf("%J", obj);
+	if (data == null)
+		return false;
+	let tmp = path + ".tmp";
+	if (fs.writefile(tmp, data + "\n") == null)
+		return false;
+	fs.chmod(tmp, 384);
+	if (!fs.rename(tmp, path)) {
+		fs.unlink(tmp);
+		return false;
+	}
+	return true;
+}
+
+function write_uci_export(sections, path) {
+	return write_json_file(path, export_object(sections));
+}
+
+function get_run_dir(sections) {
+	let global = find_section(sections, "global");
+	let dir = trim(as_str(opt(global, "run_dir", DEFAULT_RUN_DIR)));
+	if (dir == "")
+		dir = DEFAULT_RUN_DIR;
+	return dir;
+}
+
+function get_home_dir(sections) {
+	let global = find_section(sections, "global");
+	let dir = trim(as_str(opt(global, "home_dir", DEFAULT_HOME_DIR)));
+	if (dir == "")
+		dir = DEFAULT_HOME_DIR;
+	return dir;
+}
+
+/* -------------------------------------------------------------------------
+ * Profiles & safe filename validation
+ * ------------------------------------------------------------------------- */
+
+// Safe profile filename: ^[A-Za-z0-9._-]+\.yaml$ with path traversal rejected.
+function valid_profile_name(name) {
+	if (name == null)
+		return false;
+	let s = "" + name;
+	let n = length(s);
+	if (n <= 5 || n > 128)
+		return false;
+	if (substr(s, n - 5) != ".yaml")
+		return false;
+	if (index(s, "..") >= 0)
+		return false;
+	for (let i = 0; i < n; i++) {
+		let c = substr(s, i, 1);
+		let ok = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") ||
+			(c >= "0" && c <= "9") || c == "." || c == "_" || c == "-";
+		if (!ok)
+			return false;
+	}
+	return true;
+}
+
+function list_profile_names() {
+	let r = run('for f in /etc/chord/profiles/*.yaml; do [ -f "$f" ] && printf "%s\\n" "${f##*/}"; done');
+	let out = trim(as_str(r.output));
+	if (out == "")
+		return [];
+	let lines = split(out, "\n");
+	let names = [];
+	for (let i = 0; i < length(lines); i++) {
+		let name = trim(lines[i]);
+		if (name == "" || index(name, "/") >= 0)
+			continue;
+		names[length(names)] = name;
+	}
+	return names;
+}
+
+function profile_stat(path) {
+	let r = run("stat -c '%s %Y' " + shquote(path));
+	if (r.code != 0)
+		return { size: 0, mtime: 0 };
+	let nums = parse_numbers(r.output);
+	return {
+		size: length(nums) > 0 ? parse_uint(nums[0], 0) : 0,
+		mtime: length(nums) > 1 ? parse_uint(nums[1], 0) : 0
+	};
+}
+
+// Resolve a profile name/path. Empty input selects the UCI configured profile,
+// falling back to the first *.yaml file (mirrors chord.init behavior).
+// Returns { name, path } or null.
+function resolve_profile_for_rpc(sections, requested) {
+	let raw = trim(as_str(requested));
+	let from_config = false;
+	if (raw == "") {
+		let global = find_section(sections, "global");
+		let configured = trim(as_str(opt(global, "profile", "")));
+		if (configured != "") {
+			raw = configured;
+			from_config = true;
+		}
+	}
+
+	if (raw != "") {
+		if (substr(raw, 0, 1) == "/") {
+			if (!from_config)
+				return null;
+			if (index(raw, "..") >= 0 || !fs.access(raw))
+				return null;
+			let base = raw;
+			let slash = rindex(raw, "/");
+			if (slash >= 0)
+				base = substr(raw, slash + 1);
+			return { name: base, path: raw };
+		}
+		let candidate = raw;
+		if (index(candidate, "/") >= 0 || index(candidate, "\\") >= 0 || index(candidate, "..") >= 0)
+			return null;
+		if (substr(candidate, length(candidate) - 5) != ".yaml")
+			candidate += ".yaml";
+		if (!valid_profile_name(candidate))
+			return null;
+		let path = PROFILES_DIR + "/" + candidate;
+		if (!fs.access(path))
+			return null;
+		return { name: candidate, path: path };
+	}
+
+	let names = list_profile_names();
+	if (length(names) == 0)
+		return null;
+	return { name: names[0], path: PROFILES_DIR + "/" + names[0] };
+}
+
+/* -------------------------------------------------------------------------
+ * Process / runtime inspection
+ * ------------------------------------------------------------------------- */
+
+function get_pids(name) {
+	let r = run("pidof " + name);
+	if (r.code != 0)
+		return [];
+	return parse_numbers(r.output);
+}
+
+function proc_rss_kb(pid) {
+	let data = fs.readfile("/proc/" + pid + "/status");
+	if (data == null)
+		return 0;
+	let lines = split(data, "\n");
+	for (let i = 0; i < length(lines); i++) {
+		let line = lines[i];
+		if (substr(line, 0, 6) == "VmRSS:") {
+			let nums = parse_numbers(substr(line, 6));
+			if (length(nums) > 0)
+				return parse_uint(nums[0], 0);
+			return 0;
+		}
+	}
+	return 0;
+}
+
+function total_rss_kb(pids) {
+	let total = 0;
+	for (let i = 0; i < length(pids); i++)
+		total += proc_rss_kb(pids[i]);
+	return total;
+}
+
+function concord_version() {
+	if (!fs.access(CONCORD))
+		return "";
+	let args = ["--version", "-v", "version"];
+	for (let i = 0; i < length(args); i++) {
+		let r = run(shquote(CONCORD) + " " + args[i]);
+		let out = trim(as_str(r.output));
+		if (r.code == 0 && out != "") {
+			let lines = split(out, "\n");
+			let first = trim(lines[0] ?? "");
+			if (first != "")
+				return truncate(first, 120);
+		}
+	}
+	return "";
+}
+
+function dir_nonempty(path) {
+	let r = run("ls -A " + shquote(path));
+	return r.code == 0 && trim(as_str(r.output)) != "";
+}
+
+function ui_info() {
+	let candidates = ["/etc/chord/ui", "/usr/share/chord/ui"];
+	let source = "";
+	for (let i = 0; i < length(candidates); i++) {
+		if (fs.access(candidates[i] + "/index.html")) {
+			source = candidates[i];
+			break;
+		}
+	}
+	if (source == "") {
+		for (let i = 0; i < length(candidates); i++) {
+			if (dir_nonempty(candidates[i])) {
+				source = candidates[i];
+				break;
+			}
+		}
+	}
+	let ready = source != "" && fs.access(source + "/index.html") ? true : false;
+	return { ready: ready, source: source };
+}
+
+function nft_active() {
+	let r = run("nft list table inet chord");
+	return r.code == 0 ? true : false;
+}
+
+/* -------------------------------------------------------------------------
+ * Downloader helpers
+ * ------------------------------------------------------------------------- */
+
+function detect_downloader() {
+	let names = ["curl", "wget", "uclient-fetch"];
+	for (let i = 0; i < length(names); i++) {
+		let r = run("command -v " + names[i]);
+		if (r.code == 0 && trim(as_str(r.output)) != "")
+			return names[i];
+	}
+	return "";
+}
+
+function valid_url(url) {
+	let s = as_str(url);
+	let n = length(s);
+	if (n < 8 || n > 1024)
+		return false;
+	if (substr(s, 0, 7) != "http://" && substr(s, 0, 8) != "https://")
+		return false;
+	for (let i = 0; i < n; i++) {
+		let c = substr(s, i, 1);
+		if (c == " " || c == "\t" || c == "\n" || c == "\r" ||
+		    c == "'" || c == "\"" || c == "`" || c == "\\")
+			return false;
+		if (ord(c) < 32)
+			return false;
+	}
+	return true;
+}
+
+function download_file(url, dest) {
+	if (!valid_url(url))
+		return { ok: false, error: "invalid download URL" };
+	let tool = detect_downloader();
+	if (tool == "")
+		return { ok: false, error: "no download tool found (need curl, wget or uclient-fetch)" };
+	fs.unlink(dest);
+	let cmd;
+	if (tool == "curl")
+		cmd = "curl -fsSL --connect-timeout 20 --max-time 180 -o " + shquote(dest) + " " + shquote(url);
+	else if (tool == "wget")
+		cmd = "wget -q -O " + shquote(dest) + " " + shquote(url);
+	else
+		cmd = "uclient-fetch -q -O " + shquote(dest) + " " + shquote(url);
+	let r = run(cmd);
+	if (r.code != 0) {
+		fs.unlink(dest);
+		return { ok: false, error: "download failed (" + tool + ")", output: truncate(r.output, 1000) };
+	}
+	if (!fs.access(dest)) {
+		return { ok: false, error: "download produced no file" };
+	}
+	let st = profile_stat(dest);
+	if (st.size <= 0) {
+		fs.unlink(dest);
+		return { ok: false, error: "downloaded file is empty" };
+	}
+	if (st.size > 8 * 1024 * 1024) {
+		fs.unlink(dest);
+		return { ok: false, error: "downloaded file is too large" };
+	}
+	fs.chmod(dest, 384);
+	return { ok: true, tool: tool, size: st.size };
+}
+
+/* -------------------------------------------------------------------------
+ * Compile / validate / atomic install / reload helpers
+ * ------------------------------------------------------------------------- */
+
+function compile_and_validate(profile_path, out_path, sections) {
+	let run_dir = get_run_dir(sections);
+	if (!ensure_dir(run_dir))
+		return { ok: false, error: "cannot create run directory " + run_dir };
+	let export_path = run_dir + "/uci-export.json";
+	if (!write_uci_export(sections, export_path))
+		return { ok: false, error: "failed to export UCI config" };
+
+	let cmd = shquote(HELPER) + " compile --profile " + shquote(profile_path) +
+		" --config-json " + shquote(export_path) +
+		" --output " + shquote(out_path);
+	if (fs.access(RESOLV_AUTO))
+		cmd += " --resolv " + shquote(RESOLV_AUTO);
+
+	let r = run(cmd);
+	if (r.code != 0)
+		return { ok: false, error: "chord-helper compile failed", output: truncate(r.output, 2000) };
+	if (!fs.access(out_path))
+		return { ok: false, error: "chord-helper produced no output", output: truncate(r.output, 2000) };
+
+	// Contract: validate without -d, only -t -c <file>.
+	let v = run(shquote(CONCORD) + " -t -c " + shquote(out_path));
+	if (v.code != 0) {
+		fs.unlink(out_path);
+		return { ok: false, error: "concord -t -c rejected config", output: truncate(v.output, 2000) };
+	}
+	return { ok: true, summary: truncate(r.output, 1000), warnings: truncate(v.output, 1000) };
+}
+
+function install_config(new_path, active_path) {
+	fs.chmod(new_path, 384);
+	if (!fs.rename(new_path, active_path))
+		return false;
+	fs.chmod(active_path, 384);
+	return true;
+}
+
+function send_sighup() {
+	let pids = get_pids("concord");
+	if (length(pids) == 0)
+		return { ok: false, error: "concord is not running" };
+	let r = run("kill -HUP " + join(" ", pids));
+	if (r.code != 0)
+		return { ok: false, error: "failed to send SIGHUP", output: truncate(r.output, 500) };
+	return { ok: true, pids: pids };
+}
+
+function reload_direct() {
+	let sections = read_uci_sections();
+	let prof = resolve_profile_for_rpc(sections, "");
+	if (prof == null)
+		return { ok: false, error: "no usable profile found" };
+	let run_dir = get_run_dir(sections);
+	let staged = run_dir + "/config.yaml.new";
+	let active = run_dir + "/config.yaml";
+	let comp = compile_and_validate(prof.path, staged, sections);
+	if (!comp.ok)
+		return comp;
+	if (!install_config(staged, active)) {
+		fs.unlink(staged);
+		return { ok: false, error: "failed to replace active config" };
+	}
+	let hup = send_sighup();
+	if (!hup.ok)
+		return { ok: false, error: hup.error, output: hup.output ?? "" };
+	return { ok: true, warnings: comp.warnings ?? "", profile: prof.name };
+}
+
+/* -------------------------------------------------------------------------
+ * ubus method: status
+ * ------------------------------------------------------------------------- */
+
+function method_status(req) {
+	let sections = read_uci_sections();
+	let global = find_section(sections, "global");
+	let proxy = find_section(sections, "proxy");
+	let dns = find_section(sections, "dns");
+	let adblock = find_section(sections, "adblock");
+
+	let concord_pids = get_pids("concord");
+	let helper_pids = get_pids("chord-helper");
+	let concord_rss = total_rss_kb(concord_pids);
+	let helper_rss = total_rss_kb(helper_pids);
+	let ui = ui_info();
+	let nft = nft_active();
+	let prof = resolve_profile_for_rpc(sections, "");
+	let active_name = prof != null ? prof.name : "";
+	let active_path = prof != null ? prof.path : "";
+	let version = concord_version();
+	let enabled = as_bool(opt(global, "enabled", "0"), false);
+	let dns_access = as_trim(opt(dns, "access_mode", "dnat"));
+	let proxy_mode = as_trim(opt(proxy, "mode", "redirect"));
+
+	return {
+		ok: true,
+		running: length(concord_pids) > 0,
+		concord_running: length(concord_pids) > 0,
+		helper_running: length(helper_pids) > 0,
+		chord_helper_running: length(helper_pids) > 0,
+		pid: length(concord_pids) > 0 ? parse_uint(concord_pids[0], 0) : null,
+		concord_pid: length(concord_pids) > 0 ? parse_uint(concord_pids[0], 0) : null,
+		helper_pid: length(helper_pids) > 0 ? parse_uint(helper_pids[0], 0) : null,
+		rss_kb: concord_rss,
+		concord_rss_kb: concord_rss,
+		helper_rss_kb: helper_rss,
+		memory_rss_kb: concord_rss + helper_rss,
+		enabled: enabled,
+		active_profile: active_name,
+		profile: active_name,
+		profile_path: active_path,
+		version: version,
+		concord_version: version,
+		ui_ready: ui.ready,
+		ui_source: ui.source,
+		nft_active: nft,
+		nft_table: "inet chord",
+		nft_status: nft ? "active" : "missing",
+		api_listen: as_trim(opt(global, "api_listen", "0.0.0.0:9090")),
+		helper_api_listen: as_trim(opt(global, "helper_api_listen", DEFAULT_HELPER_API)),
+		dns_access_mode: dns_access,
+		proxy_mode: proxy_mode,
+		dns: {
+			access_mode: dns_access,
+			mode: as_trim(opt(dns, "mode", "managed")),
+			enhanced_mode: as_trim(opt(dns, "enhanced_mode", "fake-ip")),
+			manual_dirty: as_trim(opt(dns, "manual_dirty", "0")),
+			tap_port: as_trim(opt(dns, "tap_port", "1053")),
+			core_dns_port: as_trim(opt(dns, "core_dns_port", "1054")),
+			ipv6_dns: as_bool(opt(dns, "ipv6_dns", "1"), true),
+			auto_isp_dns: as_bool(opt(dns, "auto_isp_dns", "1"), true)
+		},
+		proxy: {
+			mode: proxy_mode,
+			redir_port: as_trim(opt(proxy, "redir_port", "7891")),
+			tproxy_port: as_trim(opt(proxy, "tproxy_port", "7892")),
+			mixed_port: as_trim(opt(proxy, "mixed_port", "7890")),
+			ipv4_proxy: as_bool(opt(proxy, "ipv4_proxy", "1"), true),
+			ipv6_proxy: as_bool(opt(proxy, "ipv6_proxy", "1"), true),
+			china_ip_bypass: as_bool(opt(proxy, "china_ip_bypass", "1"), true),
+			router_proxy: as_bool(opt(proxy, "router_proxy", "1"), true),
+			sniffer: as_bool(opt(proxy, "sniffer", "1"), true),
+			access_control_mode: as_trim(opt(proxy, "access_control_mode", "all"))
+		},
+		adblock: {
+			enabled: as_bool(opt(adblock, "enabled", "1"), true),
+			block_action: as_trim(opt(adblock, "block_action", "nxdomain")),
+			presets: opt_list(adblock, "preset")
+		}
+	};
+}
+
+/* -------------------------------------------------------------------------
+ * ubus method: service_action
+ * ------------------------------------------------------------------------- */
+
+function method_service_action(req) {
+	let action = lower_ascii(as_trim(req.action));
+	if (action != "start" && action != "stop" && action != "restart" && action != "reload")
+		return { ok: false, error: "invalid action; expected start, stop, restart or reload" };
+
+	let sections = read_uci_sections();
+	let run_dir = get_run_dir(sections);
+	let active = run_dir + "/config.yaml";
+
+	if (action != "stop" && fs.access(active)) {
+		let v = run(shquote(CONCORD) + " -t -c " + shquote(active));
+		if (v.code != 0)
+			return { ok: false, error: "concord -t -c validation failed", output: truncate(v.output, 1500) };
+	}
+
+	if (fs.access(INIT_SCRIPT)) {
+		let r = run(shquote(INIT_SCRIPT) + " " + action);
+		let ok = r.code == 0;
+		let res = {
+			ok: ok,
+			action: action,
+			output: truncate(r.output, 2000),
+			running: length(get_pids("concord")) > 0
+		};
+		if (!ok)
+			res.error = "service " + action + " failed";
+		return res;
+	}
+
+	if (action == "reload") {
+		let r = reload_direct();
+		r.action = "reload";
+		r.running = length(get_pids("concord")) > 0;
+		return r;
+	}
+
+	if (action == "stop") {
+		let pids = get_pids("concord");
+		let hpids = get_pids("chord-helper");
+		let all = [];
+		for (let i = 0; i < length(pids); i++)
+			all[length(all)] = pids[i];
+		for (let i = 0; i < length(hpids); i++)
+			all[length(all)] = hpids[i];
+		if (length(all) > 0)
+			run("kill " + join(" ", all));
+		return { ok: true, action: "stop", running: false };
+	}
+
+	return { ok: false, error: "init script not found: " + INIT_SCRIPT };
+}
+
+/* -------------------------------------------------------------------------
+ * ubus methods: profile management
+ * ------------------------------------------------------------------------- */
+
+function method_list_profiles(req) {
+	let sections = read_uci_sections();
+	let names = list_profile_names();
+	let active = resolve_profile_for_rpc(sections, "");
+	let active_name = active != null ? active.name : "";
+	let profiles = [];
+
+	for (let i = 0; i < length(names); i++) {
+		let name = names[i];
+		let path = PROFILES_DIR + "/" + name;
+		let st = profile_stat(path);
+		profiles[length(profiles)] = {
+			name: name,
+			size: st.size,
+			mtime: st.mtime,
+			active: (name == active_name) ? true : false
+		};
+	}
+
+	return {
+		ok: true,
+		profiles: profiles,
+		active: active_name,
+		profile_dir: PROFILES_DIR
+	};
+}
+
+function method_get_profile(req) {
+	let name = as_str(req.name);
+	if (!valid_profile_name(name))
+		return { ok: false, error: "invalid profile name" };
+	let path = PROFILES_DIR + "/" + name;
+	if (!fs.access(path))
+		return { ok: false, error: "profile not found: " + name };
+	let content = fs.readfile(path);
+	if (content == null)
+		return { ok: false, error: "failed to read profile: " + name };
+	let st = profile_stat(path);
+	return {
+		ok: true,
+		name: name,
+		content: content,
+		size: st.size,
+		mtime: st.mtime
+	};
+}
+
+function method_save_profile(req) {
+	let name = as_str(req.name);
+	if (!valid_profile_name(name))
+		return { ok: false, error: "invalid profile name" };
+	if (type(req.content) != "string")
+		return { ok: false, error: "profile content must be a string" };
+	let content = req.content;
+	if (length(content) > 2 * 1024 * 1024)
+		return { ok: false, error: "profile is too large" };
+	if (!ensure_dir(PROFILES_DIR))
+		return { ok: false, error: "cannot create profile directory" };
+
+	let path = PROFILES_DIR + "/" + name;
+	let tmp = path + ".tmp." + time();
+	if (fs.writefile(tmp, content) == null)
+		return { ok: false, error: "failed to write profile staging file" };
+	fs.chmod(tmp, 384);
+	if (!fs.rename(tmp, path)) {
+		fs.unlink(tmp);
+		return { ok: false, error: "failed to replace profile atomically" };
+	}
+	fs.chmod(path, 384);
+	let st = profile_stat(path);
+	return { ok: true, name: name, size: st.size, mtime: st.mtime };
+}
+
+function method_delete_profile(req) {
+	let name = as_str(req.name);
+	if (!valid_profile_name(name))
+		return { ok: false, error: "invalid profile name" };
+	let path = PROFILES_DIR + "/" + name;
+	if (!fs.access(path))
+		return { ok: false, error: "profile not found: " + name };
+	let sections = read_uci_sections();
+	let active = resolve_profile_for_rpc(sections, "");
+	let was_active = active != null && active.name == name;
+	if (!fs.unlink(path))
+		return { ok: false, error: "failed to delete profile: " + name };
+	return { ok: true, name: name, deleted: true, was_active: was_active };
+}
+
+function method_update_subscription(req) {
+	let section = as_trim(req.section);
+	if (!valid_section_ref(section))
+		return { ok: false, error: "invalid subscription section name" };
+
+	let sections = read_uci_sections();
+	let target = null;
+	for (let i = 0; i < length(sections); i++) {
+		if (sections[i].name == section) {
+			target = sections[i];
+			break;
+		}
+	}
+	if (target == null) {
+		for (let i = 0; i < length(sections); i++) {
+			if (sections[i].type == section) {
+				target = sections[i];
+				break;
+			}
+		}
+	}
+	if (target == null)
+		return { ok: false, error: "subscription section not found: " + section };
+	if (target.type == "global" || target.type == "proxy" || target.type == "dns" || target.type == "adblock")
+		return { ok: false, error: "section is not a subscription: " + section };
+
+	let url = "";
+	let url_keys = ["url", "subscription_url", "link"];
+	for (let i = 0; i < length(url_keys); i++) {
+		let v = trim(as_str(target.options[url_keys[i]] ?? ""));
+		if (v != "") {
+			url = v;
+			break;
+		}
+	}
+	if (!valid_url(url))
+		return { ok: false, error: "subscription section has no valid http(s) URL" };
+
+	let dest_raw = "";
+	let name_keys = ["profile", "name", "target"];
+	for (let i = 0; i < length(name_keys); i++) {
+		let v = trim(as_str(target.options[name_keys[i]] ?? ""));
+		if (v != "") {
+			dest_raw = v;
+			break;
+		}
+	}
+	if (dest_raw == "") {
+		if (substr(target.name, 0, 1) == "@") {
+			let nums = parse_numbers(target.name);
+			let base = target.type != "" ? target.type : "subscription";
+			dest_raw = base + (length(nums) > 0 ? "_" + nums[0] : "");
+		} else {
+			dest_raw = target.name;
+		}
+	}
+	if (substr(dest_raw, length(dest_raw) - 5) != ".yaml")
+		dest_raw += ".yaml";
+	if (!valid_profile_name(dest_raw))
+		return { ok: false, error: "invalid destination profile name" };
+
+	let run_dir = get_run_dir(sections);
+	if (!ensure_dir(run_dir) || !ensure_dir(PROFILES_DIR))
+		return { ok: false, error: "cannot create Chord directories" };
+
+	let active_before = resolve_profile_for_rpc(sections, "");
+	let active = active_before != null && active_before.name == dest_raw;
+
+	// Stage inside the profiles directory so the final rename stays on the
+	// same filesystem and atomically replaces the existing profile.
+	let tmp = PROFILES_DIR + "/." + dest_raw + ".tmp";
+	let dl = download_file(url, tmp);
+	if (!dl.ok)
+		return dl;
+
+	let staged = run_dir + "/config.yaml.new";
+	let comp = compile_and_validate(tmp, staged, sections);
+	if (!comp.ok) {
+		fs.unlink(tmp);
+		fs.unlink(staged);
+		return comp;
+	}
+	fs.unlink(staged);
+
+	fs.chmod(tmp, 384);
+	let dest = PROFILES_DIR + "/" + dest_raw;
+	if (!fs.rename(tmp, dest)) {
+		fs.unlink(tmp);
+		return { ok: false, error: "failed to replace profile atomically" };
+	}
+	fs.chmod(dest, 384);
+	let st = profile_stat(dest);
+
+	return {
+		ok: true,
+		section: target.name,
+		profile: dest_raw,
+		size: st.size,
+		validated: true,
+		active: active,
+		warnings: comp.warnings ?? ""
+	};
+}
+
+/* -------------------------------------------------------------------------
+ * ubus methods: chord-helper calls
+ * ------------------------------------------------------------------------- */
+
+function method_list_groups(req) {
+	let sections = read_uci_sections();
+	let prof = resolve_profile_for_rpc(sections, req.profile);
+	if (prof == null)
+		return { ok: false, error: "profile not found" };
+	let r = run(shquote(HELPER) + " list-groups --profile " + shquote(prof.path));
+	let out = parse_json_output(r.output);
+	if (r.code != 0 || out == null || type(out) != "object") {
+		let res = { ok: false, error: "chord-helper list-groups failed", output: truncate(r.output, 1500) };
+		if (out != null && type(out) == "object" && out.error != null)
+			res.error = as_str(out.error);
+		return res;
+	}
+	out.ok = true;
+	out.profile = prof.name;
+	return out;
+}
+
+function method_preview_dns(req) {
+	let sections = read_uci_sections();
+	let prof = resolve_profile_for_rpc(sections, req.profile);
+	if (prof == null)
+		return { ok: false, error: "profile not found" };
+	let run_dir = get_run_dir(sections);
+	if (!ensure_dir(run_dir))
+		return { ok: false, error: "cannot create run directory " + run_dir };
+	let export_path = run_dir + "/uci-export.json";
+	if (!write_uci_export(sections, export_path))
+		return { ok: false, error: "failed to export UCI config" };
+
+	let cmd = shquote(HELPER) + " preview-dns --profile " + shquote(prof.path) +
+		" --config-json " + shquote(export_path);
+	if (fs.access(RESOLV_AUTO))
+		cmd += " --resolv " + shquote(RESOLV_AUTO);
+	let r = run(cmd);
+	let out = parse_json_output(r.output);
+	if (r.code != 0 || out == null || type(out) != "object") {
+		let res = { ok: false, error: "chord-helper preview-dns failed", output: truncate(r.output, 1500) };
+		if (out != null && type(out) == "object" && out.error != null)
+			res.error = as_str(out.error);
+		return res;
+	}
+	out.ok = true;
+	out.profile = prof.name;
+	return out;
+}
+
+/* -------------------------------------------------------------------------
+ * ubus method: import_auto_dns
+ * ------------------------------------------------------------------------- */
+
+function uci_delete_manual_dns_cmds() {
+	return [
+		"uci -q delete chord.dns.fake_ip_filter",
+		"uci -q delete chord.dns.nameserver_policy",
+		"uci -q delete chord.dns.manual_fake_ip_filter",
+		"uci -q delete chord.dns.manual_nameserver_policy",
+		"uci -q delete chord.dns.dns_nameserver_policy"
+	];
+}
+
+function method_import_auto_dns(req) {
+	let sections = read_uci_sections();
+	let dns_sec = find_section(sections, "dns");
+	let mode = lower_ascii(as_trim(req.mode ?? req.action ?? ""));
+	let reset = as_bool(req.reset, false) || mode == "reset" || mode == "clear" || mode == "unpin";
+	let overwrite = as_bool(req.overwrite, false) || as_bool(req.force, false) ||
+		mode == "overwrite" || mode == "import";
+
+	if (reset) {
+		let deletes = uci_delete_manual_dns_cmds();
+		let cmd = join("; ", deletes) +
+			"; uci -q set chord.dns.manual_dirty=0 && uci -q commit chord";
+		let r = run(cmd);
+		if (r.code != 0)
+			return { ok: false, error: "failed to reset manual DNS fields", output: truncate(r.output, 1000) };
+		return { ok: true, reset: true, manual_dirty: "0" };
+	}
+
+	let dirty = as_trim(opt(dns_sec, "manual_dirty", "0"));
+	if (dirty == "1" && !overwrite) {
+		return {
+			ok: false,
+			error: "manual DNS fields are pinned (manual_dirty=1); pass overwrite=true to replace or reset=true to clear",
+			manual_dirty: "1",
+			locked: true
+		};
+	}
+
+	let prof = resolve_profile_for_rpc(sections, req.profile);
+	if (prof == null)
+		return { ok: false, error: "profile not found" };
+	let run_dir = get_run_dir(sections);
+	if (!ensure_dir(run_dir))
+		return { ok: false, error: "cannot create run directory " + run_dir };
+
+	// Build a temporary config snapshot forcing auto-derived DNS.
+	let cfg = export_object(sections);
+	if (type(cfg.dns) != "object") {
+		cfg.dns = {};
+	}
+	cfg.dns.manual_dirty = "0";
+	cfg.dns.fake_ip_filter = null;
+	cfg.dns.nameserver_policy = null;
+	cfg.dns.manual_fake_ip_filter = null;
+	cfg.dns.manual_nameserver_policy = null;
+	cfg.dns.dns_nameserver_policy = null;
+
+	let auto_json = run_dir + "/uci-export.auto.json";
+	if (!write_json_file(auto_json, cfg))
+		return { ok: false, error: "failed to write temporary DNS snapshot" };
+
+	let cmd = shquote(HELPER) + " preview-dns --profile " + shquote(prof.path) +
+		" --config-json " + shquote(auto_json);
+	if (fs.access(RESOLV_AUTO))
+		cmd += " --resolv " + shquote(RESOLV_AUTO);
+	let r = run(cmd);
+	fs.unlink(auto_json);
+	let prev = parse_json_output(r.output);
+	if (r.code != 0 || prev == null || type(prev) != "object") {
+		let res = { ok: false, error: "failed to derive automatic DNS", output: truncate(r.output, 1500) };
+		if (prev != null && type(prev) == "object" && prev.error != null)
+			res.error = as_str(prev.error);
+		return res;
+	}
+
+	let filter = [];
+	if (type(prev.fake_ip_filter) == "array") {
+		let raw = prev.fake_ip_filter;
+		for (let i = 0; i < length(raw); i++) {
+			let item = as_trim(raw[i]);
+			if (item != "")
+				filter[length(filter)] = item;
+		}
+	}
+	let policy = (type(prev.nameserver_policy) == "object") ? prev.nameserver_policy : {};
+	let policy_json = sprintf("%J", policy);
+	if (policy_json == null)
+		policy_json = "{}";
+
+	// Run deletes tolerantly; the writes must succeed.
+	let pre = join("; ", uci_delete_manual_dns_cmds());
+	let post = [];
+	for (let i = 0; i < length(filter); i++)
+		post[length(post)] = "uci -q add_list " + shquote("chord.dns.fake_ip_filter=" + filter[i]);
+	post[length(post)] = "uci -q set " + shquote("chord.dns.nameserver_policy=" + policy_json);
+	post[length(post)] = "uci -q set chord.dns.manual_dirty=1";
+	post[length(post)] = "uci -q commit chord";
+	let wr = run(pre + "; " + join(" && ", post));
+	if (wr.code != 0)
+		return { ok: false, error: "failed to write manual DNS fields to UCI", output: truncate(wr.output, 1500) };
+
+	return {
+		ok: true,
+		manual_dirty: "1",
+		profile: prof.name,
+		fake_ip_filter: filter,
+		nameserver_policy: policy,
+		count: length(filter),
+		warnings: (type(prev.warnings) == "array") ? prev.warnings : []
+	};
+}
+
+/* -------------------------------------------------------------------------
+ * ubus method: quick_override
+ * ------------------------------------------------------------------------- */
+
+function norm_override_action(v) {
+	let s = lower_ascii(as_trim(v));
+	if (s == "direct" || s == "dir")
+		return "direct";
+	if (s == "proxy" || s == "prox")
+		return "proxy";
+	if (s == "block" || s == "reject")
+		return "block";
+	if (s == "allow" || s == "whitelist")
+		return "allow";
+	return "";
+}
+
+function valid_domain_spec(s) {
+	let str = as_str(s);
+	let n = length(str);
+	if (n < 1 || n > 255)
+		return false;
+	for (let i = 0; i < n; i++) {
+		let c = substr(str, i, 1);
+		let ok = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") ||
+			(c >= "0" && c <= "9") || c == "." || c == "_" || c == "-" ||
+			c == ":" || c == "|" || c == "+" || c == "*" || c == "@" ||
+			c == "^" || c == "/";
+		if (!ok)
+			return false;
+	}
+	return true;
+}
+
+function valid_target_group(s) {
+	let str = as_str(s);
+	let n = length(str);
+	if (n < 1 || n > 128)
+		return false;
+	for (let i = 0; i < n; i++) {
+		let q = substr(str, i, 1);
+		let code = ord(q);
+		if (code < 32 || code == 127)
+			return false;
+	}
+	return true;
+}
+
+function find_last_override_section() {
+	let sections = read_uci_sections();
+	let last = "";
+	for (let i = 0; i < length(sections); i++) {
+		if (sections[i].type == "override")
+			last = sections[i].name;
+	}
+	return last;
+}
+
+function rollback_override_section(secname) {
+	if (secname == "" || !valid_section_ref(secname))
+		return;
+	run("uci -q delete " + shquote("chord." + secname) + "; uci -q commit chord");
+}
+
+function method_quick_override(req) {
+	let action = norm_override_action(req.action);
+	if (action == "")
+		return { ok: false, error: "invalid action; expected direct, proxy, block or allow" };
+	let domain = as_trim(req.domain);
+	if (!valid_domain_spec(domain))
+		return { ok: false, error: "invalid domain" };
+	let target = as_trim(req.target_group);
+	if (target != "" && !valid_target_group(target))
+		return { ok: false, error: "invalid target_group" };
+
+	let sections = read_uci_sections();
+	let prof = resolve_profile_for_rpc(sections, "");
+	if (prof == null)
+		return { ok: false, error: "no usable profile found" };
+	let run_dir = get_run_dir(sections);
+	if (!ensure_dir(run_dir))
+		return { ok: false, error: "cannot create run directory " + run_dir };
+
+	let add = run("uci add chord override");
+	let secname = "";
+	let alines = split(trim(as_str(add.output)), "\n");
+	for (let i = 0; i < length(alines); i++) {
+		let cand = trim(alines[i]);
+		if (valid_section_ref(cand)) {
+			secname = cand;
+			break;
+		}
+	}
+	if (secname == "")
+		secname = find_last_override_section();
+	if (add.code != 0 || secname == "")
+		return { ok: false, error: "failed to add UCI override section", output: truncate(add.output, 1000) };
+
+	let set_cmds = [
+		"uci -q set " + shquote("chord." + secname + ".action=" + action),
+		"uci -q set " + shquote("chord." + secname + ".domain=" + domain)
+	];
+	if (target != "")
+		set_cmds[length(set_cmds)] = "uci -q set " + shquote("chord." + secname + ".target_group=" + target);
+	set_cmds[length(set_cmds)] = "uci -q commit chord";
+	let sr = run(join(" && ", set_cmds));
+	if (sr.code != 0) {
+		rollback_override_section(secname);
+		return { ok: false, error: "failed to update UCI override section", output: truncate(sr.output, 1000) };
+	}
+
+	sections = read_uci_sections();
+	let staged = run_dir + "/config.yaml.new";
+	let active = run_dir + "/config.yaml";
+	let comp = compile_and_validate(prof.path, staged, sections);
+	if (!comp.ok) {
+		fs.unlink(staged);
+		rollback_override_section(secname);
+		return {
+			ok: false,
+			error: comp.error,
+			output: comp.output ?? "",
+			rolled_back: true
+		};
+	}
+	if (!install_config(staged, active)) {
+		fs.unlink(staged);
+		rollback_override_section(secname);
+		return { ok: false, error: "failed to replace active config", rolled_back: true };
+	}
+
+	let hup = send_sighup();
+	let res = {
+		ok: true,
+		action: action,
+		domain: domain,
+		target_group: target,
+		section: secname,
+		profile: prof.name,
+		config: active,
+		reloaded: hup.ok,
+		warnings: comp.warnings ?? ""
+	};
+	if (!hup.ok)
+		res.warning = hup.error;
+	return res;
+}
+
+/* -------------------------------------------------------------------------
+ * ubus methods: DNS helper HTTP API (127.0.0.1:1058)
+ * ------------------------------------------------------------------------- */
+
+function helper_api_base(sections) {
+	let global = find_section(sections, "global");
+	let listen = trim(as_str(opt(global, "helper_api_listen", DEFAULT_HELPER_API)));
+	if (listen == "")
+		listen = DEFAULT_HELPER_API;
+	let host = "";
+	let port = "1058";
+
+	if (substr(listen, 0, 1) == "[") {
+		let close = index(listen, "]");
+		if (close > 0) {
+			host = substr(listen, 1, close - 1);
+			let rest = substr(listen, close + 1);
+			if (substr(rest, 0, 1) == ":")
+				port = substr(rest, 1);
+		}
+	} else {
+		let sep = rindex(listen, ":");
+		if (sep >= 0) {
+			host = substr(listen, 0, sep);
+			port = substr(listen, sep + 1);
+		} else {
+			host = listen;
+		}
+	}
+
+	if (host == "" || host == "0.0.0.0" || host == "::")
+		host = "127.0.0.1";
+	let p = parse_uint(port, 1058);
+	if (p < 1 || p > 65535)
+		p = 1058;
+	if (index(host, ":") >= 0 && substr(host, 0, 1) != "[")
+		host = "[" + host + "]";
+
+	return "http://" + host + ":" + p;
+}
+
+function pct_byte(b) {
+	let hex = "0123456789ABCDEF";
+	let v = int(b);
+	if (v < 0)
+		v = 0;
+	if (v > 255)
+		v = 255;
+	let hi = int(v / 16);
+	let lo = v % 16;
+	return "%" + substr(hex, hi, 1) + substr(hex, lo, 1);
+}
+
+function urlencode(v) {
+	let str = as_str(v);
+	let out = "";
+	for (let i = 0; i < length(str); i++) {
+		let c = substr(str, i, 1);
+		if ((c >= "A" && c <= "Z") || (c >= "a" && c <= "z") ||
+		    (c >= "0" && c <= "9") || c == "-" || c == "_" || c == "." || c == "~") {
+			out += c;
+			continue;
+		}
+		let code = ord(c);
+		if (code < 128) {
+			out += pct_byte(code);
+		} else if (code < 2048) {
+			out += pct_byte(int(192 + code / 64));
+			out += pct_byte(int(128 + code % 64));
+		} else if (code < 65536) {
+			out += pct_byte(int(224 + code / 4096));
+			out += pct_byte(int(128 + int(code / 64) % 64));
+			out += pct_byte(int(128 + code % 64));
+		} else {
+			out += pct_byte(int(240 + code / 262144));
+			out += pct_byte(int(128 + int(code / 4096) % 64));
+			out += pct_byte(int(128 + int(code / 64) % 64));
+			out += pct_byte(int(128 + code % 64));
+		}
+	}
+	return out;
+}
+
+function fetch_helper_api(sections, path_query) {
+	let url = helper_api_base(sections) + path_query;
+	let tool = detect_downloader();
+	if (tool == "")
+		return { ok: false, error: "no download tool found (need curl, wget or uclient-fetch)" };
+	let cmd;
+	if (tool == "curl")
+		cmd = "curl -fsS --connect-timeout 2 --max-time 5 " + shquote(url);
+	else if (tool == "wget")
+		cmd = "wget -q -T 5 -O - " + shquote(url);
+	else
+		cmd = "uclient-fetch -q -T 5 -O - " + shquote(url);
+	let r = run(cmd);
+	if (r.code != 0)
+		return { ok: false, error: "helper API request failed", output: truncate(r.output, 500) };
+	let v = parse_json_output(r.output);
+	if (v == null || type(v) != "object")
+		return { ok: false, error: "invalid JSON from helper API", output: truncate(r.output, 500) };
+	v.ok = true;
+	return v;
+}
+
+function method_dns_logs(req) {
+	let sections = read_uci_sections();
+	let limit = parse_uint(req.limit, 200);
+	if (limit < 1)
+		limit = 200;
+	if (limit > 10000)
+		limit = 10000;
+
+	let parts = ["limit=" + limit];
+	let q = as_str(req.q);
+	if (q != "")
+		parts[length(parts)] = "q=" + urlencode(q);
+	let client = as_str(req.client);
+	if (client != "")
+		parts[length(parts)] = "client=" + urlencode(client);
+	let status = as_str(req.status);
+	if (status != "")
+		parts[length(parts)] = "status=" + urlencode(status);
+
+	return fetch_helper_api(sections, "/api/logs?" + join("&", parts));
+}
+
+function method_dns_stats(req) {
+	let sections = read_uci_sections();
+	return fetch_helper_api(sections, "/api/stats");
+}
+
+function method_dns_devices(req) {
+	let sections = read_uci_sections();
+	return fetch_helper_api(sections, "/api/devices");
+}
+
+/* -------------------------------------------------------------------------
+ * ubus methods: UI / adblock asset updates
+ * ------------------------------------------------------------------------- */
+
+function run_geo_action(action) {
+	if (!fs.access(GEO_LIB))
+		return { ok: false, error: "asset helper not found: " + GEO_LIB };
+	let r = run("ucode " + shquote(GEO_LIB) + " " + action);
+	let res = { ok: r.code == 0, action: action, output: truncate(r.output, 2000) };
+	if (r.code != 0)
+		res.error = "asset update failed (" + action + ")";
+	return res;
+}
+
+function method_install_ui(req) {
+	return run_geo_action("ui");
+}
+
+function method_update_adblock(req) {
+	return run_geo_action("adblock");
+}
+
+/* -------------------------------------------------------------------------
+ * rpcd dispatcher
+ * ------------------------------------------------------------------------- */
+
+function methods_spec() {
+	return {
+		status: {},
+		service_action: { action: "string" },
+		list_profiles: {},
+		get_profile: { name: "string" },
+		save_profile: { name: "string", content: "string" },
+		delete_profile: { name: "string" },
+		update_subscription: { section: "string" },
+		list_groups: { profile: "string" },
+		preview_dns: { profile: "string" },
+		import_auto_dns: { profile: "string", overwrite: "boolean", reset: "boolean" },
+		quick_override: { action: "string", domain: "string", target_group: "string" },
+		dns_logs: { limit: "integer", q: "string", client: "string", status: "string" },
+		dns_stats: {},
+		dns_devices: {},
+		install_ui: {},
+		update_adblock: {}
+	};
+}
+
+function read_stdin_all() {
+	let data = null;
+	if (fs.stdin != null)
+		data = fs.stdin.read("all");
+	if (data == null)
+		data = fs.readfile("/dev/stdin");
+	return as_str(data);
+}
+
+let argv = (type(ARGV) == "array") ? ARGV : [];
+let arg0 = length(argv) > 0 ? as_str(argv[0]) : "";
+let arg1 = length(argv) > 1 ? as_str(argv[1]) : "";
+
+if (arg0 == "list") {
+	print(sprintf("%J", methods_spec()) + "\n");
+	exit(0);
+}
+
+let method = "";
+if (arg0 == "call")
+	method = arg1;
+else
+	method = arg0;
+
+let req = {};
+if (method != "") {
+	let raw = read_stdin_all();
+	if (trim(raw) != "") {
+		let parsed = json(raw);
+		if (parsed != null && type(parsed) == "object")
+			req = parsed;
+	}
+}
+
+let result;
+if (method == "status")
+	result = method_status(req);
+else if (method == "service_action")
+	result = method_service_action(req);
+else if (method == "list_profiles")
+	result = method_list_profiles(req);
+else if (method == "get_profile")
+	result = method_get_profile(req);
+else if (method == "save_profile")
+	result = method_save_profile(req);
+else if (method == "delete_profile")
+	result = method_delete_profile(req);
+else if (method == "update_subscription")
+	result = method_update_subscription(req);
+else if (method == "list_groups")
+	result = method_list_groups(req);
+else if (method == "preview_dns")
+	result = method_preview_dns(req);
+else if (method == "import_auto_dns")
+	result = method_import_auto_dns(req);
+else if (method == "quick_override")
+	result = method_quick_override(req);
+else if (method == "dns_logs")
+	result = method_dns_logs(req);
+else if (method == "dns_stats")
+	result = method_dns_stats(req);
+else if (method == "dns_devices")
+	result = method_dns_devices(req);
+else if (method == "install_ui")
+	result = method_install_ui(req);
+else if (method == "update_adblock")
+	result = method_update_adblock(req);
+else
+	result = { ok: false, error: "unknown method: " + method };
+
+print(sprintf("%J", result) + "\n");
+exit(0);

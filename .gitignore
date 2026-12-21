@@ -1,0 +1,8 @@
+/chord-helper/target/
+*.ipk
+*.apk
+*.tar.gz
+*.log
+*.bak
+.DS_Store
+Thumbs.db

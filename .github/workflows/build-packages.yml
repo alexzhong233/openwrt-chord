@@ -1,0 +1,313 @@
+name: Build Packages
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-packages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  HELPER_MAX_BYTES: '3145728'
+
+jobs:
+  build-helper:
+    name: Build chord-helper (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-unknown-linux-musl
+            cross_package: gcc-aarch64-linux-gnu
+            linker: aarch64-linux-gnu-gcc
+          - target: x86_64-unknown-linux-musl
+            cross_package: gcc-x86-64-linux-gnu
+            linker: x86_64-linux-gnu-gcc
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install musl cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            "${{ matrix.cross_package }}" musl-tools
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: chord-helper -> target
+          key: ${{ matrix.target }}
+
+      - name: Build static release binary
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: ${{ matrix.linker }}
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: ${{ matrix.linker }}
+        run: |
+          cargo build --release \
+            --target "${{ matrix.target }}" \
+            --manifest-path chord-helper/Cargo.toml
+
+      - name: Verify static linkage and size limit (< 3 MB)
+        run: |
+          set -euo pipefail
+          binary="chord-helper/target/${{ matrix.target }}/release/chord-helper"
+          if [ ! -f "$binary" ]; then
+            echo "::error::Build output not found: $binary"
+            exit 1
+          fi
+
+          size_bytes=$(stat -c '%s' "$binary")
+          size_kb=$(( size_bytes / 1024 ))
+          echo "chord-helper (${{ matrix.target }}): ${size_bytes} bytes (${size_kb} KiB)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          if file "$binary" | grep -qi 'dynamically linked'; then
+            echo "::error::chord-helper (${{ matrix.target }}) is dynamically linked; expected a static musl binary"
+            exit 1
+          fi
+
+          if [ "$size_bytes" -ge "$HELPER_MAX_BYTES" ]; then
+            echo "::error::chord-helper (${{ matrix.target }}) is ${size_bytes} bytes, exceeding the 3 MB limit (${HELPER_MAX_BYTES} bytes)"
+            exit 1
+          fi
+
+          file "$binary"
+
+      - name: Stage helper artifact
+        run: |
+          set -euo pipefail
+          mkdir -p staging
+          cp "chord-helper/target/${{ matrix.target }}/release/chord-helper" \
+            "staging/chord-helper-${{ matrix.target }}"
+          chmod 0755 "staging/chord-helper-${{ matrix.target }}"
+
+      - name: Upload helper binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: chord-helper-${{ matrix.target }}
+          path: staging/chord-helper-${{ matrix.target }}
+          if-no-files-found: error
+          retention-days: 7
+
+  build-packages:
+    name: Build OpenWrt ${{ matrix.release }} ${{ matrix.target }}/${{ matrix.subtarget }} (${{ matrix.pkg_ext }})
+    needs: build-helper
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - release: '22.03'
+            target: x86
+            subtarget: '64'
+            rust_target: x86_64-unknown-linux-musl
+            pkg_ext: ipk
+          - release: '24.10'
+            target: x86
+            subtarget: '64'
+            rust_target: x86_64-unknown-linux-musl
+            pkg_ext: ipk
+          - release: '24.10'
+            target: qualcommax
+            subtarget: ipq60xx
+            rust_target: aarch64-unknown-linux-musl
+            pkg_ext: ipk
+          - release: '25.12'
+            target: x86
+            subtarget: '64'
+            rust_target: x86_64-unknown-linux-musl
+            pkg_ext: apk
+          - release: '25.12'
+            target: qualcommax
+            subtarget: ipq60xx
+            rust_target: aarch64-unknown-linux-musl
+            pkg_ext: apk
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install SDK prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zstd unzip file
+
+      - name: Download chord-helper artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: chord-helper-${{ matrix.rust_target }}
+          path: prebuilt-helper
+
+      - name: Resolve and install OpenWrt SDK
+        id: sdk
+        shell: bash
+        run: |
+          set -euo pipefail
+          series="${{ matrix.release }}"
+          target="${{ matrix.target }}"
+          subtarget="${{ matrix.subtarget }}"
+          releases_base="https://downloads.openwrt.org/releases"
+          listing=$(curl -fsSL "$releases_base/")
+
+          version=$(printf '%s\n' "$listing" \
+            | grep -oE "${series}\.[0-9]+/" \
+            | tr -d '/' \
+            | sort -V \
+            | tail -n 1 || true)
+
+          if [ -z "$version" ]; then
+            version="${series}-SNAPSHOT"
+            echo "::notice::No numbered release found for ${series}, falling back to ${version}"
+          fi
+
+          target_index=$(curl -fsSL "$releases_base/${version}/targets/${target}/${subtarget}/")
+          sdk_file=$(printf '%s\n' "$target_index" \
+            | grep -oE 'openwrt-sdk-[^"<> ]+\.tar\.(zst|xz)' \
+            | grep -iE 'musl' \
+            | head -n 1 || true)
+
+          if [ -z "$sdk_file" ]; then
+            sdk_file=$(printf '%s\n' "$target_index" \
+              | grep -oE 'openwrt-sdk-[^"<> ]+\.tar\.(zst|xz)' \
+              | head -n 1 || true)
+          fi
+
+          if [ -z "$sdk_file" ]; then
+            echo "::error::Unable to locate ${target}/${subtarget} SDK tarball for OpenWrt ${version}"
+            exit 1
+          fi
+
+          echo "Using OpenWrt ${version} ${target}/${subtarget} SDK: ${sdk_file}"
+          sdk_url="${releases_base}/${version}/targets/${target}/${subtarget}/${sdk_file}"
+          sdk_root="${RUNNER_TEMP}/openwrt-sdk"
+          mkdir -p "$sdk_root"
+          curl -fsSL "$sdk_url" -o "${RUNNER_TEMP}/${sdk_file}"
+          case "$sdk_file" in
+            *.tar.zst) tar --zstd -xf "${RUNNER_TEMP}/${sdk_file}" -C "$sdk_root" --strip-components=1 ;;
+            *.tar.xz)  tar -xJf "${RUNNER_TEMP}/${sdk_file}" -C "$sdk_root" --strip-components=1 ;;
+            *) echo "::error::Unsupported SDK archive format: ${sdk_file}"; exit 1 ;;
+          esac
+
+          echo "sdk_root=${sdk_root}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "sdk_file=${sdk_file}" >> "$GITHUB_OUTPUT"
+
+      - name: Stage packages and helper into SDK
+        env:
+          SDK_ROOT: ${{ steps.sdk.outputs.sdk_root }}
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: |
+          set -euo pipefail
+          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord; do
+            rm -rf "$SDK_ROOT/package/$pkg"
+            cp -a "$pkg" "$SDK_ROOT/package/$pkg"
+          done
+
+          install -Dm755 "prebuilt-helper/chord-helper-${RUST_TARGET}" \
+            "$SDK_ROOT/staging_dir/host/bin/chord-helper"
+
+      - name: Configure and compile packages
+        env:
+          SDK_ROOT: ${{ steps.sdk.outputs.sdk_root }}
+          PKG_EXT: ${{ matrix.pkg_ext }}
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: |
+          set -euo pipefail
+          HELPER_ABS="$(realpath "prebuilt-helper/chord-helper-${RUST_TARGET}")"
+          cd "$SDK_ROOT"
+          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord; do
+            echo "CONFIG_PACKAGE_${pkg}=y" >> .config
+          done
+          if [ "$PKG_EXT" = "apk" ]; then
+            echo "CONFIG_USE_APK=y" >> .config
+          fi
+          make defconfig
+
+          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord; do
+            echo "::group::Compile ${pkg} (OpenWrt ${{ matrix.release }} ${{ matrix.target }}/${{ matrix.subtarget }})"
+            make -j"$(nproc)" "package/${pkg}/compile" CHORD_HELPER_BIN="$HELPER_ABS" V=s
+            echo "::endgroup::"
+          done
+
+      - name: Collect and verify packages
+        env:
+          RELEASE: ${{ matrix.release }}
+          TARGET_TAG: ${{ matrix.target }}-${{ matrix.subtarget }}
+          PKG_EXT: ${{ matrix.pkg_ext }}
+          SDK_ROOT: ${{ steps.sdk.outputs.sdk_root }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          while IFS= read -r -d '' pkg_file; do
+            cp "$pkg_file" "dist/${RELEASE}-${TARGET_TAG}-$(basename "$pkg_file")"
+          done < <(find "$SDK_ROOT/bin" -type f \( -name '*.ipk' -o -name '*.apk' \) -print0)
+
+          ls -lh dist
+          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord; do
+            if ! ls dist | grep -Eq "^${RELEASE}-${TARGET_TAG}-${pkg}[_-][0-9].*\.${PKG_EXT}$"; then
+              echo "::error::Missing ${PKG_EXT} output for ${pkg} (OpenWrt ${RELEASE} ${TARGET_TAG})"
+              exit 1
+            fi
+          done
+
+          {
+            echo "### OpenWrt ${RELEASE} ${TARGET_TAG} (${PKG_EXT})"
+            echo '```'
+            ls -1 dist
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.release }}-${{ matrix.target }}-${{ matrix.subtarget }}-${{ matrix.pkg_ext }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish GitHub Release
+    needs:
+      - build-helper
+      - build-packages
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true

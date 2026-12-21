@@ -1,0 +1,35 @@
+{
+	"luci-app-chord": {
+		"description": "Grant access to Chord status, profiles, overrides, DNS helpers and service control",
+		"read": {
+			"ubus": {
+				"luci.chord": [
+					"status",
+					"list_profiles",
+					"get_profile",
+					"list_groups",
+					"preview_dns",
+					"dns_logs",
+					"dns_stats",
+					"dns_devices"
+				]
+			},
+			"uci": ["chord"]
+		},
+		"write": {
+			"ubus": {
+				"luci.chord": [
+					"service_action",
+					"save_profile",
+					"delete_profile",
+					"update_subscription",
+					"import_auto_dns",
+					"quick_override",
+					"install_ui",
+					"update_adblock"
+				]
+			},
+			"uci": ["chord"]
+		}
+	}
+}

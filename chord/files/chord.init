@@ -1,0 +1,677 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: MIT
+#
+# Chord procd service script.
+#
+# Runtime layout:
+#   /tmp/chord/run/uci-export.json   JSON snapshot of /etc/config/chord
+#   /tmp/chord/run/config.yaml.new   staged compiled config
+#   /tmp/chord/run/config.yaml       active compiled config (atomic rename)
+#   /tmp/chord/home/                 concord -d home directory (tmpfs)
+#   /tmp/chord/home/ui               bind mount of /usr/share/chord/ui or /etc/chord/ui
+
+USE_PROCD=1
+START=95
+STOP=10
+
+CONCORD=/usr/bin/concord
+HELPER=/usr/bin/chord-helper
+LIB_DIR=/usr/lib/chord
+CONFIG_DIR=/etc/chord
+RESOLV_AUTO=/tmp/resolv.conf.d/resolv.conf.auto
+
+. /lib/functions.sh
+. /lib/functions/procd.sh
+
+# These are filled by load_settings().
+enabled=0
+profile=''
+log_level=warning
+api_listen='0.0.0.0:9090'
+api_secret=''
+external_ui_enabled=1
+helper_api_listen='127.0.0.1:1058'
+home_dir='/tmp/chord/home'
+run_dir='/tmp/chord/run'
+routing_mark=9011
+proxy_mode=redirect
+redir_port=7891
+tproxy_port=7892
+access_control_mode=all
+dns_access_mode=dnat
+tap_port=1053
+core_dns_port=1054
+dnsmasq_backup_port=5354
+dns_mode=managed
+ipv6_dns=1
+ring_capacity=2000
+
+log_msg() {
+	local level="$1"
+	shift
+	local msg="$*"
+	logger -t "chord($level)" -p "daemon.$level" "$msg" 2>/dev/null || true
+	echo "chord: $msg" >&2
+}
+
+log_info() { log_msg info "$*"; }
+log_warn() { log_msg warning "$*"; }
+log_error() { log_msg err "$*"; }
+
+load_settings() {
+	config_load chord
+
+	config_get_bool enabled global enabled 0
+	config_get profile global profile ''
+	config_get log_level global log_level 'warning'
+	config_get api_listen global api_listen '0.0.0.0:9090'
+	config_get api_secret global api_secret ''
+	config_get_bool external_ui_enabled global external_ui_enabled 1
+	config_get helper_api_listen global helper_api_listen '127.0.0.1:1058'
+	config_get home_dir global home_dir '/tmp/chord/home'
+	config_get run_dir global run_dir '/tmp/chord/run'
+	config_get routing_mark global routing_mark '9011'
+
+	config_get proxy_mode proxy mode 'redirect'
+	config_get redir_port proxy redir_port '7891'
+	config_get tproxy_port proxy tproxy_port '7892'
+	config_get access_control_mode proxy access_control_mode 'all'
+
+	config_get dns_access_mode dns access_mode 'dnat'
+	config_get tap_port dns tap_port '1053'
+	config_get core_dns_port dns core_dns_port '1054'
+	config_get dnsmasq_backup_port dns dnsmasq_backup_port '5354'
+	config_get dns_mode dns mode 'managed'
+	config_get ipv6_dns dns ipv6_dns '1'
+
+	config_get ring_capacity adblock ring_capacity '2000'
+
+	[ -n "$home_dir" ] || home_dir='/tmp/chord/home'
+	[ -n "$run_dir" ] || run_dir='/tmp/chord/run'
+	[ -n "$tap_port" ] || tap_port=1053
+	[ -n "$core_dns_port" ] || core_dns_port=1054
+	[ -n "$dnsmasq_backup_port" ] || dnsmasq_backup_port=5354
+	[ -n "$helper_api_listen" ] || helper_api_listen='127.0.0.1:1058'
+	[ -n "$ring_capacity" ] || ring_capacity=2000
+	[ -n "$log_level" ] || log_level=warning
+	[ -n "$proxy_mode" ] || proxy_mode=redirect
+	[ -n "$dns_access_mode" ] || dns_access_mode=dnat
+}
+
+is_enabled_value() {
+	case "$1" in
+		1|true|yes|on|TRUE|YES|ON) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+#
+# Export UCI /etc/config/chord to JSON for chord-helper compile.
+# Shapes:
+#   { "global": {...}, "proxy": {...}, "dns": {...}, "adblock": {...},
+#     "overrides": [ { "name": "...", ... } ] }
+# Options stay JSON strings, UCI lists become arrays. All named sections are
+# exported at the top level, while repeated/anonymous override sections are
+# collected in the "overrides" array.
+#
+export_uci_json() {
+	local out="$1"
+	local dir="${out%/*}"
+	local tmp="${out}.tmp.$$"
+
+	[ -n "$dir" ] || dir=/tmp/chord/run
+	mkdir -p "$dir"
+
+	if ! command -v uci >/dev/null 2>&1; then
+		printf '{}\n' > "$tmp"
+		mv -f "$tmp" "$out"
+		return 0
+	fi
+
+	uci -q show chord 2>/dev/null | awk '
+	function json_escape(s,    i, n, c, r) {
+		r = ""
+		n = length(s)
+		for (i = 1; i <= n; i++) {
+			c = substr(s, i, 1)
+			if (c == "\\") r = r "\\\\"
+			else if (c == "\"") r = r "\\\""
+			else if (c == "\t") r = r "\\t"
+			else if (c == "\r") r = r "\\r"
+			else if (c == "\n") r = r "\\n"
+			else r = r c
+		}
+		return r
+	}
+
+	function is_list_key(k) {
+		if (k == "bypass_cgroup" || k == "direct_dns" || k == "proxy_dns" || k == "preset")
+			return 1
+		return (k ~ /(_list|_lists|_domains|_cgroups|_macs|_ips|_presets)$/)
+	}
+
+	function parse_rhs(rhs,    i, n, c) {
+		vcount = 0
+		vt = ""
+		inq = 0
+		i = 1
+		n = length(rhs)
+		while (i <= n) {
+			c = substr(rhs, i, 1)
+			if (inq == 0) {
+				if (c == " " || c == "\t") {
+					i++
+					continue
+				}
+				if (c == sq) {
+					inq = 1
+					vt = ""
+					i++
+					continue
+				}
+				inq = 2
+				vt = ""
+				continue
+			}
+			if (inq == 2) {
+				if (c == " " || c == "\t") {
+					vcount++
+					vtok[vcount] = vt
+					vt = ""
+					inq = 0
+					i++
+					continue
+				}
+				vt = vt c
+				i++
+				continue
+			}
+			if (c == sq) {
+				if (substr(rhs, i, 4) == sq "\\" sq sq) {
+					vt = vt sq
+					i += 4
+					continue
+				}
+				vcount++
+				vtok[vcount] = vt
+				vt = ""
+				inq = 0
+				i++
+				continue
+			}
+			vt = vt c
+			i++
+		}
+		if (inq == 1 || inq == 2) {
+			vcount++
+			vtok[vcount] = vt
+		}
+	}
+
+	function emit_object(sec, ind,    ki, key, n, j) {
+		printf "%s{", ind
+		for (ki = 1; ki <= kn[sec]; ki++) {
+			key = key_order[sec, ki]
+			if (ki > 1) printf ","
+			printf "\n%s  \"%s\": ", ind, json_escape(key)
+			n = vc[sec, key]
+			if (is_list_key(key) || n > 1) {
+				printf "["
+				for (j = 1; j <= n; j++) {
+					if (j > 1) printf ", "
+					printf "\"%s\"", json_escape(vals[sec, key, j])
+				}
+				printf "]"
+			} else if (n == 1) {
+				printf "\"%s\"", json_escape(vals[sec, key, 1])
+			} else {
+				printf "\"\""
+			}
+		}
+		if (kn[sec] > 0) printf "\n%s}", ind
+		else printf "}"
+	}
+
+	function emit_override(sec, ind,    ki, key, n, j, first) {
+		printf "%s{", ind
+		printf "\n%s  \"name\": \"%s\"", ind, json_escape(sec)
+		first = 0
+		for (ki = 1; ki <= kn[sec]; ki++) {
+			key = key_order[sec, ki]
+			if (key == "name") continue
+			if (!first) printf ","
+			first = 0
+			printf "\n%s  \"%s\": ", ind, json_escape(key)
+			n = vc[sec, key]
+			if (is_list_key(key) || n > 1) {
+				printf "["
+				for (j = 1; j <= n; j++) {
+					if (j > 1) printf ", "
+					printf "\"%s\"", json_escape(vals[sec, key, j])
+				}
+				printf "]"
+			} else if (n == 1) {
+				printf "\"%s\"", json_escape(vals[sec, key, 1])
+			} else {
+				printf "\"\""
+			}
+		}
+		printf "\n%s}", ind
+	}
+
+	BEGIN {
+		sq = sprintf("%c", 39)
+		nsec = 0
+	}
+
+	{
+		line = $0
+		sub(/^chord\./, "", line)
+		eq = index(line, "=")
+		if (eq < 1) next
+		lhs = substr(line, 1, eq - 1)
+		rhs = substr(line, eq + 1)
+		dot = index(lhs, ".")
+		if (dot == 0) {
+			sec = lhs
+			if (!(sec in sec_seen)) {
+				sec_seen[sec] = 1
+				sec_order[++nsec] = sec
+			}
+			sec_type[sec] = rhs
+			next
+		}
+		sec = substr(lhs, 1, dot - 1)
+		key = substr(lhs, dot + 1)
+		if (!(sec in sec_seen)) {
+			sec_seen[sec] = 1
+			sec_order[++nsec] = sec
+		}
+		if (!((sec SUBSEP key) in key_seen)) {
+			key_seen[sec SUBSEP key] = 1
+			kn[sec]++
+			key_order[sec, kn[sec]] = key
+		}
+		parse_rhs(rhs)
+		for (j = 1; j <= vcount; j++) {
+			vc[sec, key]++
+			vals[sec, key, vc[sec, key]] = vtok[j]
+		}
+	}
+
+	END {
+		printf "{\n"
+		first = 1
+		for (si = 1; si <= nsec; si++) {
+			sec = sec_order[si]
+			if (substr(sec, 1, 1) == "@") continue
+			if (sec_type[sec] == "override") continue
+			if (!first) printf ",\n"
+			printf "  \"%s\": ", json_escape(sec)
+			emit_object(sec, "  ")
+			first = 0
+		}
+		if (!first) printf ",\n"
+		printf "  \"overrides\": ["
+		ovfirst = 1
+		for (si = 1; si <= nsec; si++) {
+			sec = sec_order[si]
+			if (sec_type[sec] != "override") continue
+			if (!ovfirst) printf ",\n"
+			emit_override(sec, "    ")
+			ovfirst = 0
+		}
+		if (!ovfirst) printf "\n  "
+		printf "]\n}\n"
+	}
+	' > "$tmp"
+
+	if [ ! -s "$tmp" ]; then
+		printf '{"overrides":[]}\n' > "$tmp"
+	fi
+	if ! mv -f "$tmp" "$out"; then
+		rm -f "$tmp"
+		return 1
+	fi
+	chmod 600 "$out" 2>/dev/null || true
+	return 0
+}
+
+resolve_profile() {
+	local requested="$1"
+	local f
+
+	if [ -z "$requested" ]; then
+		for f in "$CONFIG_DIR/profiles"/*.yaml; do
+			if [ -f "$f" ]; then
+				printf '%s' "$f"
+				return 0
+			fi
+		done
+		return 1
+	fi
+
+	case "$requested" in
+		*../*|*/..|..|.|*'\n'*)
+			return 1
+			;;
+		/*)
+			[ -f "$requested" ] || return 1
+			printf '%s' "$requested"
+			return 0
+			;;
+		*/*)
+			return 1
+			;;
+	esac
+
+	if [ -f "$CONFIG_DIR/profiles/$requested" ]; then
+		printf '%s' "$CONFIG_DIR/profiles/$requested"
+		return 0
+	fi
+	case "$requested" in
+		*.yaml) ;;
+		*)
+			if [ -f "$CONFIG_DIR/profiles/$requested.yaml" ]; then
+				printf '%s' "$CONFIG_DIR/profiles/$requested.yaml"
+				return 0
+			fi
+			;;
+	esac
+	return 1
+}
+
+is_mounted() {
+	local mp="$1"
+	[ -r /proc/mounts ] || return 1
+	grep -qsF " $mp " /proc/mounts
+}
+
+safe_umount() {
+	local mp="$1"
+	is_mounted "$mp" || return 0
+	umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
+}
+
+bind_mount_path() {
+	local src="$1"
+	local dst="$2"
+	[ -e "$src" ] || return 0
+
+	if [ -d "$src" ]; then
+		mkdir -p "$dst" 2>/dev/null || true
+	else
+		mkdir -p "${dst%/*}" 2>/dev/null || true
+		[ -e "$dst" ] || : > "$dst" 2>/dev/null || true
+	fi
+
+	safe_umount "$dst"
+	if mount --bind "$src" "$dst" 2>/dev/null; then
+		return 0
+	fi
+
+	if [ -f "$src" ]; then
+		cp -f "$src" "$dst" 2>/dev/null || log_warn "failed to bind/copy $src to $dst"
+	else
+		log_warn "failed to bind-mount $src at $dst"
+	fi
+}
+
+prepare_runtime_mounts() {
+	local ui_src=''
+	local f
+
+	mkdir -p "$home_dir" "$home_dir/ui" "$home_dir/geodata" "$home_dir/ruleset" \
+		"$run_dir" "$CONFIG_DIR/profiles" "$CONFIG_DIR/geodata" \
+		"$CONFIG_DIR/ruleset" "$CONFIG_DIR/ui" 2>/dev/null || true
+
+	# Prefer on-demand updated UI in /etc/chord/ui, otherwise use the
+	# prepackaged chord-ui-zashboard files in /usr/share/chord/ui.
+	if [ -f "$CONFIG_DIR/ui/index.html" ]; then
+		ui_src="$CONFIG_DIR/ui"
+	elif [ -f /usr/share/chord/ui/index.html ]; then
+		ui_src=/usr/share/chord/ui
+	elif [ -d "$CONFIG_DIR/ui" ] && [ -n "$(ls -A "$CONFIG_DIR/ui" 2>/dev/null)" ]; then
+		ui_src="$CONFIG_DIR/ui"
+	elif [ -d /usr/share/chord/ui ] && [ -n "$(ls -A /usr/share/chord/ui 2>/dev/null)" ]; then
+		ui_src=/usr/share/chord/ui
+	fi
+
+	# CONCORD refuses symlinked UI directories; bind-mount a real directory.
+	if [ -n "$ui_src" ]; then
+		bind_mount_path "$ui_src" "$home_dir/ui"
+	fi
+
+	if [ -d "$CONFIG_DIR/geodata" ]; then
+		bind_mount_path "$CONFIG_DIR/geodata" "$home_dir/geodata"
+	fi
+	for f in GeoSite.dat geoip.metadb Country.mmdb ASN.mmdb; do
+		if [ -f "$CONFIG_DIR/geodata/$f" ]; then
+			bind_mount_path "$CONFIG_DIR/geodata/$f" "$home_dir/$f"
+		fi
+	done
+	if [ -d "$CONFIG_DIR/ruleset" ]; then
+		bind_mount_path "$CONFIG_DIR/ruleset" "$home_dir/ruleset"
+	fi
+}
+
+unmount_runtime_mounts() {
+	local f
+	safe_umount "$home_dir/ui"
+	safe_umount "$home_dir/geodata"
+	safe_umount "$home_dir/ruleset"
+	for f in GeoSite.dat geoip.metadb Country.mmdb ASN.mmdb; do
+		safe_umount "$home_dir/$f"
+	done
+}
+
+compile_config() {
+	local profile_path="$1"
+	local new_file="$run_dir/config.yaml.new"
+	local out rc
+
+	# Stage with: chord-helper compile --profile <path> --config-json
+	# /tmp/chord/run/uci-export.json --output <staging> [--resolv ...].
+	rm -f "$new_file"
+
+	if [ -f "$RESOLV_AUTO" ]; then
+		out=$("$HELPER" compile --profile "$profile_path" \
+			--config-json "$run_dir/uci-export.json" \
+			--output "$new_file" --resolv "$RESOLV_AUTO" 2>&1)
+		rc=$?
+	else
+		out=$("$HELPER" compile --profile "$profile_path" \
+			--config-json "$run_dir/uci-export.json" \
+			--output "$new_file" 2>&1)
+		rc=$?
+	fi
+
+	if [ "$rc" -ne 0 ] || [ ! -s "$new_file" ]; then
+		log_error "chord-helper compile failed: $out"
+		rm -f "$new_file"
+		return 1
+	fi
+
+	# Contract: validate with `concord -t -c <file>` and never pass the home
+	# directory flag to a validation run.
+	out=$("$CONCORD" -t -c "$new_file" 2>&1)
+	rc=$?
+	if [ "$rc" -ne 0 ]; then
+		log_error "concord -t -c rejected staged config: $out"
+		rm -f "$new_file"
+		return 1
+	fi
+	if [ -n "$out" ]; then
+		log_warn "concord -t -c warnings: $out"
+	fi
+
+	chmod 600 "$new_file" 2>/dev/null || true
+	if ! mv -f "$new_file" "$run_dir/config.yaml"; then
+		log_error "failed to atomically replace $run_dir/config.yaml"
+		rm -f "$new_file"
+		return 1
+	fi
+	chmod 600 "$run_dir/config.yaml" 2>/dev/null || true
+	return 0
+}
+
+apply_network_rules() {
+	if [ -f "$LIB_DIR/dns_mode.uc" ] && command -v ucode >/dev/null 2>&1; then
+		ucode "$LIB_DIR/dns_mode.uc" apply "$run_dir" || log_warn "dns_mode apply failed"
+	fi
+	if [ -f "$LIB_DIR/firewall.uc" ] && command -v ucode >/dev/null 2>&1; then
+		ucode "$LIB_DIR/firewall.uc" apply "$run_dir" || log_warn "firewall apply failed"
+	fi
+}
+
+register_daemons() {
+	local tap_listen upstream tap_ring leases hosts
+
+	# Start both `chord-helper daemon ...` and
+	# `concord run -d <home_dir> -c <run_dir>/config.yaml` under procd.
+
+	if is_enabled_value "$ipv6_dns"; then
+		tap_listen="[::]:$tap_port"
+	else
+		tap_listen="0.0.0.0:$tap_port"
+	fi
+	upstream="127.0.0.1:$core_dns_port"
+	tap_ring="$ring_capacity"
+	leases=/tmp/dhcp.leases
+	hosts=/etc/hosts
+
+	procd_open_instance chord-helper
+	procd_set_param command "$HELPER" daemon \
+		--tap-listen "$tap_listen" \
+		--upstream "$upstream" \
+		--api-listen "$helper_api_listen" \
+		--ring-capacity "$tap_ring" \
+		--leases "$leases" \
+		--hosts "$hosts"
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+
+	procd_open_instance concord
+	procd_set_param command "$CONCORD" run -d "$home_dir" -c "$run_dir/config.yaml"
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_set_param env RUST_LOG="$log_level"
+	procd_close_instance
+}
+
+start_service() {
+	local profile_path
+
+	load_settings
+	if ! is_enabled_value "$enabled"; then
+		log_info "disabled in /etc/config/chord"
+		return 0
+	fi
+
+	[ -x "$HELPER" ] || {
+		log_error "missing executable $HELPER"
+		return 1
+	}
+	[ -x "$CONCORD" ] || {
+		log_error "missing executable $CONCORD"
+		return 1
+	}
+
+	mkdir -p "$home_dir" "$run_dir" "$CONFIG_DIR/profiles" "$CONFIG_DIR/geodata" "$CONFIG_DIR/ui" 2>/dev/null || true
+
+	# Runtime config snapshot: /tmp/chord/run/uci-export.json (when run_dir is
+	# left at its default).
+	export_uci_json "$run_dir/uci-export.json" || {
+		log_error "failed to export UCI config"
+		return 1
+	}
+
+	profile_path="$(resolve_profile "$profile")"
+	if [ -z "$profile_path" ]; then
+		log_error "no usable profile found (global.profile='$profile')"
+		return 1
+	fi
+
+	prepare_runtime_mounts
+
+	if [ -f "$LIB_DIR/geo.uc" ] && command -v ucode >/dev/null 2>&1; then
+		ucode "$LIB_DIR/geo.uc" ensure "$run_dir" >/dev/null 2>&1 || log_warn "geo ensure failed"
+	fi
+
+	compile_config "$profile_path" || return 1
+	apply_network_rules
+	register_daemons
+	log_info "started with profile $profile_path"
+	return 0
+}
+
+stop_service() {
+	load_settings
+
+	# Withdraw the firewall first so traffic stops hitting the proxy/tap.
+	if [ -f "$LIB_DIR/firewall.uc" ] && command -v ucode >/dev/null 2>&1; then
+		ucode "$LIB_DIR/firewall.uc" cleanup "$run_dir" || {
+			log_warn "firewall cleanup failed; deleting table directly"
+			nft delete table inet chord 2>/dev/null || true
+		}
+	else
+		nft delete table inet chord 2>/dev/null || true
+	fi
+
+	# Restore dnsmasq's original port if exclusive_53 migrated it.
+	if [ -f "$LIB_DIR/dns_mode.uc" ] && command -v ucode >/dev/null 2>&1; then
+		ucode "$LIB_DIR/dns_mode.uc" rollback "$run_dir" || log_warn "dns_mode rollback failed"
+	fi
+
+	unmount_runtime_mounts
+	log_info "stopped"
+	return 0
+}
+
+reload_service() {
+	local profile_path pids
+
+	load_settings
+	if ! is_enabled_value "$enabled"; then
+		log_info "disabled; reload skipped"
+		return 0
+	fi
+
+	mkdir -p "$run_dir" "$home_dir" 2>/dev/null || true
+	export_uci_json "$run_dir/uci-export.json" || {
+		log_error "failed to export UCI config during reload"
+		return 1
+	}
+
+	profile_path="$(resolve_profile "$profile")"
+	if [ -z "$profile_path" ]; then
+		log_error "no usable profile found during reload"
+		return 1
+	fi
+
+	# Stage + compile + validate + atomic rename. On failure the old
+	# /tmp/chord/run/config.yaml remains active untouched.
+	compile_config "$profile_path" || return 1
+
+	apply_network_rules
+
+	pids="$(pidof concord 2>/dev/null)"
+	if [ -z "$pids" ]; then
+		log_error "concord is not running, cannot send SIGHUP"
+		return 1
+	fi
+	# Hot reload contract: invalid configs never reach here, so SIGHUP is safe.
+	if ! kill -HUP $pids 2>/dev/null; then
+		log_error "failed to send SIGHUP to concord ($pids)"
+		return 1
+	fi
+	log_info "reloaded config via SIGHUP (pid $pids)"
+	return 0
+}
+
+service_triggers() {
+	procd_add_reload_trigger "chord"
+}

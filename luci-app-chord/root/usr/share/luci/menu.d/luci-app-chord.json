@@ -1,0 +1,86 @@
+{
+	"admin/services/chord": {
+		"title": "Chord",
+		"order": 60,
+		"action": {
+			"type": "alias",
+			"path": "admin/services/chord/overview"
+		},
+		"depends": {
+			"acl": ["luci-app-chord"],
+			"uci": { "chord": true }
+		}
+	},
+	"admin/services/chord/overview": {
+		"title": "Overview",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "chord/overview"
+		},
+		"depends": {
+			"acl": ["luci-app-chord"],
+			"uci": { "chord": true }
+		}
+	},
+	"admin/services/chord/dns": {
+		"title": "DNS",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "chord/dns"
+		},
+		"depends": {
+			"acl": ["luci-app-chord"],
+			"uci": { "chord": true }
+		}
+	},
+	"admin/services/chord/overrides": {
+		"title": "Overrides",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "chord/overrides"
+		},
+		"depends": {
+			"acl": ["luci-app-chord"],
+			"uci": { "chord": true }
+		}
+	},
+	"admin/services/chord/adblock": {
+		"title": "Adblock",
+		"order": 40,
+		"action": {
+			"type": "view",
+			"path": "chord/adblock"
+		},
+		"depends": {
+			"acl": ["luci-app-chord"],
+			"uci": { "chord": true }
+		}
+	},
+	"admin/services/chord/profiles": {
+		"title": "Profiles",
+		"order": 50,
+		"action": {
+			"type": "view",
+			"path": "chord/profiles"
+		},
+		"depends": {
+			"acl": ["luci-app-chord"],
+			"uci": { "chord": true }
+		}
+	},
+	"admin/services/chord/proxy": {
+		"title": "Proxy",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "chord/proxy"
+		},
+		"depends": {
+			"acl": ["luci-app-chord"],
+			"uci": { "chord": true }
+		}
+	}
+}

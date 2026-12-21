@@ -1,0 +1,980 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "未知错误"
+msgstr "未知错误"
+
+msgid "操作失败："
+msgstr "操作失败："
+
+msgid "取消"
+msgstr "取消"
+
+msgid "确定"
+msgstr "确定"
+
+msgid "端口必须为 1–65535 之间的整数。"
+msgstr "端口必须为 1–65535 之间的整数。"
+
+msgid "Fake-IP 网段不能为空。"
+msgstr "Fake-IP 网段不能为空。"
+
+msgid "nameserver-policy 每行需使用“键 = 值”格式。"
+msgstr "nameserver-policy 每行需使用“键 = 值”格式。"
+
+msgid "预览失败"
+msgstr "预览失败"
+
+msgid "默认代理组："
+msgstr "默认代理组："
+
+msgid "未确定"
+msgstr "未确定"
+
+msgid "自动读取的 ISP DNS："
+msgstr "自动读取的 ISP DNS："
+
+msgid "无"
+msgstr "无"
+
+msgid "编译警告"
+msgstr "编译警告"
+
+msgid "Fake-IP 过滤规则顺序（fake-ip-filter）"
+msgstr "Fake-IP 过滤规则顺序（fake-ip-filter）"
+
+msgid "无过滤规则。"
+msgstr "无过滤规则。"
+
+msgid "nameserver-policy 策略"
+msgstr "nameserver-policy 策略"
+
+msgid "域名 / 规则集键"
+msgstr "域名 / 规则集键"
+
+msgid "上游或拦截动作"
+msgstr "上游或拦截动作"
+
+msgid "无 nameserver-policy 策略。"
+msgstr "无 nameserver-policy 策略。"
+
+msgid "编译后的 DNS YAML"
+msgstr "编译后的 DNS YAML"
+
+msgid "（空）"
+msgstr "（空）"
+
+msgid "DNS 编译预览"
+msgstr "DNS 编译预览"
+
+msgid "预览基于已保存的 UCI 配置与当前 Profile，不会修改任何文件。"
+msgstr "预览基于已保存的 UCI 配置与当前 Profile，不会修改任何文件。"
+
+msgid "关闭"
+msgstr "关闭"
+
+msgid "DNS 预览失败："
+msgstr "DNS 预览失败："
+
+msgid "当前处于手动锁定状态（manual_dirty=1）。导入自动推导结果会覆盖手动 DNS 字段并解除锁定，是否继续？"
+msgstr "当前处于手动锁定状态（manual_dirty=1）。导入自动推导结果会覆盖手动 DNS 字段并解除锁定，是否继续？"
+
+msgid "将用自动推导结果写入 UCI 手动 DNS 字段（fake_ip_filter、nameserver_policy 等），是否继续？"
+msgstr "将用自动推导结果写入 UCI 手动 DNS 字段（fake_ip_filter、nameserver_policy 等），是否继续？"
+
+msgid "一键导入自动推导结果"
+msgstr "一键导入自动推导结果"
+
+msgid "导入"
+msgstr "导入"
+
+msgid "重置为自动推导"
+msgstr "重置为自动推导"
+
+msgid "将清除手动锁定状态与手动 DNS 字段，并重新导入自动推导结果，是否继续？"
+msgstr "将清除手动锁定状态与手动 DNS 字段，并重新导入自动推导结果，是否继续？"
+
+msgid "重置"
+msgstr "重置"
+
+msgid "导入失败"
+msgstr "导入失败"
+
+msgid "已导入自动推导 DNS 结果。"
+msgstr "已导入自动推导 DNS 结果。"
+
+msgid "警告："
+msgstr "警告："
+
+msgid "维度"
+msgstr "维度"
+
+msgid "DNAT 模式（默认）"
+msgstr "DNAT 模式（默认）"
+
+msgid "独占 :53 模式"
+msgstr "独占 :53 模式"
+
+msgid "监听关系"
+msgstr "监听关系"
+
+msgid "dnsmasq 保留 :53，Chord Tap 在 Tap 端口接收并转发至核心端口"
+msgstr "dnsmasq 保留 :53，Chord Tap 在 Tap 端口接收并转发至核心端口"
+
+msgid "Chord 直接监听 :53，dnsmasq 迁移到备用端口"
+msgstr "Chord 直接监听 :53，dnsmasq 迁移到备用端口"
+
+msgid "客户端源 IP"
+msgstr "客户端源 IP"
+
+msgid "由 Tap 透传并保留真实客户端源 IP"
+msgstr "由 Tap 透传并保留真实客户端源 IP"
+
+msgid "由 Chord 直接接收，天然保留源 IP"
+msgstr "由 Chord 直接接收，天然保留源 IP"
+
+msgid "适用场景"
+msgstr "适用场景"
+
+msgid "与 DHCP、RA 和本地解析共存，适合作为默认模式"
+msgstr "与 DHCP、RA 和本地解析共存，适合作为默认模式"
+
+msgid "所有 DNS 查询统一进入 Chord，需留意与其它占用 :53 的服务冲突"
+msgstr "所有 DNS 查询统一进入 Chord，需留意与其它占用 :53 的服务冲突"
+
+msgid "当前为独占 :53 模式：保存并应用后 dnsmasq 将迁移到备用端口，Chord 直接监听 :53。请确认局域网 DHCP 下发的 DNS 指向本路由器。"
+msgstr "当前为独占 :53 模式：保存并应用后 dnsmasq 将迁移到备用端口，Chord 直接监听 :53。请确认局域网 DHCP 下发的 DNS 指向本路由器。"
+
+msgid "当前为 DNAT 模式：dnsmasq 继续监听 :53，局域网查询经防火墙 DNAT 转入 Chord DNS Tap。"
+msgstr "当前为 DNAT 模式：dnsmasq 继续监听 :53，局域网查询经防火墙 DNAT 转入 Chord DNS Tap。"
+
+msgid "DNS 接入方式"
+msgstr "DNS 接入方式"
+
+msgid "接入模式"
+msgstr "接入模式"
+
+msgid "选择 DNAT 模式或独占 :53 模式；切换后请同步确认 DHCP 下发的 DNS 地址与防火墙规则。"
+msgstr "选择 DNAT 模式或独占 :53 模式；切换后请同步确认 DHCP 下发的 DNS 地址与防火墙规则。"
+
+msgid "DNAT 模式（默认，dnsmasq 监听 :53 + Chord DNS Tap）"
+msgstr "DNAT 模式（默认，dnsmasq 监听 :53 + Chord DNS Tap）"
+
+msgid "独占 :53 模式（Chord 直接监听 :53，dnsmasq 使用备用端口）"
+msgstr "独占 :53 模式（Chord 直接监听 :53，dnsmasq 使用备用端口）"
+
+msgid "DNS Tap 端口"
+msgstr "DNS Tap 端口"
+
+msgid "DNAT 模式下监听并接收局域网 DNS 请求。"
+msgstr "DNAT 模式下监听并接收局域网 DNS 请求。"
+
+msgid "核心 DNS 端口"
+msgstr "核心 DNS 端口"
+
+msgid "concord 核心监听的 DNS 端口，由 Tap 转发。"
+msgstr "concord 核心监听的 DNS 端口，由 Tap 转发。"
+
+msgid "dnsmasq 备用端口"
+msgstr "dnsmasq 备用端口"
+
+msgid "独占 :53 模式下 dnsmasq 迁移到的端口。"
+msgstr "独占 :53 模式下 dnsmasq 迁移到的端口。"
+
+msgid "双轴 DNS 与解析模式"
+msgstr "双轴 DNS 与解析模式"
+
+msgid "DNS 工作模式"
+msgstr "DNS 工作模式"
+
+msgid "托管模式：由 chord-helper 自动编译双轴 DNS 与 Fake-IP 过滤；透传模式：跳过 DNS 自动改写，直接保留 Profile 中的 DNS 部分。"
+msgstr "托管模式：由 chord-helper 自动编译双轴 DNS 与 Fake-IP 过滤；透传模式：跳过 DNS 自动改写，直接保留 Profile 中的 DNS 部分。"
+
+msgid "托管模式（双轴 DNS 自动编译）"
+msgstr "托管模式（双轴 DNS 自动编译）"
+
+msgid "透传模式（原样保留 Profile DNS）"
+msgstr "透传模式（原样保留 Profile DNS）"
+
+msgid "解析模式"
+msgstr "解析模式"
+
+msgid "Fake-IP 模式按 fake-ip-filter 顺序分流；Real-IP（redir-host）返回真实地址，由代理轴与规则共同决定出口。"
+msgstr "Fake-IP 模式按 fake-ip-filter 顺序分流；Real-IP（redir-host）返回真实地址，由代理轴与规则共同决定出口。"
+
+msgid "Fake-IP"
+msgstr "Fake-IP"
+
+msgid "Real-IP（redir-host）"
+msgstr "Real-IP（redir-host）"
+
+msgid "规则轴"
+msgstr "规则轴"
+
+msgid "自动推导：每次编译根据 Profile、覆写与广告规则实时生成；手动编辑：锁定使用下方 Fake-IP 过滤规则与 nameserver-policy 字段。"
+msgstr "自动推导：每次编译根据 Profile、覆写与广告规则实时生成；手动编辑：锁定使用下方 Fake-IP 过滤规则与 nameserver-policy 字段。"
+
+msgid "自动推导（推荐）"
+msgstr "自动推导（推荐）"
+
+msgid "手动编辑（锁定 manual_dirty=1）"
+msgstr "手动编辑（锁定 manual_dirty=1）"
+
+msgid "直连轴"
+msgstr "直连轴"
+
+msgid "启用后优先从系统 resolv.conf.auto 读取当前网络下发的 ISP DNS；若不可用则回退到下方直连 DNS 或公共 DoH。不会硬编码任何地区运营商 DNS。"
+msgstr "启用后优先从系统 resolv.conf.auto 读取当前网络下发的 ISP DNS；若不可用则回退到下方直连 DNS 或公共 DoH。不会硬编码任何地区运营商 DNS。"
+
+msgid "自动读取系统上游 DNS（auto_isp_dns）"
+msgstr "自动读取系统上游 DNS（auto_isp_dns）"
+
+msgid "IPv6 DNS"
+msgstr "IPv6 DNS"
+
+msgid "允许解析与使用 IPv6 上游 DNS。"
+msgstr "允许解析与使用 IPv6 上游 DNS。"
+
+msgid "启用 IPv6 DNS"
+msgstr "启用 IPv6 DNS"
+
+msgid "Fake-IP 网段"
+msgstr "Fake-IP 网段"
+
+msgid "Fake-IP 地址池范围，例如 198.18.0.1/16。"
+msgstr "Fake-IP 地址池范围，例如 198.18.0.1/16。"
+
+msgid "本地域名后缀"
+msgstr "本地域名后缀"
+
+msgid "局域网或本地域名会优先走直连 DNS。"
+msgstr "局域网或本地域名会优先走直连 DNS。"
+
+msgid "Real-IP 代理 DNS 绑定方式"
+msgstr "Real-IP 代理 DNS 绑定方式"
+
+msgid "group_suffix：在代理 DNS 上游后追加 #<默认代理组>；respect_rules：启用 respect-rules，让 DNS 请求遵循分流规则选择出口。"
+msgstr "group_suffix：在代理 DNS 上游后追加 #<默认代理组>；respect_rules：启用 respect-rules，让 DNS 请求遵循分流规则选择出口。"
+
+msgid "group_suffix（追加代理组后缀）"
+msgstr "group_suffix（追加代理组后缀）"
+
+msgid "respect_rules（遵循分流规则）"
+msgstr "respect_rules（遵循分流规则）"
+
+msgid "默认代理组"
+msgstr "默认代理组"
+
+msgid "Real-IP 模式与覆写回退使用的默认代理组；留空时使用 MATCH 目标组。"
+msgstr "Real-IP 模式与覆写回退使用的默认代理组；留空时使用 MATCH 目标组。"
+
+msgid "直连 DNS 上游"
+msgstr "直连 DNS 上游"
+
+msgid "每行一个上游地址。直连轴用于 CN 与直连规则；auto_isp_dns 可用时优先使用系统读取结果。"
+msgstr "每行一个上游地址。直连轴用于 CN 与直连规则；auto_isp_dns 可用时优先使用系统读取结果。"
+
+msgid "代理 DNS 上游"
+msgstr "代理 DNS 上游"
+
+msgid "每行一个上游地址。代理轴用于海外与代理域名解析，避免 DNS 泄漏。"
+msgstr "每行一个上游地址。代理轴用于海外与代理域名解析，避免 DNS 泄漏。"
+
+msgid "手动 DNS 已锁定（manual_dirty=1）"
+msgstr "手动 DNS 已锁定（manual_dirty=1）"
+
+msgid "自动推导结果不会覆盖当前手动 DNS 字段；如需让自动推导生效，请点击“重置为自动推导”或使用“一键导入自动推导结果”。"
+msgstr "自动推导结果不会覆盖当前手动 DNS 字段；如需让自动推导生效，请点击“重置为自动推导”或使用“一键导入自动推导结果”。"
+
+msgid "当前为自动推导模式（manual_dirty=0）：编译时按 Profile、置顶覆写与广告规则实时生成 DNS。"
+msgstr "当前为自动推导模式（manual_dirty=0）：编译时按 Profile、置顶覆写与广告规则实时生成 DNS。"
+
+msgid "Fake-IP 过滤规则"
+msgstr "Fake-IP 过滤规则"
+
+msgid "手动编辑模式下生效，每行一条按优先级排列的 fake-ip-filter 规则。顺序语义：Allow → Direct → Proxy → Block/Adblock → 本地与直连规则 → MATCH,fake-ip。"
+msgstr "手动编辑模式下生效，每行一条按优先级排列的 fake-ip-filter 规则。顺序语义：Allow → Direct → Proxy → Block/Adblock → 本地与直连规则 → MATCH,fake-ip。"
+
+msgid "nameserver-policy"
+msgstr "nameserver-policy"
+
+msgid "手动编辑模式下生效，每行“键 = 值”。显式域名键优先于 rule-set: 键，可用于 Allow 等例外策略。"
+msgstr "手动编辑模式下生效，每行“键 = 值”。显式域名键优先于 rule-set: 键，可用于 Allow 等例外策略。"
+
+msgid "手动编辑轴（高级）"
+msgstr "手动编辑轴（高级）"
+
+msgid "Chord DNS 设置"
+msgstr "Chord DNS 设置"
+
+msgid "配置 DNS 接入模式、Fake-IP / Real-IP 解析轴与自动推导 / 手动编辑轴。保存并应用后会重新编译并校验配置。"
+msgstr "配置 DNS 接入模式、Fake-IP / Real-IP 解析轴与自动推导 / 手动编辑轴。保存并应用后会重新编译并校验配置。"
+
+msgid "DNS 编译预览与自动推导"
+msgstr "DNS 编译预览与自动推导"
+
+msgid "“预览 DNS 编译结果”调用 chord-helper preview-dns 查看生成的过滤规则、nameserver-policy 与完整 DNS YAML；“一键导入自动推导结果”会把推导结果写入 UCI 手动字段。"
+msgstr "“预览 DNS 编译结果”调用 chord-helper preview-dns 查看生成的过滤规则、nameserver-policy 与完整 DNS YAML；“一键导入自动推导结果”会把推导结果写入 UCI 手动字段。"
+
+msgid "预览 DNS 编译结果"
+msgstr "预览 DNS 编译结果"
+
+msgid "保存并应用"
+msgstr "保存并应用"
+
+msgid "保存"
+msgstr "保存"
+
+msgid "放弃修改"
+msgstr "放弃修改"
+
+msgid "DNS 设置已保存。"
+msgstr "DNS 设置已保存。"
+
+msgid "已恢复为已保存的配置。"
+msgstr "已恢复为已保存的配置。"
+
+msgid "Proxy（代理）"
+msgstr "代理（Proxy）"
+
+msgid "Block（拦截）"
+msgstr "拦截（Block）"
+
+msgid "Allow（放行）"
+msgstr "放行（Allow）"
+
+msgid "Direct（直连）"
+msgstr "直连（Direct）"
+
+msgid "无法读取策略组"
+msgstr "无法读取策略组"
+
+msgid "目标组不存在，编译时将回退到 MATCH 目标组："
+msgstr "目标组不存在，编译时将回退到 MATCH 目标组："
+
+msgid "（未知）"
+msgstr "（未知）"
+
+msgid "默认（使用 MATCH 目标组）"
+msgstr "默认（使用 MATCH 目标组）"
+
+msgid "（不存在，将回退 MATCH）"
+msgstr "（不存在，将回退 MATCH）"
+
+msgid "输入目标策略组名称"
+msgstr "输入目标策略组名称"
+
+msgid "默认（MATCH 目标组："
+msgstr "默认（MATCH 目标组："
+
+msgid "自动"
+msgstr "自动"
+
+msgid "）"
+msgstr "）"
+
+msgid "不适用"
+msgstr "不适用"
+
+msgid "策略组列表不可用，无法校验目标组"
+msgstr "策略组列表不可用，无法校验目标组"
+
+msgid "已匹配策略组"
+msgstr "已匹配策略组"
+
+msgid "使用 MATCH 目标组："
+msgstr "使用 MATCH 目标组："
+
+msgid "（自动）"
+msgstr "（自动）"
+
+msgid "删除"
+msgstr "删除"
+
+msgid "暂无置顶覆盖规则，可在下方添加。"
+msgstr "暂无置顶覆盖规则，可在下方添加。"
+
+msgid "动作"
+msgstr "动作"
+
+msgid "域名 / 匹配条件"
+msgstr "域名 / 匹配条件"
+
+msgid "目标策略组"
+msgstr "目标策略组"
+
+msgid "状态与回退提示"
+msgstr "状态与回退提示"
+
+msgid "操作"
+msgstr "操作"
+
+msgid "多个域名以逗号或换行分隔"
+msgstr "多个域名以逗号或换行分隔"
+
+msgid "请输入至少一个域名。"
+msgstr "请输入至少一个域名。"
+
+msgid "添加覆盖规则"
+msgstr "添加覆盖规则"
+
+msgid "添加置顶覆盖"
+msgstr "添加置顶覆盖"
+
+msgid "支持 PassWall 风格匹配：domain.tld、full:domain.tld、domain:domain.tld、keyword:foo。"
+msgstr "支持 PassWall 风格匹配：domain.tld、full:domain.tld、domain:domain.tld、keyword:foo。"
+
+msgid "仅 Proxy 动作使用目标策略组；所选组不存在时编译阶段自动回退到 MATCH 目标组。"
+msgstr "仅 Proxy 动作使用目标策略组；所选组不存在时编译阶段自动回退到 MATCH 目标组。"
+
+msgid "仅 Proxy 动作可指定目标策略组。"
+msgstr "仅 Proxy 动作可指定目标策略组。"
+
+msgid "Chord 置顶覆盖"
+msgstr "Chord 置顶覆盖"
+
+msgid "兼容 PassWall 风格的置顶覆写。规则会在编译阶段注入配置顶部，优先于内置规则：Allow 豁免广告拦截并走正常路由；Direct 强制 real-ip 直连；Proxy 强制 fake-ip 代理并置于 geosite_cn 之前；Block 强制 real-ip 以落入 DNS 拒绝策略。"
+msgstr "兼容 PassWall 风格的置顶覆写。规则会在编译阶段注入配置顶部，优先于内置规则：Allow 豁免广告拦截并走正常路由；Direct 强制 real-ip 直连；Proxy 强制 fake-ip 代理并置于 geosite_cn 之前；Block 强制 real-ip 以落入 DNS 拒绝策略。"
+
+msgid "无法读取策略组列表："
+msgstr "无法读取策略组列表："
+
+msgid "仍可编辑覆盖规则，但暂时无法校验目标策略组是否存在；缺失的目标组将在编译时回退到 MATCH 目标组。"
+msgstr "仍可编辑覆盖规则，但暂时无法校验目标策略组是否存在；缺失的目标组将在编译时回退到 MATCH 目标组。"
+
+msgid "已读取策略组："
+msgstr "已读取策略组："
+
+msgid " 个；MATCH 目标组："
+msgstr " 个；MATCH 目标组："
+
+msgid "未检测到"
+msgstr "未检测到"
+
+msgid "规则提供者："
+msgstr "规则提供者："
+
+msgid "覆盖规则表"
+msgstr "覆盖规则表"
+
+msgid "覆盖域名不能为空。"
+msgstr "覆盖域名不能为空。"
+
+msgid "无效的覆盖动作："
+msgstr "无效的覆盖动作："
+
+msgid "置顶覆盖规则已保存。"
+msgstr "置顶覆盖规则已保存。"
+
+msgid "已放弃未保存的修改。"
+msgstr "已放弃未保存的修改。"
+
+msgid "基础反广告预设"
+msgstr "基础反广告预设"
+
+msgid "映射到 MetaCubeX 的 category-ads-all 规则集，覆盖常见广告与追踪域名。"
+msgstr "映射到 MetaCubeX 的 category-ads-all 规则集，覆盖常见广告与追踪域名。"
+
+msgid "常规广告分类"
+msgstr "常规广告分类"
+
+msgid "使用 category-ads 规则集，体积更小、覆盖面适中。"
+msgstr "使用 category-ads 规则集，体积更小、覆盖面适中。"
+
+msgid "全量广告分类"
+msgstr "全量广告分类"
+
+msgid "使用 category-ads-all 规则集，覆盖全部广告子分类。"
+msgstr "使用 category-ads-all 规则集，覆盖全部广告子分类。"
+
+msgid "统计接口返回错误"
+msgstr "统计接口返回错误"
+
+msgid "日志接口返回错误"
+msgstr "日志接口返回错误"
+
+msgid "已拦截"
+msgstr "已拦截"
+
+msgid "正常"
+msgstr "正常"
+
+msgid "错误"
+msgstr "错误"
+
+msgid "代理"
+msgstr "代理"
+
+msgid "拉黑"
+msgstr "拉黑"
+
+msgid "放行"
+msgstr "放行"
+
+msgid "直连"
+msgstr "直连"
+
+msgid "启用 DNS 层去广告"
+msgstr "启用 DNS 层去广告"
+
+msgid "NXDOMAIN（域名不存在）"
+msgstr "NXDOMAIN（域名不存在）"
+
+msgid "REFUSED（拒绝解析）"
+msgstr "REFUSED（拒绝解析）"
+
+msgid "空响应（零地址 / 成功）"
+msgstr "空响应（零地址 / 成功）"
+
+msgid "按间隔自动更新 .mrs 预设"
+msgstr "按间隔自动更新 .mrs 预设"
+
+msgid "去广告设置"
+msgstr "去广告设置"
+
+msgid "广告拦截完全在 DNS 层由 concord 完成：启用的 .mrs 规则集被注入 fake-ip-filter 并落下 rcode 响应，不增加数据面转发开销，也不运行额外的去广告核心。"
+msgstr "广告拦截完全在 DNS 层由 concord 完成：启用的 .mrs 规则集被注入 fake-ip-filter 并落下 rcode 响应，不增加数据面转发开销，也不运行额外的去广告核心。"
+
+msgid "总开关"
+msgstr "总开关"
+
+msgid "关闭后不再把 .mrs 预设注入 DNS 规则。"
+msgstr "关闭后不再把 .mrs 预设注入 DNS 规则。"
+
+msgid "拦截动作"
+msgstr "拦截动作"
+
+msgid "命中广告规则时由 nameserver-policy 返回的 rcode 响应。"
+msgstr "命中广告规则时由 nameserver-policy 返回的 rcode 响应。"
+
+msgid "自动更新"
+msgstr "自动更新"
+
+msgid "由后端按间隔检查并更新预设，仅在显式触发或到达间隔时写入持久化目录。"
+msgstr "由后端按间隔检查并更新预设，仅在显式触发或到达间隔时写入持久化目录。"
+
+msgid "更新间隔（小时）"
+msgstr "更新间隔（小时）"
+
+msgid "允许范围 1–8760 小时。"
+msgstr "允许范围 1–8760 小时。"
+
+msgid "内存日志环容量（条）"
+msgstr "内存日志环容量（条）"
+
+msgid "DNS 查询日志仅保存在 tmpfs 内存环形缓冲中，重启后清空；修改后需重启服务生效。"
+msgstr "DNS 查询日志仅保存在 tmpfs 内存环形缓冲中，重启后清空；修改后需重启服务生效。"
+
+msgid "自定义预设"
+msgstr "自定义预设"
+
+msgid "自定义 .mrs 预设，文件位于 /etc/chord/geodata/。"
+msgstr "自定义 .mrs 预设，文件位于 /etc/chord/geodata/。"
+
+msgid "移除"
+msgstr "移除"
+
+msgid "输入自定义预设标识"
+msgstr "输入自定义预设标识"
+
+msgid "预设标识仅允许字母、数字、点、下划线和连字符，且不能包含连续的点。"
+msgstr "预设标识仅允许字母、数字、点、下划线和连字符，且不能包含连续的点。"
+
+msgid "添加预设"
+msgstr "添加预设"
+
+msgid "一键更新 .mrs 预设"
+msgstr "一键更新 .mrs 预设"
+
+msgid ".mrs 广告预设"
+msgstr ".mrs 广告预设"
+
+msgid "预设以 .mrs 规则集保存到 /etc/chord/geodata/，下载采用临时文件后原子替换。点击“一键更新 .mrs 预设”会先保存当前勾选，再触发后端更新。"
+msgstr "预设以 .mrs 规则集保存到 /etc/chord/geodata/，下载采用临时文件后原子替换。点击“一键更新 .mrs 预设”会先保存当前勾选，再触发后端更新。"
+
+msgid "拦截统计"
+msgstr "拦截统计"
+
+msgid "统计数据来自 chord-helper 的内存环形缓冲与本地只读 API，每 5 秒自动刷新。"
+msgstr "统计数据来自 chord-helper 的内存环形缓冲与本地只读 API，每 5 秒自动刷新。"
+
+msgid "统计接口不可用："
+msgstr "统计接口不可用："
+
+msgid "重试"
+msgstr "重试"
+
+msgid "暂无统计数据。"
+msgstr "暂无统计数据。"
+
+msgid "总查询数"
+msgstr "总查询数"
+
+msgid "拦截率"
+msgstr "拦截率"
+
+msgid "客户端（Top 10）"
+msgstr "客户端（Top 10）"
+
+msgid "Top 拦截域名"
+msgstr "Top 拦截域名"
+
+msgid "域名关键字"
+msgstr "域名关键字"
+
+msgid "客户端 IP 或名称"
+msgstr "客户端 IP 或名称"
+
+msgid "全部状态"
+msgstr "全部状态"
+
+msgid "筛选"
+msgstr "筛选"
+
+msgid "时间"
+msgstr "时间"
+
+msgid "客户端"
+msgstr "客户端"
+
+msgid "域名"
+msgstr "域名"
+
+msgid "类型"
+msgstr "类型"
+
+msgid "状态"
+msgstr "状态"
+
+msgid "响应码"
+msgstr "响应码"
+
+msgid "解析结果"
+msgstr "解析结果"
+
+msgid "延迟"
+msgstr "延迟"
+
+msgid "快捷覆写"
+msgstr "快捷覆写"
+
+msgid "实时 DNS 查询日志"
+msgstr "实时 DNS 查询日志"
+
+msgid "每 5 秒自动刷新"
+msgstr "每 5 秒自动刷新"
+
+msgid "日志来自 DNS Tap 内存环形缓冲，保留真实客户端源 IP。对任一域名可一键添加直连、代理、拉黑或放行置顶覆写，后端会编译校验并热重载。"
+msgstr "日志来自 DNS Tap 内存环形缓冲，保留真实客户端源 IP。对任一域名可一键添加直连、代理、拉黑或放行置顶覆写，后端会编译校验并热重载。"
+
+msgid "条数"
+msgstr "条数"
+
+msgid "日志接口不可用："
+msgstr "日志接口不可用："
+
+msgid "无法获取 DNS 查询日志。"
+msgstr "无法获取 DNS 查询日志。"
+
+msgid "暂无匹配的 DNS 查询日志。"
+msgstr "暂无匹配的 DNS 查询日志。"
+
+msgid "正在加载…"
+msgstr "正在加载…"
+
+msgid "快捷覆写失败"
+msgstr "快捷覆写失败"
+
+msgid "已添加置顶覆写："
+msgstr "已添加置顶覆写："
+
+msgid "快捷覆写失败："
+msgstr "快捷覆写失败："
+
+msgid "正在更新…"
+msgstr "正在更新…"
+
+msgid "预设更新失败"
+msgstr "预设更新失败"
+
+msgid ".mrs 预设更新完成。"
+msgstr ".mrs 预设更新完成。"
+
+msgid ".mrs 预设更新失败："
+msgstr ".mrs 预设更新失败："
+
+msgid "Chord 去广告与查询日志"
+msgstr "Chord 去广告与查询日志"
+
+msgid "管理单核 DNS 层去广告的 .mrs 预设、拦截统计，以及来自 DNS Tap 的实时查询日志。"
+msgstr "管理单核 DNS 层去广告的 .mrs 预设、拦截统计，以及来自 DNS Tap 的实时查询日志。"
+
+msgid "至少启用一个 .mrs 预设，或关闭广告拦截总开关。"
+msgstr "至少启用一个 .mrs 预设，或关闭广告拦截总开关。"
+
+msgid "无效的拦截动作。"
+msgstr "无效的拦截动作。"
+
+msgid "更新间隔必须为 1–8760 之间的整数小时。"
+msgstr "更新间隔必须为 1–8760 之间的整数小时。"
+
+msgid "环形缓冲容量必须为 100–100000 之间的整数。"
+msgstr "环形缓冲容量必须为 100–100000 之间的整数。"
+
+msgid "预设标识仅允许字母、数字、点、下划线和连字符，且不能包含连续的点："
+msgstr "预设标识仅允许字母、数字、点、下划线和连字符，且不能包含连续的点："
+
+msgid "去广告设置已保存。"
+msgstr "去广告设置已保存。"
+
+msgid "YAML 内容不能为空。"
+msgstr "YAML 内容不能为空。"
+
+msgid "YAML 缩进不能包含 Tab，请使用空格。"
+msgstr "YAML 缩进不能包含 Tab，请使用空格。"
+
+msgid "未检测到顶层 YAML 键，请检查 YAML 内容格式。"
+msgstr "未检测到顶层 YAML 键，请检查 YAML 内容格式。"
+
+msgid "YAML 校验失败"
+msgstr "YAML 校验失败"
+
+msgid "读取文件失败。"
+msgstr "读取文件失败。"
+
+msgid "读取 Profile 失败"
+msgstr "读取 Profile 失败"
+
+msgid "Profile 文件名需以 .yaml 结尾，且仅包含字母、数字、点、下划线和连字符。"
+msgstr "Profile 文件名需以 .yaml 结尾，且仅包含字母、数字、点、下划线和连字符。"
+
+msgid "本地基础校验通过。保存后将由后端执行完整 YAML 解析校验。"
+msgstr "本地基础校验通过。保存后将由后端执行完整 YAML 解析校验。"
+
+msgid "正在校验 YAML…"
+msgstr "正在校验 YAML…"
+
+msgid "YAML 校验通过：策略组数量 "
+msgstr "YAML 校验通过：策略组数量 "
+
+msgid "，MATCH 目标组："
+msgstr "，MATCH 目标组："
+
+msgid "YAML 校验失败："
+msgstr "YAML 校验失败："
+
+msgid "校验 YAML"
+msgstr "校验 YAML"
+
+msgid "保存失败"
+msgstr "保存失败"
+
+msgid "Profile 已保存："
+msgstr "Profile 已保存："
+
+msgid "YAML 校验通过："
+msgstr "YAML 校验通过："
+
+msgid "，策略组数量："
+msgstr "，策略组数量："
+
+msgid "Profile 已保存，但 YAML 校验未通过："
+msgstr "Profile 已保存，但 YAML 校验未通过："
+
+msgid "保存失败："
+msgstr "保存失败："
+
+msgid "新建 Profile"
+msgstr "新建 Profile"
+
+msgid "编辑 Profile"
+msgstr "编辑 Profile"
+
+msgid "Profile 文件名"
+msgstr "Profile 文件名"
+
+msgid "保存到 /etc/chord/profiles/，仅允许字母、数字、点、下划线和连字符，且以 .yaml 结尾。"
+msgstr "保存到 /etc/chord/profiles/，仅允许字母、数字、点、下划线和连字符，且以 .yaml 结尾。"
+
+msgid "服务重载失败"
+msgstr "服务重载失败"
+
+msgid "已切换当前 Profile："
+msgstr "已切换当前 Profile："
+
+msgid "Profile 已切换，但服务重载失败："
+msgstr "Profile 已切换，但服务重载失败："
+
+msgid "确定要删除 Profile："
+msgstr "确定要删除 Profile："
+
+msgid "？此操作不可恢复。"
+msgstr "？此操作不可恢复。"
+
+msgid " 这是当前正在使用的 Profile，删除后请切换到其它 Profile 并重新应用。"
+msgstr " 这是当前正在使用的 Profile，删除后请切换到其它 Profile 并重新应用。"
+
+msgid "删除 Profile"
+msgstr "删除 Profile"
+
+msgid "删除失败"
+msgstr "删除失败"
+
+msgid "已删除 Profile："
+msgstr "已删除 Profile："
+
+msgid "无法读取 Profile 列表："
+msgstr "无法读取 Profile 列表："
+
+msgid "暂无 Profile，请上传或新建 YAML 配置。"
+msgstr "暂无 Profile，请上传或新建 YAML 配置。"
+
+msgid "当前使用中"
+msgstr "当前使用中"
+
+msgid "设为当前"
+msgstr "设为当前"
+
+msgid "编辑"
+msgstr "编辑"
+
+msgid "当前生效"
+msgstr "当前生效"
+
+msgid "请选择要上传的 YAML 文件。"
+msgstr "请选择要上传的 YAML 文件。"
+
+msgid "正在上传…"
+msgstr "正在上传…"
+
+msgid "上传失败"
+msgstr "上传失败"
+
+msgid "Profile 已上传并保存："
+msgstr "Profile 已上传并保存："
+
+msgid "Profile 已上传，但 YAML 校验未通过："
+msgstr "Profile 已上传，但 YAML 校验未通过："
+
+msgid "上传失败："
+msgstr "上传失败："
+
+msgid "上传并保存"
+msgstr "上传并保存"
+
+msgid "上传 Profile"
+msgstr "上传 Profile"
+
+msgid "在线上传 YAML 配置到 /etc/chord/profiles/。上传内容会先做本地基础检查，保存后由后端执行完整 YAML 解析校验；原始 Profile 不会被编译流程修改。"
+msgstr "在线上传 YAML 配置到 /etc/chord/profiles/。上传内容会先做本地基础检查，保存后由后端执行完整 YAML 解析校验；原始 Profile 不会被编译流程修改。"
+
+msgid "选择 YAML 文件"
+msgstr "选择 YAML 文件"
+
+msgid "目标文件名"
+msgstr "目标文件名"
+
+msgid "仅允许字母、数字、点、下划线和连字符，且必须以 .yaml 结尾。"
+msgstr "仅允许字母、数字、点、下划线和连字符，且必须以 .yaml 结尾。"
+
+msgid "订阅 URL 必须以 http:// 或 https:// 开头且不能包含空白字符。"
+msgstr "订阅 URL 必须以 http:// 或 https:// 开头且不能包含空白字符。"
+
+msgid "目标 Profile 文件名需以 .yaml 结尾，且仅包含字母、数字、点、下划线和连字符。"
+msgstr "目标 Profile 文件名需以 .yaml 结尾，且仅包含字母、数字、点、下划线和连字符。"
+
+msgid "定时更新间隔必须为 1–8760 之间的整数小时。"
+msgstr "定时更新间隔必须为 1–8760 之间的整数小时。"
+
+msgid "正在拉取…"
+msgstr "正在拉取…"
+
+msgid "订阅更新失败"
+msgstr "订阅更新失败"
+
+msgid "订阅更新完成："
+msgstr "订阅更新完成："
+
+msgid "暂无订阅，请在下方添加订阅 URL。"
+msgstr "暂无订阅，请在下方添加订阅 URL。"
+
+msgid "立即拉取"
+msgstr "立即拉取"
+
+msgid "订阅 URL（http:// 或 https://）"
+msgstr "订阅 URL（http:// 或 https://）"
+
+msgid "订阅已添加，点击“保存并应用”后生效。"
+msgstr "订阅已添加，点击“保存并应用”后生效。"
+
+msgid "添加订阅失败："
+msgstr "添加订阅失败："
+
+msgid "添加订阅"
+msgstr "添加订阅"
+
+msgid "订阅 URL 定时更新与手动拉取"
+msgstr "订阅 URL 定时更新与手动拉取"
+
+msgid "订阅由后端下载到暂存文件，经 concord 校验通过后原子替换目标 Profile；失败时保留原有 Profile。保存后可按间隔定时更新，也可对任意订阅点击“立即拉取”。"
+msgstr "订阅由后端下载到暂存文件，经 concord 校验通过后原子替换目标 Profile；失败时保留原有 Profile。保存后可按间隔定时更新，也可对任意订阅点击“立即拉取”。"
+
+msgid "启用"
+msgstr "启用"
+
+msgid "订阅 URL"
+msgstr "订阅 URL"
+
+msgid "目标 Profile"
+msgstr "目标 Profile"
+
+msgid "间隔（小时）"
+msgstr "间隔（小时）"
+
+msgid "最近更新"
+msgstr "最近更新"
+
+msgid "新增订阅后需保存才会写入 UCI；立即拉取会自动先保存当前订阅设置。"
+msgstr "新增订阅后需保存才会写入 UCI；立即拉取会自动先保存当前订阅设置。"
+
+msgid "Chord Profile 与订阅管理"
+msgstr "Chord Profile 与订阅管理"
+
+msgid "Profile 保存在 /etc/chord/profiles/*.yaml，编译过程只读解析，绝不原地改写。切换 Profile 或保存订阅后会校验配置并热重载。"
+msgstr "Profile 保存在 /etc/chord/profiles/*.yaml，编译过程只读解析，绝不原地改写。切换 Profile 或保存订阅后会校验配置并热重载。"
+
+msgid "当前生效 Profile："
+msgstr "当前生效 Profile："
+
+msgid "（自动选择）"
+msgstr "（自动选择）"
+
+msgid "共 "
+msgstr "共 "
+
+msgid " 个 Profile"
+msgstr " 个 Profile"
+
+msgid "Profile 列表"
+msgstr "Profile 列表"
+
+msgid "刷新列表"
+msgstr "刷新列表"
+
+msgid "名称"
+msgstr "名称"
+
+msgid "大小"
+msgstr "大小"
+
+msgid "修改时间"
+msgstr "修改时间"
+
+msgid "保存订阅设置"
+msgstr "保存订阅设置"
+
+msgid "订阅设置已保存。"
+msgstr "订阅设置已保存。"

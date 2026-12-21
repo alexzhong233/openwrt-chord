@@ -1,0 +1,955 @@
+'use strict';
+
+'require view';
+'require ui';
+'require rpc';
+'require uci';
+'require poll';
+
+var callUpdateAdblock = rpc.declare({
+	object: 'luci.chord',
+	method: 'update_adblock',
+	timeout: 180
+});
+
+var callDnsLogs = rpc.declare({
+	object: 'luci.chord',
+	method: 'dns_logs',
+	params: ['limit', 'q', 'client', 'status'],
+});
+
+var callDnsStats = rpc.declare({
+	object: 'luci.chord',
+	method: 'dns_stats',
+});
+
+var callQuickOverride = rpc.declare({
+	object: 'luci.chord',
+	method: 'quick_override',
+	params: ['action', 'domain', 'target_group'],
+});
+
+var PRESET_CATALOG = [
+	{
+		id: 'anti_ad',
+		title: _('基础反广告预设'),
+		desc: _('映射到 MetaCubeX 的 category-ads-all 规则集，覆盖常见广告与追踪域名。')
+	},
+	{
+		id: 'category-ads',
+		title: _('常规广告分类'),
+		desc: _('使用 category-ads 规则集，体积更小、覆盖面适中。')
+	},
+	{
+		id: 'category-ads-all',
+		title: _('全量广告分类'),
+		desc: _('使用 category-ads-all 规则集，覆盖全部广告子分类。')
+	}
+];
+
+function trim(s) {
+	return String(s == null ? '' : s).trim();
+}
+
+function unwrapResult(res) {
+	if (typeof res === 'string') {
+		try {
+			res = JSON.parse(res);
+		} catch (e) {
+			return res;
+		}
+	}
+	if (res && typeof res === 'object' && !Array.isArray(res) &&
+	    Object.prototype.hasOwnProperty.call(res, 'result') &&
+	    res.result != null && Object.keys(res).length <= 2)
+		return res.result;
+	return res;
+}
+
+function errText(e) {
+	if (!e)
+		return _('未知错误');
+	if (typeof e === 'string')
+		return e;
+	if (e.message)
+		return e.message;
+	if (e.error)
+		return e.error;
+	try {
+		return JSON.stringify(e);
+	} catch (err) {
+		return String(e);
+	}
+}
+
+function toBool(v, def) {
+	if (v == null || v === '')
+		return !!def;
+	if (typeof v === 'boolean')
+		return v;
+	var s = String(v).trim().toLowerCase();
+	return s === '1' || s === 'true' || s === 'yes' || s === 'on' || s === 'enabled';
+}
+
+function toList(v) {
+	if (v == null || v === '')
+		return [];
+	if (Array.isArray(v))
+		return v.map(trim).filter(function(x) { return x.length > 0; });
+	var s = trim(v);
+	if (s.charAt(0) === '[') {
+		try {
+			var parsed = JSON.parse(s);
+			if (Array.isArray(parsed))
+				return parsed.map(trim).filter(function(x) { return x.length > 0; });
+		} catch (e) {}
+	}
+	return s.split(/[\s,]+/).map(trim).filter(function(x) { return x.length > 0; });
+}
+
+function readSettings() {
+	var presets = toList(uci.get('chord', 'adblock', 'preset'));
+	if (!presets.length)
+		presets = ['anti_ad'];
+	var action = trim(uci.get('chord', 'adblock', 'block_action')) || 'nxdomain';
+	if (['nxdomain', 'refused', 'success'].indexOf(action) < 0)
+		action = 'nxdomain';
+	return {
+		enabled: toBool(uci.get('chord', 'adblock', 'enabled'), true),
+		block_action: action,
+		auto_update: toBool(uci.get('chord', 'adblock', 'auto_update'), true),
+		update_interval_hours: trim(uci.get('chord', 'adblock', 'update_interval_hours')) || '24',
+		ring_capacity: trim(uci.get('chord', 'adblock', 'ring_capacity')) || '2000',
+		presets: presets
+	};
+}
+
+function fetchStats() {
+	return callDnsStats().then(function(raw) {
+		var res = unwrapResult(raw);
+		if (res && res.ok === false)
+			throw new Error(res.error || _('统计接口返回错误'));
+		if (res && res.stats && typeof res.stats === 'object')
+			res = res.stats;
+		return { data: res || null, error: null };
+	}).catch(function(e) {
+		return { data: null, error: errText(e) };
+	});
+}
+
+function fetchLogs(filters) {
+	var limit = parseInt(filters.limit, 10);
+	if (!limit || limit <= 0)
+		limit = 200;
+	return callDnsLogs(limit, trim(filters.q), trim(filters.client), trim(filters.status)).then(function(raw) {
+		var res = unwrapResult(raw);
+		if (res && res.ok === false)
+			throw new Error(res.error || _('日志接口返回错误'));
+		var items = Array.isArray(res) ? res : (res && Array.isArray(res.items) ? res.items : []);
+		return { items: items, error: null };
+	}).catch(function(e) {
+		return { items: [], error: errText(e) };
+	});
+}
+
+function statusLabel(status) {
+	var s = trim(status).toLowerCase();
+	if (s === 'blocked')
+		return _('已拦截');
+	if (s === 'ok')
+		return _('正常');
+	if (s === 'error')
+		return _('错误');
+	return status || '—';
+}
+
+function statusColor(status) {
+	var s = trim(status).toLowerCase();
+	if (s === 'blocked')
+		return '#c62828';
+	if (s === 'ok')
+		return '#2e7d32';
+	if (s === 'error')
+		return '#b45309';
+	return 'inherit';
+}
+
+function shortActionLabel(action) {
+	if (action === 'proxy')
+		return _('代理');
+	if (action === 'block')
+		return _('拉黑');
+	if (action === 'allow')
+		return _('放行');
+	return _('直连');
+}
+
+function formatTime(ts) {
+	var n = Number(ts);
+	if (!isFinite(n) || n <= 0)
+		return '—';
+	if (n > 1e12)
+		n = n / 1000;
+	var d = new Date(n * 1000);
+	if (isNaN(d.getTime()))
+		return String(ts);
+	function pad(x) { return x < 10 ? '0' + x : String(x); }
+	return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+}
+
+function formatLatency(us) {
+	var n = Number(us);
+	if (!isFinite(n) || n < 0)
+		return '—';
+	if (n >= 1000)
+		return (n / 1000).toFixed(2) + ' ms';
+	return n + ' µs';
+}
+
+function statCard(label, value, hint) {
+	var children = [
+		E('div', { 'style': 'font-size: 85%; opacity: 0.75;' }, label),
+		E('div', { 'style': 'font-size: 150%; font-weight: 600; margin-top: 4px; word-break: break-all;' }, String(value))
+	];
+	if (hint)
+		children.push(E('div', { 'style': 'font-size: 80%; opacity: 0.65; margin-top: 2px;' }, hint));
+	return E('div', {
+		'style': 'flex: 1 1 150px; min-width: 150px; padding: 10px 14px; border: 1px solid rgba(128,128,128,0.35); border-radius: 6px;'
+	}, children);
+}
+
+return view.extend({
+	load: function() {
+		var self = this;
+		return uci.load('chord').then(function() {
+			var settings = readSettings();
+			var filters = { q: '', client: '', status: '', limit: '200' };
+			self._initialSettings = settings;
+			self._initialFilters = filters;
+			return Promise.all([fetchStats(), fetchLogs(filters)]).then(function(res) {
+				return {
+					settings: settings,
+					filters: filters,
+					statsResult: res[0],
+					logsResult: res[1]
+				};
+			});
+		});
+	},
+
+	initState: function(data) {
+		data = data || {};
+		this.settings = data.settings || readSettings();
+		this.filters = data.filters || { q: '', client: '', status: '', limit: '200' };
+		this.statsResult = data.statsResult || { data: null, error: null };
+		this.logsResult = data.logsResult || { items: [], error: null };
+		this.presetIds = this.buildPresetIds();
+		this.customPresetInput = '';
+		this._updating = false;
+		this._quickBusy = false;
+		this._pollBusy = false;
+	},
+
+	buildPresetIds: function() {
+		var ids = PRESET_CATALOG.map(function(p) { return p.id; });
+		(this.settings.presets || []).forEach(function(id) {
+			if (ids.indexOf(id) < 0)
+				ids.push(id);
+		});
+		return ids;
+	},
+
+	findCatalog: function(id) {
+		for (var i = 0; i < PRESET_CATALOG.length; i++) {
+			if (PRESET_CATALOG[i].id === id)
+				return PRESET_CATALOG[i];
+		}
+		return null;
+	},
+
+	buildSelect: function(getter, setter, options) {
+		var sel = E('select', { 'class': 'cbi-input-select' });
+		var current = String(getter());
+		options.forEach(function(opt) {
+			var o = E('option', { 'value': opt[0] }, opt[1]);
+			if (current === String(opt[0]))
+				o.selected = true;
+			sel.appendChild(o);
+		});
+		sel.addEventListener('change', function() {
+			setter(sel.value);
+		});
+		return sel;
+	},
+
+	buildCheckbox: function(getter, setter, label) {
+		var cb = E('input', { 'type': 'checkbox', 'class': 'cbi-checkbox' });
+		cb.checked = !!getter();
+		cb.addEventListener('change', function() { setter(cb.checked); });
+		return E('label', { 'style': 'display: inline-flex; align-items: center; gap: 6px;' }, [cb, ' ', label]);
+	},
+
+	fieldRow: function(title, desc, control) {
+		var children = [control];
+		if (desc)
+			children.push(E('div', { 'class': 'cbi-value-description' }, desc));
+		return E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, title),
+			E('div', { 'class': 'cbi-value-field' }, children)
+		]);
+	},
+
+	buildSettingsSection: function() {
+		var self = this;
+		var s = this.settings;
+
+		var enabledCb = this.buildCheckbox(
+			function() { return s.enabled; },
+			function(v) { s.enabled = v; },
+			_('启用 DNS 层去广告')
+		);
+
+		var blockActionSel = this.buildSelect(
+			function() { return s.block_action; },
+			function(v) { s.block_action = v; },
+			[
+				['nxdomain', _('NXDOMAIN（域名不存在）')],
+				['refused', _('REFUSED（拒绝解析）')],
+				['success', _('空响应（零地址 / 成功）')]
+			]
+		);
+
+		var autoUpdateCb = this.buildCheckbox(
+			function() { return s.auto_update; },
+			function(v) { s.auto_update = v; },
+			_('按间隔自动更新 .mrs 预设')
+		);
+
+		var intervalInput = E('input', {
+			'type': 'number',
+			'class': 'cbi-input-text',
+			'min': '1',
+			'max': '8760',
+			'style': 'width: 10em;',
+			'value': s.update_interval_hours
+		});
+		intervalInput.addEventListener('input', function() { s.update_interval_hours = intervalInput.value; });
+		intervalInput.addEventListener('change', function() { s.update_interval_hours = intervalInput.value; });
+
+		var ringInput = E('input', {
+			'type': 'number',
+			'class': 'cbi-input-text',
+			'min': '100',
+			'max': '100000',
+			'style': 'width: 10em;',
+			'value': s.ring_capacity
+		});
+		ringInput.addEventListener('input', function() { s.ring_capacity = ringInput.value; });
+		ringInput.addEventListener('change', function() { s.ring_capacity = ringInput.value; });
+
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('去广告设置')),
+			E('div', { 'class': 'cbi-map-descr' },
+				_('广告拦截完全在 DNS 层由 concord 完成：启用的 .mrs 规则集被注入 fake-ip-filter 并落下 rcode 响应，不增加数据面转发开销，也不运行额外的去广告核心。')),
+			this.fieldRow(_('总开关'), _('关闭后不再把 .mrs 预设注入 DNS 规则。'), enabledCb),
+			this.fieldRow(_('拦截动作'), _('命中广告规则时由 nameserver-policy 返回的 rcode 响应。'), blockActionSel),
+			this.fieldRow(_('自动更新'), _('由后端按间隔检查并更新预设，仅在显式触发或到达间隔时写入持久化目录。'), autoUpdateCb),
+			this.fieldRow(_('更新间隔（小时）'), _('允许范围 1–8760 小时。'), intervalInput),
+			this.fieldRow(_('内存日志环容量（条）'), _('DNS 查询日志仅保存在 tmpfs 内存环形缓冲中，重启后清空；修改后需重启服务生效。'), ringInput)
+		]);
+	},
+
+	togglePreset: function(id, enabled) {
+		var presets = this.settings.presets;
+		var idx = presets.indexOf(id);
+		if (enabled) {
+			if (idx < 0)
+				presets.push(id);
+		} else if (idx >= 0) {
+			presets.splice(idx, 1);
+		}
+	},
+
+	buildPresetCard: function(id) {
+		var self = this;
+		var catalog = this.findCatalog(id);
+		var s = this.settings;
+
+		var cb = E('input', { 'type': 'checkbox', 'class': 'cbi-checkbox' });
+		cb.checked = s.presets.indexOf(id) >= 0;
+		cb.addEventListener('change', function() {
+			self.togglePreset(id, cb.checked);
+		});
+
+		var children = [
+			E('label', { 'style': 'display: flex; align-items: center; gap: 8px; cursor: pointer;' }, [
+				cb,
+				E('strong', {}, catalog ? catalog.title : _('自定义预设')),
+				E('code', { 'style': 'margin-left: auto; font-size: 85%;' }, id)
+			]),
+			E('div', { 'style': 'margin-top: 6px; font-size: 88%; opacity: 0.8;' },
+				catalog ? catalog.desc : _('自定义 .mrs 预设，文件位于 /etc/chord/geodata/。'))
+		];
+
+		if (!catalog) {
+			children.push(E('div', { 'style': 'margin-top: 6px;' }, [
+				E('button', {
+					'class': 'btn cbi-button cbi-button-remove',
+					'style': 'padding: 2px 8px; font-size: 85%;',
+					'click': function() {
+						self.settings.presets = self.settings.presets.filter(function(x) { return x !== id; });
+						self.presetIds = self.presetIds.filter(function(x) { return x !== id; });
+						self.rerenderPresets();
+					}
+				}, _('移除'))
+			]));
+		}
+
+		return E('div', {
+			'style': 'padding: 10px 12px; border: 1px solid rgba(128,128,128,0.35); border-radius: 6px;'
+		}, children);
+	},
+
+	buildPresetsSection: function() {
+		var self = this;
+
+		var cards = this.presetIds.map(function(id) {
+			return self.buildPresetCard(id);
+		});
+
+		var grid = E('div', {
+			'style': 'display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 8px;'
+		}, cards);
+
+		var customInput = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'style': 'width: 16em; font-family: monospace;',
+			'placeholder': _('输入自定义预设标识'),
+			'value': this.customPresetInput || ''
+		});
+		customInput.addEventListener('input', function() {
+			self.customPresetInput = customInput.value;
+		});
+
+		var addBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-add',
+			'click': function() {
+				var id = trim(self.customPresetInput);
+				if (!/^[A-Za-z0-9._-]+$/.test(id) || id.length > 128 || id.indexOf('..') >= 0) {
+					ui.addNotification(null, E('p', {}, _('预设标识仅允许字母、数字、点、下划线和连字符，且不能包含连续的点。')), 'warning');
+					return;
+				}
+				if (self.presetIds.indexOf(id) < 0)
+					self.presetIds.push(id);
+				if (self.settings.presets.indexOf(id) < 0)
+					self.settings.presets.push(id);
+				self.customPresetInput = '';
+				self.rerenderPresets();
+			}
+		}, _('添加预设'));
+
+		var updateBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-apply',
+			'click': function() { self.updateAdblock(updateBtn); }
+		}, _('一键更新 .mrs 预设'));
+
+		this.presetsBox = E('div', {}, [
+			grid,
+			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px;' }, [
+				customInput,
+				addBtn
+			])
+		]);
+
+		return E('div', { 'class': 'cbi-section' }, [
+			E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 10px;' }, [
+				E('h3', { 'style': 'margin: 0;' }, _('.mrs 广告预设')),
+				E('div', { 'style': 'margin-left: auto;' }, updateBtn)
+			]),
+			E('div', { 'class': 'cbi-map-descr' },
+				_('预设以 .mrs 规则集保存到 /etc/chord/geodata/，下载采用临时文件后原子替换。点击“一键更新 .mrs 预设”会先保存当前勾选，再触发后端更新。')),
+			E('div', {}, this.presetsBox)
+		]);
+	},
+
+	rerenderPresets: function() {
+		if (!this.presetsBox)
+			return;
+		while (this.presetsBox.firstChild)
+			this.presetsBox.removeChild(this.presetsBox.firstChild);
+		var self = this;
+		this.presetsBox.appendChild(E('div', {
+			'style': 'display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 8px;'
+		}, this.presetIds.map(function(id) { return self.buildPresetCard(id); })));
+
+		var customInput = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'style': 'width: 16em; font-family: monospace;',
+			'placeholder': _('输入自定义预设标识'),
+			'value': this.customPresetInput || ''
+		});
+		customInput.addEventListener('input', function() { self.customPresetInput = customInput.value; });
+		var addBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-add',
+			'click': function() {
+				var id = trim(self.customPresetInput);
+				if (!/^[A-Za-z0-9._-]+$/.test(id) || id.length > 128 || id.indexOf('..') >= 0) {
+					ui.addNotification(null, E('p', {}, _('预设标识仅允许字母、数字、点、下划线和连字符，且不能包含连续的点。')), 'warning');
+					return;
+				}
+				if (self.presetIds.indexOf(id) < 0)
+					self.presetIds.push(id);
+				if (self.settings.presets.indexOf(id) < 0)
+					self.settings.presets.push(id);
+				self.customPresetInput = '';
+				self.rerenderPresets();
+			}
+		}, _('添加预设'));
+		this.presetsBox.appendChild(E('div', {
+			'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px;'
+		}, [customInput, addBtn]));
+	},
+
+	buildStatsSection: function() {
+		this.statsBox = E('div', {});
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('拦截统计')),
+			E('div', { 'class': 'cbi-map-descr' },
+				_('统计数据来自 chord-helper 的内存环形缓冲与本地只读 API，每 5 秒自动刷新。')),
+			this.statsBox
+		]);
+	},
+
+	renderStats: function() {
+		if (!this.statsBox)
+			return;
+		while (this.statsBox.firstChild)
+			this.statsBox.removeChild(this.statsBox.firstChild);
+
+		var res = this.statsResult || {};
+		if (res.error) {
+			var self = this;
+			this.statsBox.appendChild(E('div', {
+				'style': 'padding: 8px 12px; border-left: 4px solid #d9534f;'
+			}, [
+				E('span', {}, _('统计接口不可用：') + res.error),
+				' ',
+				E('button', {
+					'class': 'btn cbi-button cbi-button-action',
+					'style': 'padding: 2px 8px;',
+					'click': function() { self.refreshStats(); }
+				}, _('重试'))
+			]));
+			return;
+		}
+
+		var stats = res.data;
+		if (!stats) {
+			this.statsBox.appendChild(E('div', { 'style': 'opacity: 0.7;' }, _('暂无统计数据。')));
+			return;
+		}
+
+		var total = Number(stats.total) || 0;
+		var blocked = Number(stats.blocked) || 0;
+		var rate = Number(stats.block_rate);
+		if (!isFinite(rate))
+			rate = total > 0 ? blocked / total : 0;
+		var topClients = Array.isArray(stats.top_clients) ? stats.top_clients : [];
+		var topBlocked = Array.isArray(stats.top_blocked) ? stats.top_blocked : [];
+		var topBlockedText = topBlocked.length
+			? String(topBlocked[0].domain || '—') + ' (' + String(topBlocked[0].count || 0) + ')'
+			: '—';
+
+		this.statsBox.appendChild(E('div', {
+			'style': 'display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px;'
+		}, [
+			statCard(_('总查询数'), total),
+			statCard(_('已拦截'), blocked),
+			statCard(_('拦截率'), (rate * 100).toFixed(1) + '%'),
+			statCard(_('客户端（Top 10）'), topClients.length),
+			statCard(_('Top 拦截域名'), topBlockedText)
+		]));
+	},
+
+	buildLogsSection: function() {
+		var self = this;
+		var f = this.filters;
+
+		var qInput = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'placeholder': _('域名关键字'),
+			'style': 'width: 14em;',
+			'value': f.q || ''
+		});
+		qInput.addEventListener('input', function() { f.q = qInput.value; });
+		qInput.addEventListener('keydown', function(ev) {
+			if (ev.key === 'Enter') {
+				ev.preventDefault();
+				self.applyFilters();
+			}
+		});
+
+		var clientInput = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'placeholder': _('客户端 IP 或名称'),
+			'style': 'width: 14em;',
+			'value': f.client || ''
+		});
+		clientInput.addEventListener('input', function() { f.client = clientInput.value; });
+		clientInput.addEventListener('keydown', function(ev) {
+			if (ev.key === 'Enter') {
+				ev.preventDefault();
+				self.applyFilters();
+			}
+		});
+
+		var statusSel = E('select', { 'class': 'cbi-input-select' });
+		[
+			['', _('全部状态')],
+			['blocked', _('已拦截')],
+			['ok', _('正常')],
+			['error', _('错误')]
+		].forEach(function(opt) {
+			var o = E('option', { 'value': opt[0] }, opt[1]);
+			if (String(f.status || '') === opt[0])
+				o.selected = true;
+			statusSel.appendChild(o);
+		});
+		statusSel.addEventListener('change', function() {
+			f.status = statusSel.value;
+			self.applyFilters();
+		});
+
+		var limitSel = E('select', { 'class': 'cbi-input-select' });
+		[['100', '100'], ['200', '200'], ['500', '500'], ['1000', '1000']].forEach(function(opt) {
+			var o = E('option', { 'value': opt[0] }, opt[1]);
+			if (String(f.limit || '200') === opt[0])
+				o.selected = true;
+			limitSel.appendChild(o);
+		});
+		limitSel.addEventListener('change', function() {
+			f.limit = limitSel.value;
+			self.applyFilters();
+		});
+
+		var filterBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function() { self.applyFilters(); }
+		}, _('筛选'));
+
+		this.logErrorBox = E('div', {});
+		this.logBody = E('tbody', {});
+
+		var table = E('table', { 'class': 'table', 'style': 'width: 100%; border-collapse: collapse; font-size: 92%;' }, [
+			E('thead', {}, E('tr', {}, [
+				E('th', { 'style': 'text-align: left;' }, _('时间')),
+				E('th', { 'style': 'text-align: left;' }, _('客户端')),
+				E('th', { 'style': 'text-align: left;' }, _('域名')),
+				E('th', { 'style': 'text-align: left;' }, _('类型')),
+				E('th', { 'style': 'text-align: left;' }, _('状态')),
+				E('th', { 'style': 'text-align: left;' }, _('响应码')),
+				E('th', { 'style': 'text-align: left;' }, _('解析结果')),
+				E('th', { 'style': 'text-align: left;' }, _('延迟')),
+				E('th', { 'style': 'text-align: left;' }, _('快捷覆写'))
+			])),
+			this.logBody
+		]);
+
+		return E('div', { 'class': 'cbi-section' }, [
+			E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 10px;' }, [
+				E('h3', { 'style': 'margin: 0;' }, _('实时 DNS 查询日志')),
+				E('span', { 'style': 'font-size: 85%; opacity: 0.7;' }, _('每 5 秒自动刷新'))
+			]),
+			E('div', { 'class': 'cbi-map-descr' },
+				_('日志来自 DNS Tap 内存环形缓冲，保留真实客户端源 IP。对任一域名可一键添加直连、代理、拉黑或放行置顶覆写，后端会编译校验并热重载。')),
+			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0;' }, [
+				qInput,
+				clientInput,
+				statusSel,
+				E('label', { 'style': 'display: inline-flex; align-items: center; gap: 4px;' }, [
+					_('条数'),
+					limitSel
+				]),
+				filterBtn
+			]),
+			this.logErrorBox,
+			E('div', { 'style': 'overflow-x: auto;' }, table)
+		]);
+	},
+
+	renderLogRows: function() {
+		if (!this.logBody)
+			return;
+		var self = this;
+		while (this.logBody.firstChild)
+			this.logBody.removeChild(this.logBody.firstChild);
+
+		if (this.logErrorBox) {
+			while (this.logErrorBox.firstChild)
+				this.logErrorBox.removeChild(this.logErrorBox.firstChild);
+			if (this.logsResult && this.logsResult.error) {
+				this.logErrorBox.appendChild(E('div', {
+					'style': 'padding: 8px 12px; border-left: 4px solid #d9534f; margin-bottom: 8px;'
+				}, [
+					E('span', {}, _('日志接口不可用：') + this.logsResult.error),
+					' ',
+					E('button', {
+						'class': 'btn cbi-button cbi-button-action',
+						'style': 'padding: 2px 8px;',
+						'click': function() { self.applyFilters(); }
+					}, _('重试'))
+				]));
+			}
+		}
+
+		var items = (this.logsResult && Array.isArray(this.logsResult.items)) ? this.logsResult.items : [];
+
+		if (!items.length) {
+			var emptyText = (this.logsResult && this.logsResult.error)
+				? _('无法获取 DNS 查询日志。')
+				: _('暂无匹配的 DNS 查询日志。');
+			this.logBody.appendChild(E('tr', {}, [
+				E('td', { 'colspan': '9', 'style': 'text-align: center; opacity: 0.7; padding: 16px;' }, emptyText)
+			]));
+			return;
+		}
+
+		items.forEach(function(item) {
+			var domain = trim(item.domain) || '—';
+			var answers = Array.isArray(item.answers) ? item.answers.join(', ') : (item.answers ? String(item.answers) : '');
+			var clientText = item.client_name
+				? String(item.client_name) + ' (' + String(item.client_ip || '') + ')'
+				: String(item.client_ip || '—');
+
+			var btnGroup = E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 4px;' });
+			[
+				['direct', 'cbi-button-action'],
+				['proxy', 'cbi-button-neutral'],
+				['block', 'cbi-button-negative'],
+				['allow', 'cbi-button-positive']
+			].forEach(function(def) {
+				btnGroup.appendChild(E('button', {
+					'class': 'btn cbi-button ' + def[1],
+					'style': 'padding: 2px 6px; font-size: 85%;',
+					'click': function() {
+						self.doQuickOverride(def[0], domain, btnGroup);
+					}
+				}, shortActionLabel(def[0])));
+			});
+
+			self.logBody.appendChild(E('tr', {}, [
+				E('td', { 'style': 'white-space: nowrap;' }, formatTime(item.ts)),
+				E('td', { 'style': 'word-break: break-all;' }, clientText),
+				E('td', { 'style': 'font-family: monospace; word-break: break-all;' }, domain),
+				E('td', {}, item.qtype || '—'),
+				E('td', { 'style': 'color: ' + statusColor(item.status) + '; font-weight: 600; white-space: nowrap;' }, statusLabel(item.status)),
+				E('td', {}, item.rcode || '—'),
+				E('td', { 'style': 'max-width: 260px; word-break: break-all; font-family: monospace;' }, answers || '—'),
+				E('td', { 'style': 'white-space: nowrap;' }, formatLatency(item.latency_us)),
+				E('td', {}, btnGroup)
+			]));
+		});
+	},
+
+	applyFilters: function() {
+		if (!this.logBody)
+			return Promise.resolve();
+		var self = this;
+		while (this.logBody.firstChild)
+			this.logBody.removeChild(this.logBody.firstChild);
+		this.logBody.appendChild(E('tr', {}, [
+			E('td', { 'colspan': '9', 'style': 'text-align: center; opacity: 0.7; padding: 16px;' }, _('正在加载…'))
+		]));
+		return fetchLogs(this.filters).then(function(res) {
+			self.logsResult = res;
+			self.renderLogRows();
+		});
+	},
+
+	refreshStats: function() {
+		var self = this;
+		return fetchStats().then(function(res) {
+			self.statsResult = res;
+			self.renderStats();
+		});
+	},
+
+	refreshLogs: function() {
+		var self = this;
+		return fetchLogs(this.filters).then(function(res) {
+			self.logsResult = res;
+			self.renderLogRows();
+		});
+	},
+
+	doQuickOverride: function(action, domain, btnGroup) {
+		var self = this;
+		if (this._quickBusy)
+			return;
+		this._quickBusy = true;
+		var btns = Array.prototype.slice.call(btnGroup.querySelectorAll('button'));
+		btns.forEach(function(b) { b.disabled = true; });
+
+		callQuickOverride(action, domain, '').then(function(raw) {
+			var res = unwrapResult(raw);
+			if (res && res.ok === false)
+				throw new Error(res.error || _('快捷覆写失败'));
+			ui.addNotification(null, E('p', {}, _('已添加置顶覆写：') + shortActionLabel(action) + ' - ' + domain), 'success');
+			return self.refreshStats();
+		}).catch(function(e) {
+			ui.addNotification(null, E('p', {}, _('快捷覆写失败：') + errText(e)), 'error');
+		}).then(function() {
+			self._quickBusy = false;
+			btns.forEach(function(b) { b.disabled = false; });
+		});
+	},
+
+	updateAdblock: function(btn) {
+		var self = this;
+		if (this._updating)
+			return;
+		this._updating = true;
+		var original = btn.textContent;
+		btn.disabled = true;
+		btn.textContent = _('正在更新…');
+
+		this.saveSettings().then(function() {
+			return callUpdateAdblock();
+		}).then(function(raw) {
+			var res = unwrapResult(raw);
+			if (res === false || (res && res.ok === false))
+				throw new Error((res && res.error) || _('预设更新失败'));
+			var msg = _('.mrs 预设更新完成。');
+			if (res && res.warning)
+				msg += ' ' + String(res.warning);
+			if (res && Array.isArray(res.warnings) && res.warnings.length)
+				msg += ' ' + _('警告：') + res.warnings.join('；');
+			ui.addNotification(null, E('p', {}, msg), 'success');
+			return self.refreshStats();
+		}).catch(function(e) {
+			ui.addNotification(null, E('p', {}, _('.mrs 预设更新失败：') + errText(e)), 'error');
+		}).then(function() {
+			self._updating = false;
+			btn.disabled = false;
+			btn.textContent = original;
+		});
+	},
+
+	buildContent: function() {
+		var self = this;
+
+		return E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, _('Chord 去广告与查询日志')),
+			E('div', { 'class': 'cbi-map-descr' },
+				_('管理单核 DNS 层去广告的 .mrs 预设、拦截统计，以及来自 DNS Tap 的实时查询日志。')),
+			this.buildSettingsSection(),
+			this.buildPresetsSection(),
+			this.buildStatsSection(),
+			this.buildLogsSection(),
+			E('div', { 'class': 'cbi-section' }, [
+				E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px;' }, [
+					E('button', {
+						'class': 'btn cbi-button cbi-button-apply',
+						'click': function(ev) { self.handleSaveApply(ev, '0'); }
+					}, _('保存并应用')),
+					E('button', {
+						'class': 'btn cbi-button cbi-button-save',
+						'click': function(ev) { self.handleSave(ev); }
+					}, _('保存')),
+					E('button', {
+						'class': 'btn cbi-button cbi-button-reset',
+						'click': function(ev) { self.handleReset(ev); }
+					}, _('放弃修改'))
+				])
+			])
+		]);
+	},
+
+	render: function(data) {
+		var self = this;
+		this.initState(data);
+		this.root = E('div', { 'class': 'chord-adblock-view' });
+		this.root.appendChild(this.buildContent());
+		this.renderStats();
+		this.renderLogRows();
+
+		poll.add(function() {
+			if (self._pollBusy)
+				return Promise.resolve();
+			self._pollBusy = true;
+			return Promise.all([self.refreshStats(), self.refreshLogs()]).then(function() {
+				self._pollBusy = false;
+			}, function() {
+				self._pollBusy = false;
+			});
+		}, 5);
+
+		return this.root;
+	},
+
+	validateSettings: function() {
+		var s = this.settings;
+
+		if (s.enabled && (!Array.isArray(s.presets) || !s.presets.length))
+			return Promise.reject(new Error(_('至少启用一个 .mrs 预设，或关闭广告拦截总开关。')));
+
+		if (['nxdomain', 'refused', 'success'].indexOf(s.block_action) < 0)
+			return Promise.reject(new Error(_('无效的拦截动作。')));
+
+		var interval = trim(s.update_interval_hours);
+		if (!/^\d+$/.test(interval) || parseInt(interval, 10) < 1 || parseInt(interval, 10) > 8760)
+			return Promise.reject(new Error(_('更新间隔必须为 1–8760 之间的整数小时。')));
+
+		var ring = trim(s.ring_capacity);
+		if (!/^\d+$/.test(ring) || parseInt(ring, 10) < 100 || parseInt(ring, 10) > 100000)
+			return Promise.reject(new Error(_('环形缓冲容量必须为 100–100000 之间的整数。')));
+
+		for (var i = 0; i < s.presets.length; i++) {
+			var id = trim(s.presets[i]);
+			if (!/^[A-Za-z0-9._-]+$/.test(id) || id.length > 128 || id.indexOf('..') >= 0)
+				return Promise.reject(new Error(_('预设标识仅允许字母、数字、点、下划线和连字符，且不能包含连续的点：') + id));
+		}
+
+		return Promise.resolve();
+	},
+
+	saveSettings: function() {
+		var s = this.settings;
+		return this.validateSettings().then(function() {
+			var presets = s.presets.map(trim).filter(function(x, idx, arr) { return x.length > 0 && arr.indexOf(x) === idx; });
+			uci.set('chord', 'adblock', 'enabled', s.enabled ? '1' : '0');
+			uci.set('chord', 'adblock', 'block_action', s.block_action);
+			uci.set('chord', 'adblock', 'auto_update', s.auto_update ? '1' : '0');
+			uci.set('chord', 'adblock', 'update_interval_hours', trim(s.update_interval_hours));
+			uci.set('chord', 'adblock', 'ring_capacity', trim(s.ring_capacity));
+			uci.set('chord', 'adblock', 'preset', presets.length ? presets : '');
+			return uci.save();
+		});
+	},
+
+	handleSave: function() {
+		return this.saveSettings().then(function() {
+			ui.addNotification(null, E('p', {}, _('去广告设置已保存。')), 'info');
+		}).catch(function(e) {
+			ui.addNotification(null, E('p', {}, _('操作失败：') + errText(e)), 'error');
+		});
+	},
+
+	handleSaveApply: function(ev, mode) {
+		return this.saveSettings().then(function() {
+			return ui.changes.apply(mode == '0');
+		}).catch(function(e) {
+			ui.addNotification(null, E('p', {}, _('操作失败：') + errText(e)), 'error');
+			return Promise.resolve();
+		});
+	},
+
+	handleReset: function() {
+		window.location.reload();
+		return Promise.resolve();
+	}
+});
