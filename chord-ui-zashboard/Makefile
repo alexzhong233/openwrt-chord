@@ -32,14 +32,14 @@ endef
 
 define Build/Prepare
 	rm -rf $(PKG_BUILD_DIR)
-	mkdir -p $(PKG_BUILD_DIR)
+	mkdir -p $(PKG_BUILD_DIR)/ui-src
 	if [ -x "$(STAGING_DIR_HOST)/bin/unzip" ]; then \
-		$(STAGING_DIR_HOST)/bin/unzip -q $(DL_DIR)/$(PKG_SOURCE) -d $(PKG_BUILD_DIR); \
+		$(STAGING_DIR_HOST)/bin/unzip -q $(DL_DIR)/$(PKG_SOURCE) -d $(PKG_BUILD_DIR)/ui-src; \
 	else \
-		unzip -q $(DL_DIR)/$(PKG_SOURCE) -d $(PKG_BUILD_DIR); \
+		unzip -q $(DL_DIR)/$(PKG_SOURCE) -d $(PKG_BUILD_DIR)/ui-src; \
 	fi
-	if [ ! -f "$(PKG_BUILD_DIR)/index.html" ] && [ -f "$(PKG_BUILD_DIR)/dist/index.html" ]; then \
-		cp -fpR $(PKG_BUILD_DIR)/dist/. $(PKG_BUILD_DIR)/; \
+	if [ ! -f "$(PKG_BUILD_DIR)/ui-src/index.html" ] && [ -f "$(PKG_BUILD_DIR)/ui-src/dist/index.html" ]; then \
+		mv $(PKG_BUILD_DIR)/ui-src/dist $(PKG_BUILD_DIR)/ui-final && rm -rf $(PKG_BUILD_DIR)/ui-src && mv $(PKG_BUILD_DIR)/ui-final $(PKG_BUILD_DIR)/ui-src; \
 	fi
 endef
 
@@ -48,7 +48,7 @@ endef
 
 define Package/chord-ui-zashboard/install
 	$(INSTALL_DIR) $(1)/usr/share/chord/ui
-	$(CP) $(PKG_BUILD_DIR)/* $(1)/usr/share/chord/ui/
+	$(CP) $(PKG_BUILD_DIR)/ui-src/. $(1)/usr/share/chord/ui/
 endef
 
 $(eval $(call BuildPackage,chord-ui-zashboard))
