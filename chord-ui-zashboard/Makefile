@@ -14,7 +14,6 @@ PKG_HASH:=1f91c014e61e768240a86ad0a9bd565b247ec5a0e26b125fb5d19076682905b7
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=Chord Contributors
-PKGARCH:=all
 
 include $(INCLUDE_DIR)/package.mk
 
@@ -23,6 +22,7 @@ define Package/chord-ui-zashboard
   CATEGORY:=Network
   TITLE:=Prepackaged zashboard UI for Chord
   URL:=https://github.com/Zephyruso/zashboard
+  PKGARCH:=all
 endef
 
 define Package/chord-ui-zashboard/description

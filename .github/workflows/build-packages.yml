@@ -258,18 +258,19 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          while IFS= read -r -d '' pkg_file; do
-            cp "$pkg_file" "dist/${RELEASE}-${TARGET_TAG}-$(basename "$pkg_file")"
-          done < <(find "$SDK_ROOT/bin" -type f \( -name '*.ipk' -o -name '*.apk' \) -print0)
-
-          ls -lh dist
           for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord; do
-            if ! ls dist | grep -Eq "^${RELEASE}-${TARGET_TAG}-${pkg}[_-][0-9].*\.${PKG_EXT}$"; then
+            found=0
+            while IFS= read -r -d '' pkg_file; do
+              cp "$pkg_file" "dist/${RELEASE}-${TARGET_TAG}-$(basename "$pkg_file")"
+              found=1
+            done < <(find "$SDK_ROOT/bin" -type f \( -name "${pkg}_*.${PKG_EXT}" -o -name "${pkg}-[0-9]*.${PKG_EXT}" \) -print0)
+            if [ "$found" -eq 0 ]; then
               echo "::error::Missing ${PKG_EXT} output for ${pkg} (OpenWrt ${RELEASE} ${TARGET_TAG})"
               exit 1
             fi
           done
 
+          ls -lh dist
           {
             echo "### OpenWrt ${RELEASE} ${TARGET_TAG} (${PKG_EXT})"
             echo '```'
