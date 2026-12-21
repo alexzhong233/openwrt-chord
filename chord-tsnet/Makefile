@@ -49,8 +49,7 @@ define Build/Prepare
 	rm -rf $(PKG_BUILD_DIR)
 	mkdir -p $(PKG_BUILD_DIR)
 	tar -xzf $(DL_DIR)/$(PKG_SOURCE) -C $(PKG_BUILD_DIR)
-	LIB="$$(find $(PKG_BUILD_DIR) -maxdepth 2 -type f -name 'libconcord_tsnet.so' | head -n 1)"; \
-	if [ -n "$$LIB" ] && [ "$$LIB" != "$(PKG_BUILD_DIR)/libconcord_tsnet.so" ]; then cp -f "$$LIB" "$(PKG_BUILD_DIR)/libconcord_tsnet.so"; fi
+	[ -f "$(PKG_BUILD_DIR)/libconcord_tsnet.so" ] || find "$(PKG_BUILD_DIR)" -maxdepth 2 -type f -name 'libconcord_tsnet.so' -exec cp -f {} "$(PKG_BUILD_DIR)/libconcord_tsnet.so" \;
 endef
 
 define Build/Compile

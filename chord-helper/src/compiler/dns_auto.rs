@@ -281,6 +281,37 @@ fn is_local_or_direct_matcher(
     }
 }
 
+fn is_ipcidr_rule_provider(profile_map: &Mapping, provider_name: &str) -> bool {
+    if let Some(Value::Mapping(providers)) = map_get(profile_map, "rule-providers") {
+        if let Some(Value::Mapping(p)) = map_get(providers, provider_name) {
+            if let Some(behavior) = map_get(p, "behavior").and_then(Value::as_str) {
+                return behavior.trim().eq_ignore_ascii_case("ipcidr");
+            }
+        }
+    }
+    false
+}
+
+fn is_direct_target(profile_map: &Mapping, target: &str) -> bool {
+    if target.eq_ignore_ascii_case("DIRECT") {
+        return true;
+    }
+    if let Some(Value::Sequence(groups)) = map_get(profile_map, "proxy-groups") {
+        for g in groups {
+            if let Some(gmap) = g.as_mapping() {
+                if map_get(gmap, "name").and_then(Value::as_str) == Some(target) {
+                    if let Some(Value::Sequence(proxies)) = map_get(gmap, "proxies") {
+                        if let Some(first) = proxies.first().and_then(Value::as_str) {
+                            return first.eq_ignore_ascii_case("DIRECT");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 fn extract_profile_direct_rules(
     profile: &Value,
 ) -> (Vec<String>, Vec<DomainMatcher>) {
@@ -302,33 +333,38 @@ fn extract_profile_direct_rules(
         }
         let rtype = fields[0];
         let upper = rtype.to_ascii_uppercase();
-        if matches!(
+        // concord's dns.fake-ip-filter strictly accepts domain-based rule types only.
+        if !matches!(
             upper.as_str(),
-            "MATCH" | "AND" | "OR" | "NOT" | "SUB-RULE" | "PROCESS-NAME"
+            "DOMAIN"
+                | "DOMAIN-SUFFIX"
+                | "DOMAIN-KEYWORD"
+                | "DOMAIN-REGEX"
+                | "DOMAIN-WILDCARD"
+                | "GEOSITE"
+                | "RULE-SET"
         ) {
             continue;
         }
         let last = *fields.last().unwrap();
-        let (target, option) = if last.eq_ignore_ascii_case("no-resolve") && fields.len() >= 4 {
-            (fields[fields.len() - 2], Some(last))
-        } else if last.eq_ignore_ascii_case("src") && fields.len() >= 4 {
-            (fields[fields.len() - 2], Some(last))
+        let target = if (last.eq_ignore_ascii_case("no-resolve") || last.eq_ignore_ascii_case("src"))
+            && fields.len() >= 4
+        {
+            fields[fields.len() - 2]
         } else {
-            (last, None)
+            last
         };
-        if !target.eq_ignore_ascii_case("DIRECT") {
+        if !is_direct_target(map, target) {
             continue;
         }
         let payload = fields[1];
         if payload.is_empty() {
             continue;
         }
-        let mut entry = format!("{},{},real-ip", rtype, payload);
-        if let Some(opt) = option {
-            entry.push(',');
-            entry.push_str(opt);
+        if upper == "RULE-SET" && is_ipcidr_rule_provider(map, payload) {
+            continue;
         }
-        entries.push(entry);
+        entries.push(format!("{upper},{payload},real-ip"));
         match upper.as_str() {
             "DOMAIN-SUFFIX" => {
                 matchers.push(DomainMatcher::Suffix(clean_domain(payload)))

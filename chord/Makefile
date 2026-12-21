@@ -67,9 +67,7 @@ define Build/Prepare
 	rm -rf $(PKG_BUILD_DIR)
 	mkdir -p $(PKG_BUILD_DIR)
 	tar -xzf $(DL_DIR)/$(PKG_SOURCE) -C $(PKG_BUILD_DIR)
-	BIN="$$(find $(PKG_BUILD_DIR) -maxdepth 2 -type f \( -name 'concord' -o -name 'concord-v*' \) ! -name '*.so*' | head -n 1)"; \
-	test -n "$$BIN" || { echo "ERROR: concord binary not found in $(PKG_SOURCE)" >&2; exit 1; }; \
-	if [ "$$BIN" != "$(PKG_BUILD_DIR)/concord" ]; then cp -f "$$BIN" "$(PKG_BUILD_DIR)/concord"; fi; \
+	[ -f "$(PKG_BUILD_DIR)/concord" ] || mv -f "$(PKG_BUILD_DIR)"/concord-v* "$(PKG_BUILD_DIR)/concord"
 	chmod 0755 "$(PKG_BUILD_DIR)/concord"
 endef
 
