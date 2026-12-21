@@ -73,9 +73,9 @@ define Build/Prepare
 endef
 
 define Build/Compile
-	@if [ -x "$(CHORD_HELPER_BIN)" ]; then \
+	@if [ -f "$(CHORD_HELPER_BIN)" ]; then \
 		install -m0755 "$(CHORD_HELPER_BIN)" "$(PKG_BUILD_DIR)/chord-helper"; \
-	elif [ -n "$(CHORD_HELPER_PREBUILT)" ] && [ -x "$(CHORD_HELPER_PREBUILT)" ]; then \
+	elif [ -n "$(CHORD_HELPER_PREBUILT)" ] && [ -f "$(CHORD_HELPER_PREBUILT)" ]; then \
 		install -m0755 "$(CHORD_HELPER_PREBUILT)" "$(PKG_BUILD_DIR)/chord-helper"; \
 	else \
 		echo "ERROR: chord-helper binary not found. Build $(CHORD_HELPER_SRC) for $(CONCORD_RUST_TRIPLE) and place it at $(CHORD_HELPER_BIN) or CHORD_HELPER_SRC/target/release/chord-helper." >&2; \

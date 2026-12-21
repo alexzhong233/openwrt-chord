@@ -128,8 +128,8 @@ jobs:
             rust_target: x86_64-unknown-linux-musl
             pkg_ext: ipk
           - release: '24.10'
-            target: qualcommax
-            subtarget: ipq60xx
+            target: armsr
+            subtarget: armv8
             rust_target: aarch64-unknown-linux-musl
             pkg_ext: ipk
           - release: '25.12'
@@ -222,6 +222,7 @@ jobs:
             cp -a "$pkg" "$SDK_ROOT/package/$pkg"
           done
 
+          chmod 0755 "prebuilt-helper/chord-helper-${RUST_TARGET}"
           install -Dm755 "prebuilt-helper/chord-helper-${RUST_TARGET}" \
             "$SDK_ROOT/staging_dir/host/bin/chord-helper"
 
