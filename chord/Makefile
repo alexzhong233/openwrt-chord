@@ -31,6 +31,7 @@ PKG_HASH:=$(CONCORD_SHA256)
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
 PKG_LICENSE:=GPL-3.0-or-later
 PKG_MAINTAINER:=Chord Contributors
+RSTRIP:=:
 
 include $(INCLUDE_DIR)/package.mk
 
@@ -49,7 +50,7 @@ define Package/chord
   CATEGORY:=Network
   TITLE:=Concord proxy core for OpenWrt Chord
   URL:=https://github.com/concord-net/concord
-  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-uci +nftables +kmod-nft-nat +kmod-nft-fib +kmod-nft-socket +kmod-nft-tproxy +ca-bundle
+  DEPENDS:=+libstdcpp +ucode +ucode-mod-fs +ucode-mod-uci +nftables +kmod-nft-nat +kmod-nft-fib +kmod-nft-socket +kmod-nft-tproxy +ca-bundle
 endef
 
 define Package/chord/description

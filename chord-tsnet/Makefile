@@ -28,6 +28,7 @@ PKG_HASH:=$(CONCORD_SHA256)
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
 PKG_LICENSE:=GPL-3.0-or-later
 PKG_MAINTAINER:=Chord Contributors
+RSTRIP:=:
 
 include $(INCLUDE_DIR)/package.mk
 
