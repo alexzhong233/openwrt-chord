@@ -344,7 +344,7 @@ jobs:
             -e 's/^CONFIG_(ALL|ALL_KMODS|ALL_NONSHARED)=y$/# CONFIG_\1 is not set/' \
             -e 's/^(CONFIG_PACKAGE_kmod-.*)=m$/# \1 is not set/' \
             .config
-          make olddefconfig
+          make defconfig
           echo "Selected kmods after strip: $(grep -c '^CONFIG_PACKAGE_kmod-.*=[ym]$' .config || true)"
 
           for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord chord-addon-xbox chord-addon-cleanip; do
