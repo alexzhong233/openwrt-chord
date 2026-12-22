@@ -892,15 +892,17 @@ return view.extend({
 		this.previewDetails = null;
 
 		var section = E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('DNS Resolution Preview')),
-			E('p', { 'class': 'cbi-value-description' },
-				_('Calls chord-helper preview-dns and shows a paged preview of generated filter rules, nameserver-policy, and compiled DNS YAML.')),
-			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;' }, [
-				E('button', {
-					'class': 'btn cbi-button cbi-button-action',
-					'click': function() { self.showPreview(); }
-				}, _('Preview DNS Compile'))
+			E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 8px;' }, [
+				E('h3', { 'style': 'margin: 0;' }, _('DNS Resolution Preview')),
+				E('div', { 'style': 'margin-left: auto;' }, [
+					E('button', {
+						'class': 'btn cbi-button cbi-button-action',
+						'click': function() { self.showPreview(); }
+					}, _('Refresh'))
+				])
 			]),
+			E('p', { 'class': 'cbi-value-description', 'style': 'margin-top: 6px;' },
+				_('Calls chord-helper preview-dns and shows a paged preview of generated filter rules, nameserver-policy, and compiled DNS YAML.')),
 			this.previewContentHost
 		]);
 
