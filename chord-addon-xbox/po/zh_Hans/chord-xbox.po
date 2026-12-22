@@ -552,3 +552,9 @@ msgstr "Xbox 经典下载（Xbox 360 / 老游戏）"
 
 msgid "Xbox Main Downloads (Series X|S / One)"
 msgstr "Xbox 主下载（Series X|S / One 新游戏）"
+
+msgid "Auto-selecting fastest CDN"
+msgstr "正在自动优选最快 CDN"
+
+msgid "No reachable CDN candidate IP was found for the enabled empty platforms."
+msgstr "已启用的留空平台未测出可用候选 IP。"

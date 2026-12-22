@@ -628,9 +628,10 @@ EOF
 
 rpc_auto_select() {
 	local input="$1" group='all' targets='' g id enabled ip host
-	local rows='' gname cip note best1_ip='' best1_lat='' best2_ip='' best2_lat=''
-	local p_opt='' b_opt='' changed=0 oknum
-	local tab
+	local rows='' gname cip note best1_ip='' best1_lat='' best1_spd=0 best2_ip='' best2_lat='' best2_spd=0
+	local p_opt='' b_opt='' changed=0 oknum work idx running i
+	local r_ip r_note r_ok r_lat r_spd r_code better
+	local tab max_cands=18 batch_size=6
 
 	if [ -n "$input" ]; then
 		json_init
@@ -669,42 +670,96 @@ rpc_auto_select() {
 		rows=$(xbox_print_candidates "$g")
 		best1_ip=''
 		best1_lat=''
+		best1_spd=0
 		best2_ip=''
 		best2_lat=''
+		best2_spd=0
+
+		work="/tmp/chord-xbox-auto.$$.$g"
+		rm -rf "$work" 2>/dev/null || true
+		mkdir -p "$work" 2>/dev/null || true
+
+		idx=0
+		running=0
+		while IFS="$tab" read -r gname cip note; do
+			[ -n "$cip" ] || continue
+			idx=$((idx + 1))
+			[ "$idx" -le "$max_cands" ] || { idx="$max_cands"; break; }
+			(
+				xbox_measure_target "$cip" "$host" "$g"
+				printf '%s|%s|%s|%s|%s|%s\n' \
+					"$cip" "${RES_OK:-false}" "${RES_LAT:-0}" "${RES_SPEED:-0}" "${RES_CODE:-0}" "$note" \
+					> "$work/$idx"
+			) &
+			running=$((running + 1))
+			if [ "$running" -ge "$batch_size" ]; then
+				wait
+				running=0
+			fi
+		done <<EOF
+$rows
+EOF
+		wait
 
 		json_add_object
 		json_add_string group "$g"
 		json_add_string name "$(xbox_platform_name "$g")"
 		json_add_string host "$host"
 		json_add_array candidates
-		while IFS="$tab" read -r gname cip note; do
-			[ -n "$cip" ] || continue
-			xbox_measure_target "$cip" "$host" "$g"
-			oknum=0
-			[ "$RES_OK" = "true" ] && oknum=1
-			json_add_object
-			json_add_string ip "$cip"
-			json_add_string note "$note"
-			json_add_boolean ok "$oknum"
-			json_add_int latency_ms "$RES_LAT"
-			json_add_int speed_kbps "$RES_SPEED"
-			json_add_int http_code "$RES_CODE"
-			json_close_object
+		i=1
+		while [ "$i" -le "$idx" ]; do
+			if [ -r "$work/$i" ]; then
+				IFS='|' read -r r_ip r_ok r_lat r_spd r_code r_note < "$work/$i"
+				oknum=0
+				[ "$r_ok" = "true" ] && oknum=1
+				r_lat="${r_lat:-0}"
+				r_spd="${r_spd:-0}"
+				r_code="${r_code:-0}"
+				json_add_object
+				json_add_string ip "$r_ip"
+				json_add_string note "$r_note"
+				json_add_boolean ok "$oknum"
+				json_add_int latency_ms "$r_lat"
+				json_add_int speed_kbps "$r_spd"
+				json_add_int http_code "$r_code"
+				json_close_object
 
-			if [ "$RES_OK" = "true" ]; then
-				if [ -z "$best1_ip" ] || [ "$RES_LAT" -lt "$best1_lat" ]; then
-					best2_ip="$best1_ip"
-					best2_lat="$best1_lat"
-					best1_ip="$cip"
-					best1_lat="$RES_LAT"
-				elif [ -z "$best2_ip" ] || [ "$RES_LAT" -lt "$best2_lat" ]; then
-					best2_ip="$cip"
-					best2_lat="$RES_LAT"
+				if [ "$r_ok" = "true" ]; then
+					better=0
+					if [ -z "$best1_ip" ]; then
+						better=1
+					elif [ "$r_spd" -gt "$best1_spd" ]; then
+						better=1
+					elif [ "$r_spd" -eq "$best1_spd" ] && [ "$r_lat" -lt "$best1_lat" ]; then
+						better=1
+					fi
+					if [ "$better" = "1" ]; then
+						best2_ip="$best1_ip"
+						best2_lat="$best1_lat"
+						best2_spd="$best1_spd"
+						best1_ip="$r_ip"
+						best1_lat="$r_lat"
+						best1_spd="$r_spd"
+					else
+						better=0
+						if [ -z "$best2_ip" ]; then
+							better=1
+						elif [ "$r_spd" -gt "$best2_spd" ]; then
+							better=1
+						elif [ "$r_spd" -eq "$best2_spd" ] && [ "$r_lat" -lt "$best2_lat" ]; then
+							better=1
+						fi
+						if [ "$better" = "1" ]; then
+							best2_ip="$r_ip"
+							best2_lat="$r_lat"
+							best2_spd="$r_spd"
+						fi
+					fi
 				fi
 			fi
-		done <<EOF
-$rows
-EOF
+			i=$((i + 1))
+		done
+		rm -rf "$work" 2>/dev/null || true
 		json_close_array
 
 		set -- $(xbox_platform_option_names "$g")

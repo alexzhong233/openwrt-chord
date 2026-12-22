@@ -1143,27 +1143,51 @@ return view.extend({
 		var self = this;
 		if (this.applying || this._autoSelecting)
 			return Promise.resolve();
+
+		var emptyGroups = PLATFORM_GROUPS.filter(function(g) {
+			var primarySlot = g.slots && g.slots[0];
+			var primaryVal = primarySlot ? trim(self.data[primarySlot.key]) : '';
+			return self.data[g.enableKey] === '1' && !primaryVal;
+		});
+
+		if (!emptyGroups.length) {
+			notify('warning', _('No enabled platform has an empty IP to auto-select.'));
+			return Promise.resolve();
+		}
+
 		this._autoSelecting = true;
 		this.setSpeedBusy(true);
 
+		var selected = [];
 		return this.validateConfig().then(function() {
 			return self.saveConfig();
 		}).then(function() {
-			return callAutoSelect('all');
-		}).then(function(raw) {
-			var res = unwrapResult(raw) || {};
-			if (res.ok === false)
-				throw new Error(res.error || _('Auto-select failed'));
-			var results = Array.isArray(res.results) ? res.results : [];
-			var selected = results.filter(function(r) { return r && r.selected; });
+			var chain = Promise.resolve();
+			emptyGroups.forEach(function(group, idx) {
+				chain = chain.then(function() {
+					notify('info', _('Auto-selecting fastest CDN') + ' (' + (idx + 1) + '/' + emptyGroups.length + '): ' + group.title + '...', { id: 'xbox-auto-select' });
+					return callAutoSelect(group.id).then(function(raw) {
+						var res = unwrapResult(raw) || {};
+						if (res.ok === false)
+							throw new Error(res.error || _('Auto-select failed'));
+						var results = Array.isArray(res.results) ? res.results : [];
+						results.forEach(function(r) {
+							if (r && r.selected)
+								selected.push(r);
+						});
+					});
+				});
+			});
+			return chain;
+		}).then(function() {
 			if (!selected.length) {
-				notify('warning', _('No enabled platform has an empty IP to auto-select.'));
+				notify('warning', _('No reachable CDN candidate IP was found for the enabled empty platforms.'), { id: 'xbox-auto-select' });
 				return Promise.resolve(false);
 			}
 			var parts = selected.map(function(r) {
 				return (r.name || r.group || '') + ' -> ' + (r.primary || '-');
 			});
-			notify('info', _('Selected fastest IPs: ') + parts.join('; '));
+			notify('info', _('Selected fastest IPs: ') + parts.join('; '), { id: 'xbox-auto-select' });
 			return Promise.resolve(true);
 		}).then(function(didSelect) {
 			return self.reloadConfig().then(function() {
@@ -1175,7 +1199,7 @@ return view.extend({
 				return self.refreshStatus(false);
 			});
 		}).catch(function(err) {
-			notify('error', _('Auto-select failed: ') + errText(err));
+			notify('error', _('Auto-select failed: ') + errText(err), { id: 'xbox-auto-select' });
 			self.refreshStatus(false);
 		}).then(function() {
 			self._autoSelecting = false;
