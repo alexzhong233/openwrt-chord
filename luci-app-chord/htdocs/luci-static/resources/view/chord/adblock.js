@@ -90,6 +90,15 @@ function errText(e) {
 	}
 }
 
+function notify(type, message, opts) {
+	var t = type || 'info';
+	if (typeof chordUI !== 'undefined' && chordUI && typeof chordUI.notify === 'function')
+		return chordUI.notify(t, message, opts);
+	if (typeof ui.addTimeLimitedNotification === 'function')
+		return ui.addTimeLimitedNotification(null, E('p', {}, message), (t === 'error' ? 8000 : 4000), t);
+	return ui.addNotification(null, E('p', {}, message), t);
+}
+
 function clearNode(node) {
 	if (!node)
 		return;
@@ -668,12 +677,12 @@ return view.extend({
 			var entry = trim(self.customMrsInput);
 			var err = validateCustomMrsEntry(entry);
 			if (err) {
-				ui.addNotification(null, E('p', {}, err), 'warning');
+				notify('warning', err);
 				return;
 			}
 			var list = self.settings.custom_mrs || [];
 			if (list.indexOf(entry) >= 0) {
-				ui.addNotification(null, E('p', {}, _('This custom .mrs rule already exists.')), 'warning');
+				notify('warning', _('This custom .mrs rule already exists.'));
 				return;
 			}
 			list.push(entry);
@@ -873,7 +882,7 @@ return view.extend({
 		return uci.load('chord').then(function() {
 			self.reloadManualRows();
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, _('Failed to refresh manual rules: ') + errText(e)), 'warning');
+			notify('warning', _('Failed to refresh manual rules: ') + errText(e));
 		});
 	},
 
@@ -883,7 +892,7 @@ return view.extend({
 			return;
 		var domain = trim(this.manualInput || (this.manualInputEl && this.manualInputEl.value) || '');
 		if (!isValidManualDomain(domain)) {
-			ui.addNotification(null, E('p', {}, _('Enter a valid domain (letters, digits, dots, hyphens, and matching keywords only).')), 'warning');
+			notify('warning', _('Enter a valid domain (letters, digits, dots, hyphens, and matching keywords only).'));
 			return;
 		}
 
@@ -898,11 +907,11 @@ return view.extend({
 			self.manualInput = '';
 			if (self.manualInputEl)
 				self.manualInputEl.value = '';
-			ui.addNotification(null, E('p', {}, _('Manual rule added: ') +
-				(action === 'block' ? _('Block') : _('Allow')) + ' - ' + domain), 'success');
+			notify('success', _('Manual rule added: ') +
+				(action === 'block' ? _('Block') : _('Allow')) + ' - ' + domain);
 			return Promise.all([self.refreshManualList(), self.refreshStats()]);
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, _('Failed to add manual rule: ') + errText(e)), 'error');
+			notify('error', _('Failed to add manual rule: ') + errText(e));
 		}).then(function() {
 			self._manualBusy = false;
 			if (btn)
@@ -915,7 +924,7 @@ return view.extend({
 		if (this._manualBusy)
 			return;
 		if (!row || !row.section) {
-			ui.addNotification(null, E('p', {}, _('Cannot delete this manual rule because its section name is missing.')), 'error');
+			notify('error', _('Cannot delete this manual rule because its section name is missing.'));
 			return;
 		}
 
@@ -935,12 +944,12 @@ return view.extend({
 				if (res && res.ok === false)
 					throw new Error(res.error || _('Service reload failed'));
 			}).catch(function(e) {
-				ui.addNotification(null, E('p', {}, _('Manual rule removed, but service reload failed: ') + errText(e)), 'warning');
+				notify('warning', _('Manual rule removed, but service reload failed: ') + errText(e));
 			}).then(function() {
-				ui.addNotification(null, E('p', {}, _('Manual rule deleted: ') + row.domain), 'success');
+				notify('success', _('Manual rule deleted: ') + row.domain);
 			});
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, _('Failed to delete manual rule: ') + errText(e)), 'error');
+			notify('error', _('Failed to delete manual rule: ') + errText(e));
 			return self.refreshManualList();
 		}).then(function() {
 			self._manualBusy = false;
@@ -1225,13 +1234,13 @@ return view.extend({
 			var res = unwrapResult(raw);
 			if (res && res.ok === false)
 				throw new Error(res.error || _('Quick override failed'));
-			ui.addNotification(null, E('p', {}, _('Top override added: ') + shortActionLabel(action) + ' - ' + domain), 'success');
+			notify('success', _('Top override added: ') + shortActionLabel(action) + ' - ' + domain);
 			var tasks = [self.refreshStats()];
 			if (action === 'block' || action === 'allow')
 				tasks.push(self.refreshManualList());
 			return Promise.all(tasks);
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, _('Quick override failed: ') + errText(e)), 'error');
+			notify('error', _('Quick override failed: ') + errText(e));
 		}).then(function() {
 			self._quickBusy = false;
 			btns.forEach(function(b) { b.disabled = false; });
@@ -1262,10 +1271,10 @@ return view.extend({
 				msg += ' ' + String(res.warning);
 			if (res && Array.isArray(res.warnings) && res.warnings.length)
 				msg += ' ' + _('Warning: ') + res.warnings.join(_('; '));
-			ui.addNotification(null, E('p', {}, msg), 'success');
+			notify('success', msg);
 			return self.refreshStats();
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, _('.mrs preset update failed: ') + errText(e)), 'error');
+			notify('error', _('.mrs preset update failed: ') + errText(e));
 		}).then(function() {
 			self._updating = false;
 			btn.disabled = false;
@@ -1399,9 +1408,9 @@ return view.extend({
 
 	handleSave: function() {
 		return this.saveSettings().then(function() {
-			ui.addNotification(null, E('p', {}, _('Adblock settings saved.')), 'info');
+			notify('info', _('Adblock settings saved.'));
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, _('Operation failed: ') + errText(e)), 'error');
+			notify('error', _('Operation failed: ') + errText(e));
 		});
 	},
 
@@ -1409,7 +1418,7 @@ return view.extend({
 		return this.saveSettings().then(function() {
 			return ui.changes.apply(mode == '0');
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, _('Operation failed: ') + errText(e)), 'error');
+			notify('error', _('Operation failed: ') + errText(e));
 			return Promise.resolve();
 		});
 	},

@@ -58,8 +58,17 @@ function errText(e) {
 	}
 }
 
+function notify(type, message, opts) {
+	var t = type || 'info';
+	if (typeof chordUI !== 'undefined' && chordUI && typeof chordUI.notify === 'function')
+		return chordUI.notify(t, message, opts);
+	if (typeof ui.addTimeLimitedNotification === 'function')
+		return ui.addTimeLimitedNotification(null, E('p', {}, message), (t === 'error' ? 8000 : 4000), t);
+	return ui.addNotification(null, E('p', {}, message), t);
+}
+
 function notifyError(e) {
-	ui.addNotification(null, E('p', {}, _('Operation failed: ') + errText(e)), 'error');
+	notify('error', _('Operation failed: ') + errText(e));
 }
 
 function clearNode(node) {
@@ -634,9 +643,9 @@ return view.extend({
 				var msg = _('Auto-derived DNS results imported.');
 				var warnings = (res && Array.isArray(res.warnings)) ? res.warnings : [];
 				if (warnings.length) {
-					ui.addNotification(null, E('p', {}, msg + ' ' + _('Warning: ') + warnings.join(_('; '))), 'warning');
+					notify('warning', msg + ' ' + _('Warning: ') + warnings.join(_('; ')));
 				} else {
-					ui.addNotification(null, E('p', {}, msg), 'success');
+					notify('success', msg);
 				}
 			});
 		}).catch(notifyError);
@@ -711,6 +720,12 @@ return view.extend({
 			notice
 		];
 
+		rows.push(fieldRow(
+			_('Core DNS Port'),
+			_('DNS port listened on by the Concord core in both DNAT and Exclusive :53 modes.'),
+			this.buildInput('core_dns_port', chordUI.WIDTH.PORT)
+		));
+
 		if (!isExclusive) {
 			rows.push(fieldRow(
 				_('DNS Tap Port (DNAT mode only)'),
@@ -718,12 +733,6 @@ return view.extend({
 				this.buildInput('tap_port', chordUI.WIDTH.PORT)
 			));
 		}
-
-		rows.push(fieldRow(
-			_('Core DNS Port (both modes)'),
-			_('DNS port listened on by the Concord core in both DNAT and Exclusive :53 modes.'),
-			this.buildInput('core_dns_port', chordUI.WIDTH.PORT)
-		));
 
 		if (isExclusive) {
 			rows.push(fieldRow(
@@ -958,7 +967,7 @@ return view.extend({
 		return this.saveSettings().then(function() {
 			return self.reloadStateAndRender();
 		}).then(function() {
-			ui.addNotification(null, E('p', {}, _('DNS settings saved.')), 'info');
+			notify('info', _('DNS settings saved.'));
 		}).catch(notifyError);
 	},
 
@@ -975,7 +984,7 @@ return view.extend({
 	handleReset: function() {
 		var self = this;
 		return this.reloadStateAndRender().then(function() {
-			ui.addNotification(null, E('p', {}, _('Restored to the saved configuration.')), 'info');
+			notify('info', _('Restored to the saved configuration.'));
 		}).catch(notifyError);
 	}
 });

@@ -9,7 +9,16 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=chord-tsnet
 PKG_VERSION:=0.1.1.3
 PKG_RELEASE:=1
-PKG_UPSTREAM_TAG:=v0.1.1%2B3
+
+CONCORD_ASSET_VER:=$(subst +,.,$(PKG_VERSION))
+CONCORD_VER_PARTS:=$(subst ., ,$(CONCORD_ASSET_VER))
+ifeq ($(words $(CONCORD_VER_PARTS)),4)
+  CONCORD_VER_BASE:=$(word 1,$(CONCORD_VER_PARTS)).$(word 2,$(CONCORD_VER_PARTS)).$(word 3,$(CONCORD_VER_PARTS))
+  CONCORD_VER_BUILD:=$(word 4,$(CONCORD_VER_PARTS))
+  PKG_UPSTREAM_TAG:=v$(CONCORD_VER_BASE)%2B$(CONCORD_VER_BUILD)
+else
+  PKG_UPSTREAM_TAG:=v$(CONCORD_ASSET_VER)
+endif
 
 ifeq ($(ARCH),x86_64)
   CONCORD_RUST_TRIPLE:=x86_64-unknown-linux-musl
@@ -22,7 +31,7 @@ else
   CONCORD_SHA256:=skip
 endif
 
-PKG_SOURCE:=concord-v$(PKG_VERSION)-$(CONCORD_RUST_TRIPLE).tar.gz
+PKG_SOURCE:=concord-v$(CONCORD_ASSET_VER)-$(CONCORD_RUST_TRIPLE).tar.gz
 PKG_SOURCE_URL:=https://github.com/concord-net/concord/releases/download/$(PKG_UPSTREAM_TAG)
 PKG_HASH:=$(CONCORD_SHA256)
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)

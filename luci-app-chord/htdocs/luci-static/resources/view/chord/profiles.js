@@ -42,6 +42,13 @@ var callListGroupsProfile = rpc.declare({
 	params: ['profile']
 });
 
+var callRuntimePreview = rpc.declare({
+	object: 'luci.chord',
+	method: 'runtime_preview',
+	params: ['section', 'redact', 'include_nft', 'run_check'],
+	expect: {}
+});
+
 function trim(s) {
 	return String(s == null ? '' : s).trim();
 }
@@ -77,8 +84,21 @@ function errText(e) {
 	}
 }
 
+function notify(type, msg) {
+	var t = type || 'info';
+	if (chordUI && typeof chordUI.notify === 'function') {
+		chordUI.notify(t, msg);
+		return;
+	}
+	if (ui && typeof ui.addTimeLimitedNotification === 'function') {
+		ui.addTimeLimitedNotification(null, E('p', {}, msg), 5000, t);
+		return;
+	}
+	ui.addNotification(null, E('p', {}, msg), t);
+}
+
 function notifyError(e) {
-	ui.addNotification(null, E('p', {}, _('Operation failed: ') + errText(e)), 'error');
+	notify('error', _('Operation failed: ') + errText(e));
 }
 
 function clearNode(node) {
@@ -86,6 +106,12 @@ function clearNode(node) {
 		return;
 	while (node.firstChild)
 		node.removeChild(node.firstChild);
+}
+
+function preBlock(text, maxHeight) {
+	return E('pre', {
+		'style': 'max-height: ' + (maxHeight || 460) + 'px; overflow: auto; margin: 0; padding: 10px 12px; border: 1px solid rgba(128,128,128,0.3); border-radius: 6px; background: rgba(128,128,128,0.06); font-family: monospace; font-size: 92%; line-height: 1.4; white-space: pre;'
+	}, String(text == null ? '' : text));
 }
 
 function toBool(v, def) {
@@ -305,6 +331,15 @@ return view.extend({
 		this.activeSetting = data.activeSetting || '';
 		this.subs = data.subs || [];
 		this._pulling = false;
+		this.activeTab = 'profiles';
+		this._preview = null;
+		this._previewLoaded = false;
+		this._previewLoading = false;
+		this._previewRequestId = 0;
+		this._previewSection = '';
+		this._previewRedact = true;
+		this._nftLoaded = false;
+		this._nftLoading = false;
 	},
 
 	isActiveProfile: function(name) {
@@ -443,11 +478,11 @@ return view.extend({
 					if (res && res.ok === false)
 						throw new Error(res.error || _('Save failed'));
 					ui.hideModal();
-					ui.addNotification(null, E('p', {}, _('Profile saved: ') + name), 'success');
+					notify('success', _('Profile saved: ') + name);
 					return validateWithServer(name).then(function(info) {
-						ui.addNotification(null, E('p', {}, _('YAML valid: ') + name + _('; policy group count: ') + info.groups.length), 'success');
+						notify('success', _('YAML valid: ') + name + _('; policy group count: ') + info.groups.length);
 					}).catch(function(e) {
-						ui.addNotification(null, E('p', {}, _('Profile saved, but YAML validation failed: ') + errText(e)), 'warning');
+						notify('warning', _('Profile saved, but YAML validation failed: ') + errText(e));
 					}).then(function() {
 						return self.refreshProfiles();
 					});
@@ -546,12 +581,12 @@ return view.extend({
 					});
 				}).then(function() {
 					ui.hideModal();
-					ui.addNotification(null, E('p', {}, _('Profile uploaded and saved: ') + name), 'success');
+					notify('success', _('Profile uploaded and saved: ') + name);
 					return self.refreshProfiles().then(function() {
 						return validateWithServer(name).then(function(info) {
-							ui.addNotification(null, E('p', {}, _('YAML valid: ') + name + _('; policy group count: ') + info.groups.length), 'success');
+							notify('success', _('YAML valid: ') + name + _('; policy group count: ') + info.groups.length);
 						}).catch(function(e) {
-							ui.addNotification(null, E('p', {}, _('Profile uploaded, but YAML validation failed: ') + errText(e)), 'warning');
+							notify('warning', _('Profile uploaded, but YAML validation failed: ') + errText(e));
 						});
 					});
 				}).catch(function(e) {
@@ -608,7 +643,7 @@ return view.extend({
 				var res = unwrapResult(raw);
 				if (res && res.ok === false)
 					throw new Error(res.error || _('Delete failed'));
-				ui.addNotification(null, E('p', {}, _('Profile deleted: ') + name), 'success');
+				notify('success', _('Profile deleted: ') + name);
 				return self.refreshProfiles();
 			});
 		});
@@ -618,11 +653,11 @@ return view.extend({
 		if (btn)
 			btn.disabled = true;
 		return validateWithServer(name).then(function(info) {
-			ui.addNotification(null, E('p', {}, _('YAML valid: ') + name +
+			notify('success', _('YAML valid: ') + name +
 				_('; policy group count: ') + info.groups.length +
-				(info.match_target ? _(', MATCH target group: ') + info.match_target : '')), 'success');
+				(info.match_target ? _(', MATCH target group: ') + info.match_target : ''));
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, _('YAML validation failed: ') + name + ' — ' + errText(e)), 'error');
+			notify('error', _('YAML validation failed: ') + name + ' — ' + errText(e));
 		}).then(function() {
 			if (btn)
 				btn.disabled = false;
@@ -832,8 +867,7 @@ return view.extend({
 							: Promise.resolve();
 					}).then(function() {
 						ui.hideModal();
-						ui.addNotification(null, E('p', {},
-							isNew ? (_('Subscription added: ') + candidate.profile) : (_('Subscription saved: ') + candidate.profile)), 'success');
+						notify('success', isNew ? (_('Subscription added: ') + candidate.profile) : (_('Subscription saved: ') + candidate.profile));
 						return self.reloadUci();
 					});
 				}).catch(function(e) {
@@ -896,7 +930,7 @@ return view.extend({
 		if (this._pulling)
 			return;
 		if (!sub || !sub.section) {
-			ui.addNotification(null, E('p', {}, _('Cannot update this subscription because its section name is missing.')), 'error');
+			notify('error', _('Cannot update this subscription because its section name is missing.'));
 			return;
 		}
 
@@ -914,7 +948,7 @@ return view.extend({
 			var msg = _('Subscription updated: ') + subscriptionDisplayName(sub);
 			if (res && res.profile && res.profile !== sub.profile)
 				msg += ' — ' + res.profile;
-			ui.addNotification(null, E('p', {}, msg), 'success');
+			notify('success', msg);
 			return self.reloadUci().then(function() {
 				return self.refreshProfiles();
 			});
@@ -941,7 +975,7 @@ return view.extend({
 						? Promise.resolve(ui.changes.apply(true))
 						: Promise.resolve();
 				}).then(function() {
-					ui.addNotification(null, E('p', {}, _('Subscription deleted: ') + name), 'success');
+					notify('success', _('Subscription deleted: ') + name);
 					return self.reloadUci();
 				});
 			});
@@ -1076,15 +1110,390 @@ return view.extend({
 		]);
 	},
 
+	buildPreviewTab: function() {
+		var self = this;
+
+		this.previewStatusBox = E('div', {
+			'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 6px;'
+		}, [
+			E('span', { 'class': 'chord-muted' }, _('Open this tab to load the runtime preview.'))
+		]);
+
+		this.previewSectionSelect = E('select', {
+			'class': 'cbi-input-select',
+			'style': 'max-width: 260px; width: 100%; box-sizing: border-box;'
+		});
+		this.previewSectionSelect.appendChild(E('option', { 'value': 'all' }, _('Full YAML (capped)')));
+		this.previewSectionSelect.addEventListener('change', function() {
+			self._previewSection = self.previewSectionSelect.value;
+			self.loadPreview();
+		});
+
+		this.previewRedactCb = E('input', { 'type': 'checkbox', 'class': 'cbi-checkbox' });
+		this.previewRedactCb.checked = true;
+		this.previewRedactCb.addEventListener('change', function() {
+			self._previewRedact = !!self.previewRedactCb.checked;
+			self.loadPreview();
+		});
+
+		this.previewRefreshBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function() { self.loadPreview(); }
+		}, _('Refresh'));
+
+		this.previewCopyBtn = E('button', {
+			'class': 'btn cbi-button',
+			'click': function() { self.copyPreviewYaml(); }
+		}, _('Copy YAML'));
+
+		this.previewValidateBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-apply',
+			'click': function() { self.loadPreview({ run_check: true }); }
+		}, _('Validate (concord -t)'));
+
+		this.previewCheckBox = E('div', { 'style': 'display: none; margin-bottom: 10px;' });
+
+		var controls = E('div', {
+			'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 8px;'
+		}, [
+			E('label', { 'style': 'display: inline-flex; align-items: center; gap: 6px;' }, [
+				_('Section') + ':',
+				this.previewSectionSelect
+			]),
+			E('label', { 'style': 'display: inline-flex; align-items: center; gap: 6px;' }, [
+				this.previewRedactCb,
+				_('Redact secrets')
+			]),
+			this.previewRefreshBtn,
+			this.previewCopyBtn,
+			this.previewValidateBtn
+		]);
+
+		var topBar = E('div', {
+			'style': 'padding: 10px 12px; border: 1px solid rgba(128,128,128,0.3); border-radius: 6px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px;'
+		}, [
+			this.previewStatusBox,
+			controls
+		]);
+
+		this.previewYamlBox = E('div', {});
+		this.previewOverridesBox = E('div', {});
+		this.previewNftDropBox = E('div', {});
+
+		this.previewNftBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function() { self.loadActiveNft(); }
+		}, _('Load Active nftables'));
+
+		this.previewNftBox = E('div', {}, [
+			E('span', { 'class': 'chord-muted' }, _('Click "Load Active nftables" to inspect the live inet chord table.'))
+		]);
+
+		return E('div', {}, [
+			topBar,
+			this.previewCheckBox,
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', { 'style': 'margin: 0 0 6px 0;' }, _('Compiled YAML')),
+				this.previewYamlBox
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', { 'style': 'margin: 0 0 6px 0;' }, _('Addon Injected Overlays (/etc/chord/overrides.d)')),
+				this.previewOverridesBox
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', { 'style': 'margin: 0 0 6px 0;' }, _('Firewall Drop-ins (/etc/chord/nft.d)')),
+				this.previewNftDropBox
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px;' }, [
+					E('h3', { 'style': 'margin: 0;' }, _('Active nftables (inet chord)')),
+					E('div', { 'style': 'margin-left: auto;' }, this.previewNftBtn)
+				]),
+				this.previewNftBox
+			])
+		]);
+	},
+
+	setPreviewBusy: function(busy) {
+		var disabled = !!busy;
+		if (this.previewRefreshBtn)
+			this.previewRefreshBtn.disabled = disabled;
+		if (this.previewValidateBtn)
+			this.previewValidateBtn.disabled = disabled;
+		if (this.previewSectionSelect)
+			this.previewSectionSelect.disabled = disabled;
+		if (this.previewRedactCb)
+			this.previewRedactCb.disabled = disabled;
+	},
+
+	renderPreviewStatus: function(res) {
+		clearNode(this.previewStatusBox);
+		if (!res) {
+			this.previewStatusBox.appendChild(E('span', { 'class': 'chord-muted' }, _('Preview not loaded.')));
+			return;
+		}
+		var profileName = trim(res.active_profile);
+		if (profileName)
+			this.previewStatusBox.appendChild(chordUI.badge(_('Active Profile: ') + profileName, 'blue'));
+		this.previewStatusBox.appendChild(chordUI.badge(
+			res.active_config_exists ? _('Active Config') : _('No Active Config'),
+			res.active_config_exists ? 'green' : 'red'));
+		this.previewStatusBox.appendChild(E('code', { 'style': 'word-break: break-all;' },
+			res.active_config_path || '—'));
+		this.previewStatusBox.appendChild(chordUI.badge(_('Size: ') + formatSize(res.active_config_size), 'neutral'));
+		this.previewStatusBox.appendChild(chordUI.badge(_('Modified: ') + formatMtime(res.active_config_mtime), 'neutral'));
+		var linesText = String(res.total_lines != null ? res.total_lines : 0);
+		if (res.file_total_lines != null && res.file_total_lines !== res.total_lines)
+			linesText += ' / ' + res.file_total_lines;
+		this.previewStatusBox.appendChild(chordUI.badge(_('Total lines: ') + linesText, 'neutral'));
+	},
+
+	populatePreviewSections: function(res) {
+		var select = this.previewSectionSelect;
+		clearNode(select);
+		select.appendChild(E('option', { 'value': 'all' }, _('Full YAML (capped)')));
+
+		var keys = [];
+		var sections = Array.isArray(res.sections) ? res.sections : [];
+		sections.forEach(function(s) {
+			var key = typeof s === 'string' ? s : trim(s && (s.key || s.name || s.section));
+			if (!key)
+				return;
+			keys.push(key);
+			var label = key;
+			if (s && s.lines != null)
+				label += ' — ' + s.lines + ' ' + _('lines');
+			select.appendChild(E('option', { 'value': key }, label));
+		});
+
+		var wanted = this._previewSection;
+		if (wanted && wanted !== 'all' && keys.indexOf(wanted) < 0)
+			wanted = '';
+		if (!wanted)
+			wanted = (res.section && (res.section === 'all' || keys.indexOf(res.section) >= 0)) ? res.section : 'all';
+		if (!wanted)
+			wanted = 'all';
+		this._previewSection = wanted;
+		select.value = wanted;
+	},
+
+	renderPreviewYaml: function(res) {
+		clearNode(this.previewYamlBox);
+		if (!res.active_config_exists) {
+			this.previewYamlBox.appendChild(E('div', {
+				'class': 'chord-muted',
+				'style': 'margin-bottom: 8px;'
+			}, _('No active compiled configuration found. Apply a profile first.')));
+		}
+		if (res.truncated) {
+			this.previewYamlBox.appendChild(E('div', {
+				'style': 'display: flex; align-items: center; gap: 8px; margin-bottom: 8px;'
+			}, [
+				chordUI.badge(_('Truncated'), 'warning'),
+				E('span', {}, _('Preview output exceeded display limits. Select a specific section to inspect more lines.'))
+			]));
+		}
+		if (res.yaml_text) {
+			this.previewYamlBox.appendChild(preBlock(res.yaml_text, 460));
+		} else if (res.active_config_exists) {
+			this.previewYamlBox.appendChild(E('span', { 'class': 'chord-muted' }, _('No compiled YAML output.')));
+		}
+	},
+
+	renderDropinList: function(box, files, emptyText) {
+		clearNode(box);
+		if (!Array.isArray(files) || !files.length) {
+			box.appendChild(E('span', { 'class': 'chord-muted' }, emptyText));
+			return;
+		}
+		files.forEach(function(file) {
+			var summary = E('summary', {
+				'style': 'cursor: pointer; padding: 4px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;'
+			}, [
+				E('code', {}, file.name || '—'),
+				chordUI.badge(formatSize(file.size), 'neutral'),
+				E('span', { 'class': 'chord-muted' }, formatMtime(file.mtime))
+			]);
+			if (file.truncated)
+				summary.appendChild(chordUI.badge(_('Truncated'), 'warning'));
+			box.appendChild(E('details', {
+				'style': 'margin-bottom: 6px; border: 1px solid rgba(128,128,128,0.22); border-radius: 6px; padding: 4px 8px;'
+			}, [
+				summary,
+				E('div', { 'style': 'margin-top: 6px;' }, preBlock(file.content || '', 320))
+			]));
+		});
+	},
+
+	renderPreview: function(res) {
+		this.renderPreviewStatus(res);
+		this.populatePreviewSections(res);
+		this.renderPreviewYaml(res);
+		this.renderDropinList(this.previewOverridesBox, res.overrides_d,
+			_('No addon overlay files found in /etc/chord/overrides.d.'));
+		this.renderDropinList(this.previewNftDropBox, res.nft_d,
+			_('No firewall drop-in files found in /etc/chord/nft.d.'));
+	},
+
+	renderPreviewCheck: function(check) {
+		var box = this.previewCheckBox;
+		clearNode(box);
+		box.style.display = 'block';
+		var ok = !!(check && check.ok);
+		var header = E('div', {
+			'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px;'
+		}, [
+			chordUI.badge(ok ? _('concord -t: Valid') : _('concord -t: Failed'), ok ? 'green' : 'red')
+		]);
+		if (check && check.code != null)
+			header.appendChild(chordUI.badge(_('Exit code: ') + check.code, 'neutral'));
+		box.appendChild(header);
+
+		var out = check ? String(check.output || check.error || '') : '';
+		if (check && check.error && check.output && out.indexOf(check.error) < 0)
+			out = check.error + '\n' + out;
+		if (!trim(out) && ok)
+			out = _('No errors or warnings reported.');
+		if (trim(out))
+			box.appendChild(preBlock(out, 180));
+	},
+
+	loadPreview: function(options) {
+		var self = this;
+		var opts = options || {};
+		var runCheck = !!opts.run_check;
+		var section = this._previewSection || '';
+		var redact = !!this._previewRedact;
+		var reqId = ++this._previewRequestId;
+
+		this._previewLoading = true;
+		this.setPreviewBusy(true);
+		if (!this._previewLoaded && this.previewStatusBox) {
+			clearNode(this.previewStatusBox);
+			this.previewStatusBox.appendChild(E('span', { 'class': 'chord-muted' }, _('Loading preview...')));
+		}
+
+		return callRuntimePreview(section, redact, false, runCheck).then(function(raw) {
+			if (reqId !== self._previewRequestId)
+				return;
+			var res = unwrapResult(raw);
+			if (!res || res.ok === false)
+				throw new Error((res && res.error) || _('Failed to load runtime preview'));
+			self._preview = res;
+			self._previewLoaded = true;
+			self.renderPreview(res);
+			if (runCheck && res.check)
+				self.renderPreviewCheck(res.check);
+		}).catch(function(e) {
+			if (reqId !== self._previewRequestId)
+				return;
+			if (!self._previewLoaded && self.previewStatusBox) {
+				clearNode(self.previewStatusBox);
+				self.previewStatusBox.appendChild(chordUI.badge(_('Preview unavailable'), 'red'));
+				self.previewStatusBox.appendChild(E('span', { 'class': 'chord-muted' }, errText(e)));
+			}
+			notify('error', _('Preview load failed: ') + errText(e));
+		}).then(function() {
+			if (reqId !== self._previewRequestId)
+				return;
+			self._previewLoading = false;
+			self.setPreviewBusy(false);
+		});
+	},
+
+	copyPreviewYaml: function() {
+		var text = this._preview && this._preview.yaml_text ? String(this._preview.yaml_text) : '';
+		if (!text) {
+			notify('warning', _('Nothing to copy. Load the preview first.'));
+			return;
+		}
+		function done() {
+			notify('success', _('Compiled YAML copied to clipboard.'));
+		}
+		function fallback() {
+			var ta = E('textarea', {
+				'style': 'position: fixed; top: -1000px; left: -1000px; opacity: 0;'
+			}, text);
+			document.body.appendChild(ta);
+			ta.select();
+			var ok = false;
+			try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+			document.body.removeChild(ta);
+			if (ok)
+				done();
+			else
+				notify('error', _('Failed to copy YAML to clipboard.'));
+		}
+		if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+			navigator.clipboard.writeText(text).then(done).catch(fallback);
+		} else {
+			fallback();
+		}
+	},
+
+	renderActiveNft: function(res) {
+		clearNode(this.previewNftBox);
+		if (res.nft_active) {
+			this.previewNftBox.appendChild(E('div', { 'style': 'margin-bottom: 6px;' },
+				chordUI.badge(_('inet chord table loaded'), 'green')));
+			this.previewNftBox.appendChild(preBlock(res.nft_text || '', 360));
+		} else {
+			this.previewNftBox.appendChild(E('div', { 'style': 'margin-bottom: 6px;' },
+				chordUI.badge(_('No active inet chord table'), 'red')));
+			if (res.nft_error)
+				this.previewNftBox.appendChild(preBlock(res.nft_error, 160));
+		}
+	},
+
+	loadActiveNft: function() {
+		var self = this;
+		if (this._nftLoading)
+			return;
+		this._nftLoading = true;
+		this.previewNftBtn.disabled = true;
+		clearNode(this.previewNftBox);
+		this.previewNftBox.appendChild(E('span', { 'class': 'chord-muted' }, _('Loading active nftables...')));
+
+		callRuntimePreview(this._previewSection || '', !!this._previewRedact, true, false).then(function(raw) {
+			var res = unwrapResult(raw);
+			if (!res || res.ok === false)
+				throw new Error((res && res.error) || _('Failed to load active nftables'));
+			self._nftLoaded = true;
+			self.renderActiveNft(res);
+		}).catch(function(e) {
+			clearNode(self.previewNftBox);
+			self.previewNftBox.appendChild(E('div', { 'style': 'margin-bottom: 6px;' },
+				chordUI.badge(_('Failed to load active nftables'), 'red')));
+			self.previewNftBox.appendChild(preBlock(errText(e), 160));
+		}).then(function() {
+			self._nftLoading = false;
+			self.previewNftBtn.disabled = false;
+		});
+	},
+
 	buildContent: function() {
+		var self = this;
 		chordUI.ensureStyles();
+
+		var profilesPane = E('div', {}, [
+			this.buildLocalProfilesSection(),
+			this.buildSubscriptionsSection()
+		]);
+
+		var tabsEl = chordUI.tabs([
+			{ key: 'profiles', label: _('Profiles & Subscriptions'), content: profilesPane },
+			{ key: 'preview', label: _('Compiled & Injected Preview'), content: this.buildPreviewTab() }
+		], this.activeTab || 'profiles', function(key) {
+			self.activeTab = key;
+			if (key === 'preview' && !self._previewLoaded && !self._previewLoading)
+				self.loadPreview();
+		});
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Chord Profiles and Subscriptions')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Manage local YAML profiles and scheduled remote subscriptions from a single page.')),
-			this.buildLocalProfilesSection(),
-			this.buildSubscriptionsSection()
+			E('div', { 'class': 'cbi-section' }, [tabsEl])
 		]);
 	},
 

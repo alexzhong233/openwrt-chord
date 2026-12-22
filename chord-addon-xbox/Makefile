@@ -6,7 +6,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=chord-addon-xbox
-PKG_VERSION:=0.1.0
+PKG_VERSION:=0.0.1
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=Chord Contributors
@@ -18,7 +18,7 @@ define Package/chord-addon-xbox
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
   TITLE:=Game CDN Accelerator Addon for Chord
-  URL:=https://github.com/concord-net/concord
+  URL:=https://github.com/alexzhong233/openwrt-chord
   DEPENDS:=+chord +luci-app-chord
   PKGARCH:=all
 endef
@@ -38,7 +38,7 @@ define Package/luci-i18n-chord-xbox-zh-cn
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
   TITLE:=Translation for chord-addon-xbox - Chinese Simplified
-  URL:=https://github.com/concord-net/concord
+  URL:=https://github.com/alexzhong233/openwrt-chord
   DEPENDS:=+chord-addon-xbox
   PKGARCH:=all
 endef

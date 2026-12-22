@@ -2349,3 +2349,129 @@ msgstr "路由标记覆盖"
 
 msgid "Optional firewall routing mark override for Tailscale traffic (leave empty to inherit Chord global mark)."
 msgstr "可选覆盖 Tailscale 的防火墙路由标记（留空继承 Chord 全局标记）。"
+
+msgid "Profiles & Subscriptions"
+msgstr "配置文件与订阅"
+
+msgid "Compiled & Injected Preview"
+msgstr "编译与注入预览"
+
+msgid "Active Config"
+msgstr "当前生效配置"
+
+msgid "No Active Config"
+msgstr "暂无生效配置"
+
+msgid "No active compiled configuration found. Apply a profile first."
+msgstr "未找到当前生效的编译配置，请先启用并应用一份配置文件。"
+
+msgid "Compiled YAML"
+msgstr "最终编译 YAML"
+
+msgid "Section"
+msgstr "查看段落"
+
+msgid "Full YAML (capped)"
+msgstr "完整 YAML（上限截断）"
+
+msgid "Redact secrets"
+msgstr "敏感字段脱敏"
+
+msgid "Copy YAML"
+msgstr "复制 YAML"
+
+msgid "Compiled YAML copied to clipboard."
+msgstr "编译后的 YAML 已复制到剪贴板。"
+
+msgid "Failed to copy YAML to clipboard."
+msgstr "复制 YAML 到剪贴板失败。"
+
+msgid "Nothing to copy. Load the preview first."
+msgstr "暂无可复制内容，请先加载预览。"
+
+msgid "Validate (concord -t)"
+msgstr "校验配置 (concord -t)"
+
+msgid "concord -t: Valid"
+msgstr "concord -t：校验通过"
+
+msgid "concord -t: Failed"
+msgstr "concord -t：校验失败"
+
+msgid "No errors or warnings reported."
+msgstr "无报错或警告。"
+
+msgid "Exit code: "
+msgstr "退出码："
+
+msgid "Size: "
+msgstr "大小："
+
+msgid "Modified: "
+msgstr "修改时间："
+
+msgid "Total lines: "
+msgstr "总行数："
+
+msgid "lines"
+msgstr "行"
+
+msgid "Truncated"
+msgstr "已截断"
+
+msgid "Preview output exceeded display limits. Select a specific section to inspect more lines."
+msgstr "预览内容超出单次显示上限，可切换具体段落查看完整内容。"
+
+msgid "Loading preview..."
+msgstr "正在加载预览..."
+
+msgid "Open this tab to load the runtime preview."
+msgstr "切换到此标签页后自动加载运行时预览。"
+
+msgid "Preview not loaded."
+msgstr "预览尚未加载。"
+
+msgid "Preview unavailable"
+msgstr "预览不可用"
+
+msgid "Preview load failed: "
+msgstr "加载预览失败："
+
+msgid "Failed to load runtime preview"
+msgstr "加载运行时预览失败"
+
+msgid "No compiled YAML output."
+msgstr "暂无编译后的 YAML 输出。"
+
+msgid "Addon Injected Overlays (/etc/chord/overrides.d)"
+msgstr "插件注入配置 (/etc/chord/overrides.d)"
+
+msgid "No addon overlay files found in /etc/chord/overrides.d."
+msgstr "/etc/chord/overrides.d 中暂无插件注入文件。"
+
+msgid "Firewall Drop-ins (/etc/chord/nft.d)"
+msgstr "防火墙 Drop-in 片段 (/etc/chord/nft.d)"
+
+msgid "No firewall drop-in files found in /etc/chord/nft.d."
+msgstr "/etc/chord/nft.d 中暂无防火墙扩展片段。"
+
+msgid "Active nftables (inet chord)"
+msgstr "生效防火墙规则 (inet chord)"
+
+msgid "Load Active nftables"
+msgstr "加载生效 nftables"
+
+msgid "Loading active nftables..."
+msgstr "正在加载生效 nftables..."
+
+msgid "Click \"Load Active nftables\" to inspect the live inet chord table."
+msgstr "点击“加载生效 nftables”查看当前运行的 inet chord 防火墙规则表。"
+
+msgid "inet chord table loaded"
+msgstr "已加载 inet chord 规则表"
+
+msgid "No active inet chord table"
+msgstr "当前无生效的 inet chord 规则表"
+
+msgid "Failed to load active nftables"
+msgstr "加载生效 nftables 失败"

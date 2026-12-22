@@ -60,6 +60,22 @@ jobs:
                   ],
               },
               {
+                  "name": "concord-tsnet",
+                  "repo": "concord-net/concord",
+                  "makefile": "chord-tsnet/Makefile",
+                  "version_vars": ["CONCORD_VERSION", "PKG_VERSION"],
+                  "hash_vars": ["CONCORD_HASH", "CONCORD_SHA256", "PKG_HASH"],
+                  "plus_to_dot": True,
+                  "arch_triples": [
+                      "x86_64-unknown-linux-musl",
+                      "aarch64-unknown-linux-musl",
+                  ],
+                  "asset_patterns": [
+                      r"linux[-_]?amd64.*\.(gz|tar\.gz)$",
+                      r"(amd64|x86_64).*\.(tar\.gz|zip|gz)$",
+                  ],
+              },
+              {
                   "name": "zashboard",
                   "repo": "Zephyruso/zashboard",
                   "makefile": "chord-ui-zashboard/Makefile",
@@ -283,6 +299,7 @@ jobs:
           delete-branch: true
           add-paths: |
             chord/Makefile
+            chord-tsnet/Makefile
             chord-ui-zashboard/Makefile
           commit-message: |
             chore: sync upstream releases

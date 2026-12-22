@@ -460,6 +460,13 @@ function list_profile_names() {
 }
 
 function profile_stat(path) {
+	let st = fs.stat(path);
+	if (st != null && type(st) == "object") {
+		return {
+			size: st.size != null ? st.size : 0,
+			mtime: st.mtime != null ? st.mtime : 0
+		};
+	}
 	let r = run("stat -c '%s %Y' " + shquote(path));
 	if (r.code != 0)
 		return { size: 0, mtime: 0 };
@@ -2659,7 +2666,15 @@ function method_update_core(req) {
 	}
 
 	let restart_out = run(shquote(INIT_SCRIPT) + " restart");
-	let pids = get_pids("concord");
+	let pids = [];
+	if (restart_out.code == 0) {
+		for (let i = 0; i < 6; i++) {
+			pids = get_pids("concord");
+			if (length(pids) > 0)
+				break;
+			run("sleep 1");
+		}
+	}
 	if (restart_out.code != 0 || length(pids) == 0) {
 		if (tsnet_updated && fs.access(tsnet_bak)) {
 			run("cp -f " + shquote(tsnet_bak) + " " + shquote(TSNET_LIB + ".rollback") +
@@ -2979,6 +2994,263 @@ function method_tailscale_clear_state(req) {
 }
 
 /* -------------------------------------------------------------------------
+ * ubus method: runtime_preview (compiled YAML + addon drop-ins + nftables)
+ * ------------------------------------------------------------------------- */
+
+function redact_inline_creds(line) {
+	return replace(as_str(line), /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^\/\s:@]+):([^\/\s@]+)@/g, "$1***:***@" );
+}
+
+function redact_yaml_line(line, in_auth_list) {
+	let s = redact_inline_creds(line);
+	if (in_auth_list) {
+		let m_item = match(s, /^([ \t]*-[ \t]*)(.+)$/);
+		if (m_item != null)
+			return m_item[1] + '"***REDACTED***"';
+	}
+	let m_kv = match(s, /^([ \t]*(-[ \t]+)?["']?(secret|password|passwd|uuid|auth-key|auth_key|private-key|private_key|token|bot_token|tg_bot_token|psk|username)["']?[ \t]*:[ \t]*)(.+)$/);
+	if (m_kv != null) {
+		let val = trim(m_kv[4]);
+		if (val != "" && val != "''" && val != '""' && val != "null" && val != "~" && val != "|" && val != ">")
+			return m_kv[1] + '"***REDACTED***"';
+	}
+	// Inline flow-style secret keys (e.g. { ..., password: xxx, uuid: yyy })
+	s = replace(s, /((^|[^A-Za-z0-9_-])(password|passwd|uuid|secret|auth-key|private-key|token|psk)[ \t]*:[ \t]*)([^,} \t\]]+)/g, "$1***REDACTED***");
+	return s;
+}
+
+function parse_compiled_yaml_sections(text, wanted, redact) {
+	let lines = split(as_str(text), "\n");
+	let sec_order = [];
+	let sec_lines = {};
+	let cur = "general";
+	let in_auth = false;
+	let auth_indent = 0;
+
+	function push_sec(name, line_str) {
+		if (sec_lines[name] == null) {
+			sec_lines[name] = [];
+			sec_order[length(sec_order)] = name;
+		}
+		sec_lines[name][length(sec_lines[name])] = line_str;
+	}
+
+	for (let i = 0; i < length(lines); i++) {
+		let raw = lines[i];
+		let trimmed = trim(raw);
+		// Detect top-level key at column 0
+		if (raw != "" && substr(raw, 0, 1) != " " && substr(raw, 0, 1) != "\t" &&
+		    substr(raw, 0, 1) != "#" && substr(raw, 0, 1) != "-") {
+			let colon = index(raw, ":");
+			if (colon > 0) {
+				let key = trim(substr(raw, 0, colon));
+				let rest = trim(substr(raw, colon + 1));
+				in_auth = (key == "authentication");
+				auth_indent = 0;
+				if (key == "dns" || key == "hosts" || key == "mesh" || key == "rules" ||
+				    key == "rule-providers" || key == "proxy-groups" || key == "proxies" ||
+				    key == "proxy-providers" || key == "listeners" || key == "sniffer") {
+					cur = key;
+				} else if (rest == "" && (key == "tun" || key == "ntp" || key == "geox-url")) {
+					cur = key;
+				} else {
+					cur = "general";
+				}
+			}
+		} else if (in_auth && trimmed != "" && substr(trimmed, 0, 1) != "#") {
+			let ind = 0;
+			while (ind < length(raw) && (substr(raw, ind, 1) == " " || substr(raw, ind, 1) == "\t"))
+				ind++;
+			if (ind <= auth_indent && substr(trimmed, 0, 1) != "-")
+				in_auth = false;
+		} else {
+			let m_auth = match(raw, /^([ \t]*)authentication[ \t]*:/);
+			if (m_auth != null) {
+				in_auth = true;
+				auth_indent = length(m_auth[1]);
+			}
+		}
+
+		let out_line = redact ? redact_yaml_line(raw, in_auth) : raw;
+		push_sec(cur, out_line);
+	}
+
+	let sections = [];
+	for (let i = 0; i < length(sec_order); i++) {
+		let k = sec_order[i];
+		sections[length(sections)] = {
+			key: k,
+			lines: length(sec_lines[k])
+		};
+	}
+
+	let chosen = as_trim(wanted);
+	if (chosen == "") {
+		if (sec_lines["dns"] != null)
+			chosen = "dns";
+		else if (length(sec_order) > 0)
+			chosen = sec_order[0];
+		else
+			chosen = "all";
+	}
+
+	let selected_lines = [];
+	if (chosen == "all") {
+		if (redact) {
+			let in_a = false;
+			for (let i = 0; i < length(lines); i++) {
+				let r = lines[i];
+				if (r != "" && substr(r, 0, 1) != " " && substr(r, 0, 1) != "\t" && substr(r, 0, 1) != "-")
+					in_a = (substr(r, 0, 15) == "authentication:");
+				selected_lines[length(selected_lines)] = redact_yaml_line(r, in_a);
+			}
+		} else {
+			selected_lines = lines;
+		}
+	} else if (sec_lines[chosen] != null) {
+		selected_lines = sec_lines[chosen];
+	}
+
+	let max_lines = 3000;
+	let total_lines = length(selected_lines);
+	let truncated = false;
+	if (total_lines > max_lines) {
+		selected_lines = slice(selected_lines, 0, max_lines);
+		truncated = true;
+	}
+	let yaml_text = join("\n", selected_lines);
+	if (length(yaml_text) > 262144) {
+		yaml_text = substr(yaml_text, 0, 262144) + "\n... (truncated)";
+		truncated = true;
+	}
+
+	return {
+		sections: sections,
+		section: chosen,
+		total_lines: total_lines,
+		file_total_lines: length(lines),
+		truncated: truncated,
+		yaml_text: yaml_text
+	};
+}
+
+function list_dropin_files(dir, suffix, redact) {
+	let out = [];
+	let entries = fs.lsdir(dir);
+	if (type(entries) != "array")
+		return out;
+	let names = [];
+	for (let i = 0; i < length(entries); i++) {
+		let n = as_str(entries[i]);
+		if (n == "" || substr(n, 0, 1) == ".")
+			continue;
+		if (suffix != "" && length(n) <= length(suffix))
+			continue;
+		if (suffix != "" && lower_ascii(substr(n, length(n) - length(suffix))) != suffix)
+			continue;
+		names[length(names)] = n;
+	}
+	names = sort(names);
+	let lim = length(names) > 32 ? 32 : length(names);
+	for (let i = 0; i < lim; i++) {
+		let n = names[i];
+		let p = dir + "/" + n;
+		let st = profile_stat(p);
+		let raw = fs.readfile(p);
+		let content = raw != null ? as_str(raw) : "";
+		let truncated = false;
+		if (length(content) > 65536) {
+			content = substr(content, 0, 65536) + "\n... (truncated)";
+			truncated = true;
+		}
+		if (redact && content != "")
+			content = redact_inline_creds(content);
+		out[length(out)] = {
+			name: n,
+			path: p,
+			size: st.size,
+			mtime: st.mtime,
+			truncated: truncated,
+			content: content
+		};
+	}
+	return out;
+}
+
+function method_runtime_preview(req) {
+	let sections = read_uci_sections();
+	let run_dir = get_run_dir(sections);
+	let active_cfg = run_dir + "/config.yaml";
+	let prof = resolve_profile_for_rpc(sections, "");
+	let redact = as_bool(req.redact, true);
+	let include_nft = as_bool(req.include_nft, false);
+	let run_check = as_bool(req.run_check, false);
+	let wanted = as_trim(req.section);
+
+	let active_exists = fs.access(active_cfg);
+	let active_stat = active_exists ? profile_stat(active_cfg) : { size: 0, mtime: 0 };
+	let compiled = {
+		sections: [],
+		section: wanted != "" ? wanted : "dns",
+		total_lines: 0,
+		file_total_lines: 0,
+		truncated: false,
+		yaml_text: ""
+	};
+	if (active_exists) {
+		let raw = fs.readfile(active_cfg);
+		if (raw != null)
+			compiled = parse_compiled_yaml_sections(as_str(raw), wanted, redact);
+	}
+
+	let overrides_d = list_dropin_files("/etc/chord/overrides.d", ".json", redact);
+	let nft_d = list_dropin_files("/etc/chord/nft.d", ".nft", false);
+
+	let res = {
+		ok: true,
+		redact: redact,
+		active_profile: prof != null ? prof.name : "",
+		active_config_path: active_cfg,
+		active_config_exists: active_exists,
+		active_config_size: active_stat.size,
+		active_config_mtime: active_stat.mtime,
+		section: compiled.section,
+		sections: compiled.sections,
+		total_lines: compiled.total_lines,
+		file_total_lines: compiled.file_total_lines,
+		truncated: compiled.truncated,
+		yaml_text: compiled.yaml_text,
+		overrides_d: overrides_d,
+		nft_d: nft_d
+	};
+
+	if (include_nft) {
+		let nr = run("nft list table inet chord");
+		res.nft_active = (nr.code == 0);
+		res.nft_text = nr.code == 0 ? truncate(as_str(nr.output), 131072) : "";
+		if (nr.code != 0)
+			res.nft_error = truncate(as_str(nr.output), 400);
+	}
+
+	if (run_check) {
+		if (!active_exists) {
+			res.check = { ok: false, code: 1, error: "active compiled config not found" };
+		} else {
+			let cr = run(shquote(CONCORD) + " -t -c " + shquote(active_cfg));
+			let parsed = parse_json_output(cr.output);
+			res.check = {
+				ok: cr.code == 0,
+				code: cr.code,
+				output: truncate(as_str(cr.output), 4000),
+				parsed: parsed
+			};
+		}
+	}
+
+	return res;
+}
+
+/* -------------------------------------------------------------------------
  * rpcd dispatcher
  * ------------------------------------------------------------------------- */
 
@@ -3004,7 +3276,8 @@ function methods_spec() {
 		check_core_update: { api_url: "string" },
 		update_core: { url: "string", api_url: "string" },
 		tailscale_status: {},
-		tailscale_clear_state: {}
+		tailscale_clear_state: {},
+		runtime_preview: { section: "string", redact: "boolean", include_nft: "boolean", run_check: "boolean" }
 	};
 }
 
@@ -3085,6 +3358,8 @@ else if (method == "tailscale_status")
 	result = method_tailscale_status(req);
 else if (method == "tailscale_clear_state")
 	result = method_tailscale_clear_state(req);
+else if (method == "runtime_preview")
+	result = method_runtime_preview(req);
 else
 	result = { ok: false, error: "unknown method: " + method };
 

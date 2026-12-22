@@ -277,9 +277,17 @@ function dismissNotifications() {
 	}
 }
 
-function notify(type, message) {
+function notify(type, message, opts) {
 	dismissNotifications();
-	var node = ui.addNotification(null, E('p', {}, message), type);
+	var t = type || 'info';
+	var node;
+	if (typeof chordUi !== 'undefined' && chordUi && typeof chordUi.notify === 'function') {
+		node = chordUi.notify(t, message, opts);
+	} else if (typeof ui.addTimeLimitedNotification === 'function') {
+		node = ui.addTimeLimitedNotification(null, E('p', {}, message), (t === 'error' ? 8000 : 4000), t);
+	} else {
+		node = ui.addNotification(null, E('p', {}, message), t);
+	}
 	if (node)
 		activeNotifications.push(node);
 	return node;

@@ -5,8 +5,27 @@
 'require uci';
 'require ui';
 'require poll';
+'require rpc';
 'require chord.ui as chordUI';
-'require chord.rpc as chordRpc';
+
+var callTailscaleStatus = rpc.declare({
+	object: 'luci.chord',
+	method: 'tailscale_status',
+	expect: {}
+});
+
+var callTailscaleClearState = rpc.declare({
+	object: 'luci.chord',
+	method: 'tailscale_clear_state',
+	expect: {}
+});
+
+var callListGroups = rpc.declare({
+	object: 'luci.chord',
+	method: 'list_groups',
+	params: ['profile'],
+	expect: {}
+});
 
 var STATE_INFO = {
 	running: { label: _('Running'), variant: 'running' },
@@ -78,8 +97,13 @@ function errText(e) {
 	}
 }
 
-function notify(type, message) {
-	ui.addNotification(null, E('p', {}, message), type);
+function notify(type, message, opts) {
+	var t = type || 'info';
+	if (typeof chordUI !== 'undefined' && chordUI && typeof chordUI.notify === 'function')
+		return chordUI.notify(t, message, opts);
+	if (typeof ui.addTimeLimitedNotification === 'function')
+		return ui.addTimeLimitedNotification(null, E('p', {}, message), (t === 'error' ? 8000 : 4000), t);
+	return ui.addNotification(null, E('p', {}, message), t);
 }
 
 function clearNode(node) {
@@ -418,10 +442,10 @@ return view.extend({
 	load: function() {
 		return Promise.all([
 			uci.load('chord').catch(function() { return null; }),
-			chordRpc.callTailscaleStatus().catch(function(err) {
+			callTailscaleStatus().catch(function(err) {
 				return { ok: false, error: errText(err) };
 			}),
-			chordRpc.callListGroups('').catch(function() { return {}; })
+			callListGroups('').catch(function() { return {}; })
 		]).then(function(res) {
 			if (!uci.get('chord', 'tailscale'))
 				uci.add('chord', 'tailscale', 'tailscale');
@@ -611,7 +635,7 @@ return view.extend({
 
 	refreshStatus: function() {
 		var self = this;
-		return chordRpc.callTailscaleStatus().then(function(st) {
+		return callTailscaleStatus().then(function(st) {
 			self.updateStatus(st || {});
 			return st;
 		}, function() {
@@ -621,7 +645,7 @@ return view.extend({
 
 	handleRefresh: function() {
 		var self = this;
-		return chordRpc.callTailscaleStatus().then(function(st) {
+		return callTailscaleStatus().then(function(st) {
 			self.updateStatus(st || {});
 			notify('info', _('Tailscale status refreshed.'));
 		}, function(err) {
@@ -637,7 +661,7 @@ return view.extend({
 			'click': function() {
 				okBtn.disabled = true;
 				ui.hideModal();
-				chordRpc.callTailscaleClearState().then(function(raw) {
+				callTailscaleClearState().then(function(raw) {
 					var res = unwrapResult(raw);
 					if (res === false || (res && typeof res === 'object' && (res.ok === false || res.error)))
 						notify('error', _('Reset Tailscale node state failed: ') + errorText(res, _('Unknown error')));

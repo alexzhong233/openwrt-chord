@@ -64,8 +64,17 @@ function errText(e) {
 	}
 }
 
+function notify(type, message, opts) {
+	var t = type || 'info';
+	if (typeof chordUI !== 'undefined' && chordUI && typeof chordUI.notify === 'function')
+		return chordUI.notify(t, message, opts);
+	if (typeof ui.addTimeLimitedNotification === 'function')
+		return ui.addTimeLimitedNotification(null, E('p', {}, message), (t === 'error' ? 8000 : 4000), t);
+	return ui.addNotification(null, E('p', {}, message), t);
+}
+
 function notifyError(e) {
-	ui.addNotification(null, E('p', {}, _('Operation failed: ') + errText(e)), 'error');
+	notify('error', _('Operation failed: ') + errText(e));
 }
 
 function actionLabel(action) {
@@ -967,7 +976,7 @@ return view.extend({
 			'click': function() {
 				var parts = String(f.domains || '').split(/[\s,]+/).map(trim).filter(function(x) { return x.length > 0; });
 				if (!parts.length) {
-					ui.addNotification(null, E('p', {}, _('Enter at least one domain.')), 'warning');
+					notify('warning', _('Enter at least one domain.'));
 					return;
 				}
 				parts.forEach(function(domain) {
@@ -1496,7 +1505,7 @@ return view.extend({
 		return this.saveSettings().then(function() {
 			return self.reloadFromUci();
 		}).then(function() {
-			ui.addNotification(null, E('p', {}, _('Top override rules saved.')), 'info');
+			notify('info', _('Top override rules saved.'));
 		}).catch(notifyError);
 	},
 
@@ -1515,7 +1524,7 @@ return view.extend({
 			return uci.revert('chord').then(function() {
 				return self.reloadFromUci();
 			}).then(function() {
-				ui.addNotification(null, E('p', {}, _('Unsaved changes discarded.')), 'info');
+				notify('info', _('Unsaved changes discarded.'));
 			}).catch(notifyError);
 		}
 		window.location.reload();

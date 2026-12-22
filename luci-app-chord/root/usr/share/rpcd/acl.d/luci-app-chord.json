@@ -14,7 +14,8 @@
 					"dns_devices",
 					"get_identifiers",
 					"check_core_update",
-					"tailscale_status"
+					"tailscale_status",
+					"runtime_preview"
 				]
 			},
 			"uci": ["chord"]

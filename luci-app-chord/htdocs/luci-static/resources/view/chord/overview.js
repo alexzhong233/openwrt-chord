@@ -46,8 +46,13 @@ function formatKb(kb) {
 	return Math.round(n) + ' KB';
 }
 
-function notify(type, message) {
-	ui.addNotification(null, E('p', {}, message), type);
+function notify(type, message, opts) {
+	var t = type || 'info';
+	if (typeof chordUI !== 'undefined' && chordUI && typeof chordUI.notify === 'function')
+		return chordUI.notify(t, message, opts);
+	if (typeof ui.addTimeLimitedNotification === 'function')
+		return ui.addTimeLimitedNotification(null, E('p', {}, message), (t === 'error' ? 8000 : 4000), t);
+	return ui.addNotification(null, E('p', {}, message), t);
 }
 
 function errorText(res, fallback) {
@@ -602,18 +607,18 @@ return view.extend({
 		return chordRpc.callCheckCoreUpdate('').then(function(res) {
 			res = res || {};
 			if (res.ok === false || res.error) {
-				notify('error', _('Failed to check Concord update: ') + errorText(res, ''));
+				notify('error', _('Failed to check Concord update: ') + errorText(res, ''), { id: 'core-update' });
 			} else {
 				self.coreUpdateInfo = res;
 				self.updateStatus(self.statusData || {});
 				if (res.update_available) {
-					notify('info', _('New Concord release available: ') + (res.latest_tag || '') + ' (' + (res.asset_name || '') + ')');
+					notify('info', _('New Concord release available: ') + (res.latest_tag || '') + ' (' + (res.asset_name || '') + ')', { id: 'core-update' });
 				} else {
-					notify('info', _('Concord core is already up to date: ') + (res.latest_tag || res.current_version || ''));
+					notify('info', _('Concord core is already up to date: ') + (res.latest_tag || res.current_version || ''), { id: 'core-update' });
 				}
 			}
 		}, function(err) {
-			notify('error', _('Failed to check Concord update: ') + (err && err.message ? err.message : ''));
+			notify('error', _('Failed to check Concord update: ') + (err && err.message ? err.message : ''), { id: 'core-update' });
 		}).then(function() {
 			if (btn) btn.disabled = false;
 		});
@@ -643,18 +648,18 @@ return view.extend({
 						var customUrl = (urlInput.value || '').trim();
 						ui.hideModal();
 						if (btn) btn.disabled = true;
-						notify('info', _('Downloading and verifying Concord core update...'));
+						notify('info', _('Downloading and verifying Concord core update...'), { id: 'core-update' });
 						chordRpc.callUpdateCore(customUrl, '').then(function(res) {
 							res = res || {};
 							if (res.ok === false || res.error) {
-								notify('error', _('Concord core update failed: ') + errorText(res, ''));
+								notify('error', _('Concord core update failed: ') + errorText(res, ''), { id: 'core-update' });
 							} else {
 								self.coreUpdateInfo = null;
-								notify('info', _('Concord core updated to ') + (res.new_version || res.latest_tag || _('latest version')));
+								notify('info', _('Concord core updated to ') + (res.new_version || res.latest_tag || _('latest version')), { id: 'core-update' });
 							}
 							return self.refreshStatus();
 						}, function(err) {
-							notify('error', _('Concord core update failed: ') + (err && err.message ? err.message : ''));
+							notify('error', _('Concord core update failed: ') + (err && err.message ? err.message : ''), { id: 'core-update' });
 							return self.refreshStatus();
 						}).then(function() {
 							if (btn) btn.disabled = false;

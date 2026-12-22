@@ -37,7 +37,7 @@
 - **零 eMMC 磨损设计**：运行时配置、日志与缓存全部位于 tmpfs；用户配置只读不原位修改，更新采用“暂存校验 + 原子替换 + 热重载”流程。
 - **原子热更新**：新配置经 `concord -t -c` 校验通过后才原子替换并发送 `SIGHUP`；校验失败时旧配置继续生效。
 - **低资源占用**：`chord-helper` 使用 Rust 编写并静态链接 musl，发布二进制体积严格小于 3 MB。
-- **完整 Web 管理**：LuCI 原生界面负责配置、订阅、分流预览、实时日志与统计；Zashboard 面板既可离线预装，也可按需下载更新。
+- **完整 Web 管理**：LuCI 原生界面负责配置、订阅、**编译与注入预览**（最终合并 YAML 按段脱敏查看、`/etc/chord/overrides.d/` 与 `/etc/chord/nft.d/` 注入清单、生效 `inet chord` 防火墙规则及一键 `concord -t` 校验）、分流预览、实时日志与统计；Zashboard 面板既可离线预装，也可按需下载更新。
 - **Tailscale 用户态接入**：安装可选运行库 `chord-tsnet` 后，可在 LuCI `Tailscale` 页面完整配置 Concord 原生 `mesh.tailscale`（支持官方 Tailscale 与 Headscale 自建控制面、预授权密钥或一键交互登录链接、Exit Node、Dialer Proxy 前置代理、入站 TCP/UDP 端口放行、自动将 `/etc/chord/tsnet` 持久化绑定挂载进 tmpfs 主目录，并可直接在覆写中路由至内置 `TAILSCALE` 出站），无需内核 `tun` 设备。
 
 ## 架构拓扑
@@ -101,7 +101,7 @@ flowchart TB
 | `chord` | 核心整合包 | UCI 配置 `/etc/config/chord`、服务脚本 `/etc/init.d/chord`、nftables 转发与 bypass 规则、`chord-helper` 二进制（YAML 编译器、DNS Tap 与采集 API）、`/tmp/chord` 运行时目录编排、`concord` 生命周期管理 |
 | `chord-tsnet` | Tailnet 用户态运行库（可选） | 提供 Concord 内置用户态 `tsnet` 所需的 `/usr/bin/libconcord_tsnet.so`，与 Chord 的 UCI `tailscale` 配置、`/etc/chord/tsnet` 持久化挂载及 LuCI `Tailscale` 页面配合，实现无需内核 `tun` 设备的 Tailnet/Headscale 接入 |
 | `chord-ui-zashboard` | 预打包前端资源 | 将 Zashboard 静态资源安装到 `/usr/share/chord/ui`，断网或纯内网环境也可直接使用面板；同时支持在 LuCI 中按需更新到 `/etc/chord/ui` |
-| `luci-app-chord` | 管理界面与后端 | LuCI 菜单/视图/ACL（标准英文源 `msgid`、原生主题标签页、全局 GitHub 镜像与下载更新、大白话双轴 DNS、内核最终路由 `rules:` 分色预览、自定义 `.mrs` 与手动拉黑/放行管理、单页配置管理、拆分 TCP/UDP 与设备 ACL）与 `rpcd` 后端 `luci.chord` |
+| `luci-app-chord` | 管理界面与后端 | LuCI 菜单/视图/ACL（标准英文源 `msgid`、统一原生单层卡片与自动消失浮动提示、全局 GitHub 镜像与内核安全更新、大白话双轴 DNS、内核最终路由 `rules:` 分色预览、自定义 `.mrs` 与手动拉黑/放行管理、单页配置管理 + **编译与注入预览**、拆分 TCP/UDP 与设备 ACL、Tailscale 用户态页）与 `rpcd` 后端 `luci.chord` |
 | `luci-i18n-chord-zh-cn` | 简体中文语言包 | 由 `po/zh_Hans/chord.po` 编译生成的 `/usr/lib/lua/luci/i18n/chord.zh-cn.lmo`，与 `luci-app-chord` 配合实现中/英双语自动切换 |
 | `chord-addon-xbox` | 游戏 CDN 加速插件（可选） | 支持 Xbox / MS Store / PlayStation / Nintendo Switch / EA / Battle.net 公共 CDN 加速、全局零进程融合模式（`/etc/chord/overrides.d/`）或按设备隔离模式（`/etc/chord/nft.d/`）、内置默认候选池与在线节点导入、毫秒级测速与“留空自动优选最快”（含简体中文语言包 `luci-i18n-chord-xbox-zh-cn`） |
 | `chord-addon-cleanip` | 纯净 IP 体检与聚合统计插件（可选） | 基于静态 musl Rust 二进制 `chord-cleanip`：隔离 `concord` 实例并发检测节点出口 IPv4/IPv6、GeoIP/ASN、IP 类型、S/A/B/C/D 纯净度分级、AI/流媒体解锁、原生表格结果与聚合分析；高危“更新纯净 Provider 组”默认关闭且仅通过独立 YAML 覆写注入，绝不修改原始订阅（含简体中文语言包 `luci-i18n-chord-cleanip-zh-cn`） |
@@ -126,21 +126,24 @@ flowchart TB
 
 ### 1. 选择发布包
 
-GitHub Releases 按 OpenWrt 版本与包格式提供矩阵产物：
+GitHub Releases 按 **OpenWrt 版本 × CPU 架构标签** 提供开箱整包（每个 `.tar.gz` 内含全套 9 个 `.ipk` / `.apk` 包，含主套件、中文包、面板、Tailscale 运行库与两个官方插件），并附带 `SHA256SUMS`：
 
-| OpenWrt 版本 | 包格式 | 安装方式 |
+| OpenWrt 版本 | 包格式 | 已提供架构标签（执行 `opkg print-architecture` 或 `apk --print-arch` 核对） |
 | --- | --- | --- |
-| 22.03 | `.ipk` | `opkg` |
-| 24.10 | `.ipk` | `opkg` |
-| 25.12 | `.apk` | `apk` |
+| 22.03 | `.ipk`（`opkg`） | `x86_64`、`aarch64_generic`、`aarch64_cortex-a53` |
+| 24.10 | `.ipk`（`opkg`） | `x86_64`、`aarch64_generic`、`aarch64_cortex-a53`、`aarch64_cortex-a72` |
+| 25.12 | `.apk`（`apk`） | `x86_64`、`aarch64_generic`、`aarch64_cortex-a53`、`aarch64_cortex-a72` |
 
-请下载与设备架构匹配的 `chord`、`chord-tsnet`、`chord-ui-zashboard`、`luci-app-chord` 及（按需）`luci-i18n-chord-zh-cn` 安装包。Release 同时附带 `SHA256SUMS` 用于完整性校验。
+> 说明：`aarch64_cortex-a53` 适用于高通 IPQ60xx/IPQ807x、联发科 MT7981/MT7986（Filogic）等绝大多数 ARM64 硬路由；`aarch64_cortex-a72` 适用于树莓派 4B / NanoPi R4S 等；`aarch64_generic` 适用于 ARM64 软路由/虚拟机；`luci-*`、`chord-ui-zashboard`、`chord-addon-xbox` 为全架构通用包。
 
 ### 2. 安装
 
-在发布包所在目录执行：
+下载对应版本的整包（例如 `chord-openwrt-25.12-aarch64_cortex-a53-apk.tar.gz`），解压后安装所需包（不想装可选插件可删掉对应的 `chord-addon-*` / `chord-tsnet` 后再安装）：
 
 ```sh
+mkdir -p /tmp/chord-pkg && tar -xzf chord-openwrt-*.tar.gz -C /tmp/chord-pkg
+cd /tmp/chord-pkg
+
 # OpenWrt 22.03 / 24.10 (.ipk)
 opkg install ./*.ipk
 

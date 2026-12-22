@@ -107,8 +107,13 @@ function errText(e) {
 	}
 }
 
-function notify(type, message) {
-	ui.addNotification(null, E('p', {}, message), type);
+function notify(type, message, opts) {
+	var t = type || 'info';
+	if (typeof chordUi !== 'undefined' && chordUi && typeof chordUi.notify === 'function')
+		return chordUi.notify(t, message, opts);
+	if (typeof ui.addTimeLimitedNotification === 'function')
+		return ui.addTimeLimitedNotification(null, E('p', {}, message), (t === 'error' ? 8000 : 4000), t);
+	return ui.addNotification(null, E('p', {}, message), t);
 }
 
 function clearNode(node) {
@@ -448,7 +453,7 @@ return view.extend({
 			E('h2', {}, _('Clean IP & Analytics')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Audit proxy node exit quality and inspect aggregated rule, DNS and dial-error analytics.')),
-			tabsEl
+			E('div', { 'class': 'cbi-section' }, [tabsEl])
 		]);
 
 		this.updateRunButtons();

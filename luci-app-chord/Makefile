@@ -7,7 +7,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-chord
-PKG_VERSION:=0.1.1.3
+PKG_VERSION:=0.0.1
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=Chord Contributors
@@ -19,7 +19,7 @@ define Package/luci-app-chord
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
   TITLE:=LuCI support for Chord
-  URL:=https://github.com/concord-net/concord
+  URL:=https://github.com/alexzhong233/openwrt-chord
   DEPENDS:=+luci-base +rpcd +uci +ucode +ucode-mod-fs +ucode-mod-uci +chord
   PKGARCH:=all
 endef
@@ -34,7 +34,7 @@ define Package/luci-i18n-chord-zh-cn
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
   TITLE:=Translation for luci-app-chord - Chinese Simplified
-  URL:=https://github.com/concord-net/concord
+  URL:=https://github.com/alexzhong233/openwrt-chord
   DEPENDS:=+luci-app-chord
   PKGARCH:=all
 endef

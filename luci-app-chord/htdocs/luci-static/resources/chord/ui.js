@@ -7,6 +7,8 @@ var STYLE_ID = 'chord-ui-style';
 var STYLE_CSS = [
 	'.chord-tab-panes { margin-top: 2px; }',
 	'.chord-tab-pane { min-width: 0; }',
+	'.chord-tab-pane .cbi-section { background: transparent !important; box-shadow: none !important; border: none !important; border-radius: 0 !important; padding: 0 !important; margin: 0 !important; }',
+	'.chord-tab-pane > .cbi-section + .cbi-section, .chord-tab-pane > div > .cbi-section + .cbi-section { margin-top: 16px !important; padding-top: 14px !important; border-top: 1px solid rgba(128,128,128,0.22) !important; }',
 	'.chord-w-port, .chord-w-short, .chord-w-medium, .chord-w-long, .chord-w-textarea, .chord-w-260 { width: 100%; box-sizing: border-box; }',
 	'.chord-w-port { max-width: 110px; }',
 	'.chord-w-short { max-width: 240px; }',
@@ -55,7 +57,20 @@ var STYLE_CSS = [
 	'.chord-proxy-view input.cbi-input-text { max-width: 360px; width: 100%; box-sizing: border-box; }',
 	'.chord-proxy-view input[name$=".redir_port"], .chord-proxy-view input[name$=".tproxy_port"], .chord-proxy-view input[name$=".mixed_port"], .chord-proxy-view input[name$=".tproxy_mark"], .chord-proxy-view input[name$=".tproxy_table"] { max-width: 110px; }',
 	'.chord-proxy-view .table input.cbi-input-text { max-width: 240px; }',
-	'.chord-proxy-view .table select.cbi-input-select { max-width: 160px; width: 100%; box-sizing: border-box; }'
+	'.chord-proxy-view .table select.cbi-input-select { max-width: 160px; width: 100%; box-sizing: border-box; }',
+	'.chord-toast-stack { position: fixed; top: 18px; right: 18px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; max-width: 420px; width: calc(100vw - 36px); pointer-events: none; }',
+	'.chord-toast { pointer-events: auto; display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 8px; background: rgba(255,255,255,0.96); color: #1f2937; border: 1px solid rgba(128,128,128,0.28); border-left: 4px solid #2563eb; box-shadow: 0 8px 24px rgba(0,0,0,0.16); backdrop-filter: blur(8px); font-size: 92%; line-height: 1.45; transition: opacity 0.22s ease, transform 0.22s ease; }',
+	'.chord-toast-success { border-left-color: #16a34a; }',
+	'.chord-toast-info { border-left-color: #2563eb; }',
+	'.chord-toast-warning { border-left-color: #d97706; }',
+	'.chord-toast-error { border-left-color: #dc2626; }',
+	'.chord-toast-body { flex: 1 1 auto; min-width: 0; word-break: break-word; }',
+	'.chord-toast-close { flex: 0 0 auto; border: none; background: transparent; color: inherit; opacity: 0.6; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px; }',
+	'.chord-toast-close:hover { opacity: 1; }',
+	'.chord-toast-leaving { opacity: 0; transform: translateX(16px); }',
+	'@media (prefers-color-scheme: dark) {',
+	'  .chord-toast { background: rgba(30,34,42,0.96); color: #f3f4f6; border-color: rgba(255,255,255,0.14); box-shadow: 0 8px 28px rgba(0,0,0,0.45); }',
+	'}'
 ].join('\n');
 
 var WIDTH = {
@@ -107,7 +122,7 @@ return baseclass.extend({
 		var tabNodes = {};
 		var paneNodes = {};
 		var tabList = E('ul', { 'class': 'cbi-tabmenu' });
-		var paneHost = hasPanes ? E('div', { 'class': 'chord-tab-panes' }) : null;
+		var paneHost = hasPanes ? E('div', { 'class': 'cbi-section-node cbi-section-node-tabbed chord-tab-panes' }) : null;
 
 		function activate(key) {
 			if (!tabNodes[key])
@@ -232,5 +247,85 @@ return baseclass.extend({
 		var v = String(variant || 'neutral').replace(/[^a-z0-9_-]/gi, '') || 'neutral';
 		return E('span', { 'class': 'chord-badge chord-badge-' + v },
 			String(text == null ? '' : text));
+	},
+
+	toast: function(message, type, opts) {
+		this.ensureStyles();
+		opts = opts || {};
+		var t = String(type || 'info').toLowerCase();
+		if (t !== 'success' && t !== 'warning' && t !== 'error')
+			t = 'info';
+		var defaultMs = (t === 'error') ? 8000 : (t === 'warning' ? 6000 : 3500);
+		var duration = (opts.duration != null) ? Number(opts.duration) : defaultMs;
+		var stackId = 'chord-toast-stack';
+		var stack = document.getElementById(stackId);
+		if (!stack && document.body) {
+			stack = E('div', { 'id': stackId, 'class': 'chord-toast-stack', 'role': 'status', 'aria-live': 'polite' });
+			document.body.appendChild(stack);
+		}
+		if (!stack)
+			return null;
+
+		if (opts.id) {
+			var existing = stack.querySelector('[data-toast-id="' + String(opts.id).replace(/"/g, '') + '"]');
+			if (existing && existing.parentNode)
+				existing.parentNode.removeChild(existing);
+		}
+
+		var item = E('div', {
+			'class': 'chord-toast chord-toast-' + t,
+			'data-toast-id': opts.id ? String(opts.id) : null
+		});
+
+		var timer = null;
+		function dismiss() {
+			if (timer) {
+				clearTimeout(timer);
+				timer = null;
+			}
+			if (!item.parentNode)
+				return;
+			item.classList.add('chord-toast-leaving');
+			setTimeout(function() {
+				if (item.parentNode)
+					item.parentNode.removeChild(item);
+			}, 230);
+		}
+
+		function armTimer() {
+			if (duration > 0) {
+				if (timer)
+					clearTimeout(timer);
+				timer = setTimeout(dismiss, duration);
+			}
+		}
+
+		var closeBtn = E('button', {
+			'type': 'button',
+			'class': 'chord-toast-close',
+			'aria-label': 'Close',
+			'click': dismiss
+		}, '\u00d7');
+
+		item.appendChild(E('div', { 'class': 'chord-toast-body' }, String(message == null ? '' : message)));
+		item.appendChild(closeBtn);
+		item.addEventListener('mouseenter', function() {
+			if (timer) {
+				clearTimeout(timer);
+				timer = null;
+			}
+		});
+		item.addEventListener('mouseleave', armTimer);
+
+		while (stack.children.length >= 4)
+			stack.removeChild(stack.firstChild);
+		stack.appendChild(item);
+		armTimer();
+		item.dismiss = dismiss;
+		return item;
+	},
+
+	notify: function(type, message, opts) {
+		return this.toast(message, type, opts);
 	}
 });

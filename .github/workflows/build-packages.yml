@@ -159,7 +159,7 @@ jobs:
           retention-days: 7
 
   build-packages:
-    name: Build OpenWrt ${{ matrix.release }} ${{ matrix.target }}/${{ matrix.subtarget }} (${{ matrix.pkg_ext }})
+    name: Build OpenWrt ${{ matrix.release }} ${{ matrix.arch_label }} (${{ matrix.pkg_ext }})
     needs: build-helper
     runs-on: ubuntu-latest
     strategy:
@@ -167,28 +167,69 @@ jobs:
       matrix:
         include:
           - release: '22.03'
+            arch_label: x86_64
+            target: x86
+            subtarget: '64'
+            rust_target: x86_64-unknown-linux-musl
+            pkg_ext: ipk
+          - release: '22.03'
+            arch_label: aarch64_generic
+            target: armvirt
+            subtarget: '64'
+            rust_target: aarch64-unknown-linux-musl
+            pkg_ext: ipk
+          - release: '22.03'
+            arch_label: aarch64_cortex-a53
+            target: mediatek
+            subtarget: mt7622
+            rust_target: aarch64-unknown-linux-musl
+            pkg_ext: ipk
+          - release: '24.10'
+            arch_label: x86_64
             target: x86
             subtarget: '64'
             rust_target: x86_64-unknown-linux-musl
             pkg_ext: ipk
           - release: '24.10'
-            target: x86
-            subtarget: '64'
-            rust_target: x86_64-unknown-linux-musl
-            pkg_ext: ipk
-          - release: '24.10'
+            arch_label: aarch64_generic
             target: armsr
             subtarget: armv8
             rust_target: aarch64-unknown-linux-musl
             pkg_ext: ipk
+          - release: '24.10'
+            arch_label: aarch64_cortex-a53
+            target: mediatek
+            subtarget: filogic
+            rust_target: aarch64-unknown-linux-musl
+            pkg_ext: ipk
+          - release: '24.10'
+            arch_label: aarch64_cortex-a72
+            target: bcm27xx
+            subtarget: bcm2711
+            rust_target: aarch64-unknown-linux-musl
+            pkg_ext: ipk
           - release: '25.12'
+            arch_label: x86_64
             target: x86
             subtarget: '64'
             rust_target: x86_64-unknown-linux-musl
             pkg_ext: apk
           - release: '25.12'
+            arch_label: aarch64_generic
+            target: armsr
+            subtarget: armv8
+            rust_target: aarch64-unknown-linux-musl
+            pkg_ext: apk
+          - release: '25.12'
+            arch_label: aarch64_cortex-a53
             target: qualcommax
             subtarget: ipq60xx
+            rust_target: aarch64-unknown-linux-musl
+            pkg_ext: apk
+          - release: '25.12'
+            arch_label: aarch64_cortex-a72
+            target: bcm27xx
+            subtarget: bcm2711
             rust_target: aarch64-unknown-linux-musl
             pkg_ext: apk
     steps:
@@ -298,7 +339,7 @@ jobs:
           make defconfig
 
           for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord chord-addon-xbox chord-addon-cleanip; do
-            echo "::group::Compile ${pkg} (OpenWrt ${{ matrix.release }} ${{ matrix.target }}/${{ matrix.subtarget }})"
+            echo "::group::Compile ${pkg} (OpenWrt ${{ matrix.release }} ${{ matrix.arch_label }} via ${{ matrix.target }}/${{ matrix.subtarget }})"
             make -j"$(nproc)" "package/${pkg}/compile" CHORD_HELPER_BIN="$HELPER_ABS" CHORD_CLEANIP_BIN="$CLEANIP_ABS" V=s
             echo "::endgroup::"
           done
@@ -306,37 +347,48 @@ jobs:
       - name: Collect and verify packages
         env:
           RELEASE: ${{ matrix.release }}
-          TARGET_TAG: ${{ matrix.target }}-${{ matrix.subtarget }}
+          ARCH_LABEL: ${{ matrix.arch_label }}
           PKG_EXT: ${{ matrix.pkg_ext }}
           SDK_ROOT: ${{ steps.sdk.outputs.sdk_root }}
         run: |
           set -euo pipefail
-          mkdir -p dist
+          mkdir -p dist/pkgs dist/bundle
           for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord luci-i18n-chord-zh-cn chord-addon-xbox luci-i18n-chord-xbox-zh-cn chord-addon-cleanip luci-i18n-chord-cleanip-zh-cn; do
             found=0
             while IFS= read -r -d '' pkg_file; do
-              cp "$pkg_file" "dist/${RELEASE}-${TARGET_TAG}-$(basename "$pkg_file")"
+              cp "$pkg_file" "dist/pkgs/$(basename "$pkg_file")"
               found=1
             done < <(find "$SDK_ROOT/bin" -type f \( -name "${pkg}_*.${PKG_EXT}" -o -name "${pkg}-[0-9]*.${PKG_EXT}" \) -print0)
             if [ "$found" -eq 0 ]; then
-              echo "::error::Missing ${PKG_EXT} output for ${pkg} (OpenWrt ${RELEASE} ${TARGET_TAG})"
+              echo "::error::Missing ${PKG_EXT} output for ${pkg} (OpenWrt ${RELEASE} ${ARCH_LABEL})"
               exit 1
             fi
           done
 
-          ls -lh dist
+          bundle_name="chord-openwrt-${RELEASE}-${ARCH_LABEL}-${PKG_EXT}.tar.gz"
+          tar -czf "dist/bundle/${bundle_name}" -C dist/pkgs .
+
+          ls -lh dist/pkgs dist/bundle
           {
-            echo "### OpenWrt ${RELEASE} ${TARGET_TAG} (${PKG_EXT})"
+            echo "### OpenWrt ${RELEASE} ${ARCH_LABEL} (${PKG_EXT})"
             echo '```'
-            ls -1 dist
+            ls -1 dist/pkgs
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload packages
         uses: actions/upload-artifact@v4
         with:
-          name: packages-${{ matrix.release }}-${{ matrix.target }}-${{ matrix.subtarget }}-${{ matrix.pkg_ext }}
-          path: dist/*
+          name: chord-openwrt-${{ matrix.release }}-${{ matrix.arch_label }}-${{ matrix.pkg_ext }}
+          path: dist/pkgs/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-${{ matrix.release }}-${{ matrix.arch_label }}-${{ matrix.pkg_ext }}
+          path: dist/bundle/*
           if-no-files-found: error
           retention-days: 7
 
@@ -348,9 +400,10 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - name: Download all build artifacts
+      - name: Download release bundles
         uses: actions/download-artifact@v4
         with:
+          pattern: release-bundle-*
           path: release-assets
           merge-multiple: true
 
