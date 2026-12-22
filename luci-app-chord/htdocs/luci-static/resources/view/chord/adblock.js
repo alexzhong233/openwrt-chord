@@ -128,10 +128,20 @@ function validateCustomMrsEntry(value) {
 		return _('Custom .mrs URL or path cannot be empty.');
 	if (s.length > 1024)
 		return _('Custom .mrs URL or path is too long.');
-	if (/\s/.test(s))
+	var urlPart = s;
+	if (!/^https:\/\//i.test(s) && s.charAt(0) !== '/') {
+		var bar = s.indexOf('|');
+		if (bar > 0) {
+			var label = trim(s.slice(0, bar));
+			var rest = trim(s.slice(bar + 1));
+			if (/^[A-Za-z0-9._ -]{1,64}$/.test(label) && !/\s/.test(rest) && /^https:\/\//i.test(rest))
+				urlPart = rest;
+		}
+	}
+	if (/\s/.test(urlPart))
 		return _('Custom .mrs URL or path cannot contain whitespace.');
-	if (/^https:\/\//i.test(s)) {
-		if (!/\.mrs(?:[?#].*)?$/i.test(s))
+	if (/^https:\/\//i.test(urlPart)) {
+		if (!/\.mrs(?:[?#].*)?$/i.test(urlPart))
 			return _('HTTPS rule-set URL must point to a .mrs file.');
 		return '';
 	}
@@ -915,9 +925,9 @@ return view.extend({
 
 		uci.remove('chord', row.section);
 		return uci.save().then(function() {
-			return (typeof uci.apply === 'function')
-				? uci.apply()
-				: (ui.changes && typeof ui.changes.apply === 'function' ? ui.changes.apply(true) : Promise.resolve());
+			return (ui.changes && typeof ui.changes.apply === 'function')
+				? Promise.resolve(ui.changes.apply(true))
+				: Promise.resolve();
 		}).then(function() {
 			self.reloadManualRows();
 			return callServiceAction('reload').then(function(raw) {
@@ -1238,9 +1248,9 @@ return view.extend({
 		btn.textContent = _('Updating...');
 
 		this.saveSettings().then(function() {
-			return (typeof uci.apply === 'function')
-				? uci.apply()
-				: (ui.changes && typeof ui.changes.apply === 'function' ? ui.changes.apply(true) : Promise.resolve());
+			return (ui.changes && typeof ui.changes.apply === 'function')
+				? Promise.resolve(ui.changes.apply(true))
+				: Promise.resolve();
 		}).then(function() {
 			return callUpdateAdblock();
 		}).then(function(raw) {

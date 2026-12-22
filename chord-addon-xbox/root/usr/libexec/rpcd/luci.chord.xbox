@@ -104,12 +104,24 @@ rpc_apply() {
 	[ "$rc" -eq 0 ] && ok=1
 
 	# Avoid blocking synchronous ubus apply with multi-platform speed probing;
-	# run auto_select asynchronously in the background when enabled platforms have empty IPs.
+	# run auto_select asynchronously in the background with a non-blocking lock.
 	if [ "$ok" -eq 1 ] && xbox_has_auto_select_pending; then
 		pending=1
+		mkdir -p "$XBOX_RUNTIME_DIR" 2>/dev/null || true
 		(
-			rpc_auto_select '{"group":"all"}' >/dev/null 2>&1 || true
-			/etc/init.d/chord-xbox restart >/dev/null 2>&1 || true
+			lock_file="$XBOX_RUNTIME_DIR/auto_select.lock"
+			lock_dir="$XBOX_RUNTIME_DIR/auto_select.lock.d"
+			if command -v flock >/dev/null 2>&1; then
+				exec 9>"$lock_file" 2>/dev/null || exit 0
+				flock -n 9 2>/dev/null || exit 0
+				rpc_auto_select '{"group":"all"}' >/dev/null 2>&1 || true
+				/etc/init.d/chord-xbox restart >/dev/null 2>&1 || true
+			else
+				mkdir "$lock_dir" 2>/dev/null || exit 0
+				trap 'rmdir "$lock_dir" 2>/dev/null || true' EXIT INT TERM
+				rpc_auto_select '{"group":"all"}' >/dev/null 2>&1 || true
+				/etc/init.d/chord-xbox restart >/dev/null 2>&1 || true
+			fi
 		) </dev/null >/dev/null 2>&1 &
 	fi
 
@@ -281,10 +293,13 @@ xbox_read_github_mirror() {
 xbox_apply_github_mirror() {
 	local url="$1" mirror
 	mirror=$(xbox_read_github_mirror)
-	[ -n "$mirror" ] || {
-		printf '%s' "$url"
-		return 0
-	}
+	case "$mirror" in
+		https://*) ;;
+		*)
+			printf '%s' "$url"
+			return 0
+			;;
+	esac
 	case "$url" in
 		https://github.com/*|https://raw.githubusercontent.com/*) ;;
 		*)
@@ -306,12 +321,20 @@ xbox_apply_github_mirror() {
 
 xbox_fetch_text() {
 	local url="$1"
+	case "$url" in
+		https://*) ;;
+		*) return 1 ;;
+	esac
 	if command -v curl >/dev/null 2>&1; then
-		curl -fsSL --connect-timeout 5 --max-time 15 "$url" 2>/dev/null || return 1
+		curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 "$url" 2>/dev/null || return 1
 	elif command -v wget >/dev/null 2>&1; then
-		wget -q -T 15 -O - "$url" 2>/dev/null || return 1
+		if wget --help 2>&1 | grep -q -- '--https-only'; then
+			wget -q --https-only -T 15 -O - "$url" 2>/dev/null || return 1
+		else
+			wget -q --max-redirect=0 -T 15 -O - "$url" 2>/dev/null || return 1
+		fi
 	elif command -v uclient-fetch >/dev/null 2>&1; then
-		uclient-fetch -q -T 15 -O - "$url" 2>/dev/null || return 1
+		uclient-fetch -q --max-redirect=0 -T 15 -O - "$url" 2>/dev/null || return 1
 	else
 		return 1
 	fi

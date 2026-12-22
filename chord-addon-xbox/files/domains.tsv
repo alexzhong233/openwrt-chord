@@ -1,4 +1,4 @@
-﻿# Flat game CDN domain catalog for chord-xbox log filtering and rules.
+# Flat game CDN domain catalog for chord-xbox log filtering and rules.
 # Columns: platform<TAB>domain
 xbox_main	assets1.xboxlive.com
 xbox_main	assets2.xboxlive.com

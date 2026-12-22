@@ -1723,10 +1723,12 @@ function fetch_text_url(url, timeout_sec) {
 	let cmd;
 	if (tool == "curl")
 		cmd = "curl -fsSL --proto '=https' --proto-redir '=https' -H 'Accept: application/vnd.github+json' -H 'User-Agent: openwrt-chord' --connect-timeout 10 --max-time " + t + " " + shquote(url);
-	else if (tool == "wget")
-		cmd = "wget -q -T " + t + " -O - " + shquote(url);
-	else
-		cmd = "uclient-fetch -q -T " + t + " -O - " + shquote(url);
+	else if (tool == "wget") {
+		let h_chk = run("wget --help");
+		let h_flag = index(h_chk.output, "--https-only") >= 0 ? "--https-only " : "--max-redirect=0 ";
+		cmd = "wget -q " + h_flag + "-T " + t + " -O - " + shquote(url);
+	} else
+		cmd = "uclient-fetch -q --max-redirect=0 -T " + t + " -O - " + shquote(url);
 	let r = run(cmd);
 	if (r.code != 0)
 		return { ok: false, error: "request failed (" + tool + ")", output: truncate(r.output, 800) };
@@ -1743,10 +1745,12 @@ function download_large_file(url, dest, max_bytes) {
 	let cmd;
 	if (tool == "curl")
 		cmd = "curl -fsSL --proto '=https' --proto-redir '=https' -H 'User-Agent: openwrt-chord' --connect-timeout 20 --max-time 300 -o " + shquote(dest) + " " + shquote(url);
-	else if (tool == "wget")
-		cmd = "wget -q -O " + shquote(dest) + " " + shquote(url);
-	else
-		cmd = "uclient-fetch -q -O " + shquote(dest) + " " + shquote(url);
+	else if (tool == "wget") {
+		let h_chk = run("wget --help");
+		let h_flag = index(h_chk.output, "--https-only") >= 0 ? "--https-only " : "--max-redirect=0 ";
+		cmd = "wget -q " + h_flag + "-T 60 -O " + shquote(dest) + " " + shquote(url);
+	} else
+		cmd = "uclient-fetch -q --max-redirect=0 -T 60 -O " + shquote(dest) + " " + shquote(url);
 	let r = run(cmd);
 	if (r.code != 0 || !fs.access(dest)) {
 		fs.unlink(dest);

@@ -1,4 +1,4 @@
-﻿# Game CDN host catalog for chord-xbox.
+# Game CDN host catalog for chord-xbox.
 # Columns: platform<TAB>slot<TAB>domain
 # slot maps to /etc/config/chord_xbox main.<slot>.
 # main2_ip falls back to main_ip and legacy2_ip falls back to legacy_ip.

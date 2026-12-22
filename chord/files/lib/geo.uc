@@ -142,13 +142,21 @@ function download_file(url, tmp_path) {
 		return false;
 	}
 	unlink(tmp_path);
+	let is_https = substr(url, 0, 8) == "https://";
 	let cmd;
-	if (tool == "curl")
-		cmd = "curl -fsSL --connect-timeout 20 --max-time 120 --retry 2 -o " + shquote(tmp_path) + " " + shquote(url);
-	else if (tool == "wget")
-		cmd = "wget -q -T 20 --tries=2 -O " + shquote(tmp_path) + " " + shquote(url);
-	else
+	if (tool == "curl") {
+		let proto = is_https ? "--proto '=https' --proto-redir '=https' " : "";
+		cmd = "curl -fsSL " + proto + "--connect-timeout 20 --max-time 120 --retry 2 -o " + shquote(tmp_path) + " " + shquote(url);
+	} else if (tool == "wget") {
+		let h_only = "";
+		if (is_https) {
+			let chk = run_cmd("wget --help");
+			h_only = index(chk.output, "--https-only") >= 0 ? "--https-only " : "";
+		}
+		cmd = "wget -q " + h_only + "-T 20 --tries=2 -O " + shquote(tmp_path) + " " + shquote(url);
+	} else {
 		cmd = "uclient-fetch -q -T 20 -O " + shquote(tmp_path) + " " + shquote(url);
+	}
 
 	let r = run_cmd(cmd);
 	if (r.code != 0) {
@@ -276,23 +284,74 @@ function custom_url_basename(url) {
 	return stem;
 }
 
+function has_mrs_url_ext(url) {
+	let s = "" + url;
+	let hash = index(s, "#");
+	if (hash >= 0)
+		s = substr(s, 0, hash);
+	let query = index(s, "?");
+	if (query >= 0)
+		s = substr(s, 0, query);
+	return strip_mrs_suffix(s) != s;
+}
+
+function valid_local_mrs_path(path) {
+	let s = "" + path;
+	if (substr(s, 0, 1) != "/" || length(s) > 1024)
+		return false;
+	if (strip_mrs_suffix(s) == s)
+		return false;
+	if (index(s, "/../") >= 0 || index(s, "/./") >= 0)
+		return false;
+	let parts = split(s, "/");
+	for (let i = 0; i < length(parts); i++) {
+		if (parts[i] == ".." || parts[i] == ".")
+			return false;
+	}
+	for (let i = 0; i < length(s); i++) {
+		let c = substr(s, i, 1);
+		let ok = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") ||
+			(c >= "0" && c <= "9") || c == "." || c == "_" || c == "-" || c == "/";
+		if (!ok)
+			return false;
+	}
+	return true;
+}
+
+function valid_custom_label(name) {
+	let s = as_trim(name);
+	if (s == "" || length(s) > 64)
+		return false;
+	for (let i = 0; i < length(s); i++) {
+		let c = substr(s, i, 1);
+		let ok = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") ||
+			(c >= "0" && c <= "9") || c == "." || c == "_" || c == "-" || c == " ";
+		if (!ok)
+			return false;
+	}
+	return true;
+}
+
 function parse_custom_mrs(entry) {
 	let raw = as_trim(entry);
-	if (raw == "")
+	if (raw == "" || length(raw) > 1024)
 		return null;
-	if (substr(raw, 0, 1) == "/")
+	if (substr(raw, 0, 1) == "/") {
+		if (!valid_local_mrs_path(raw))
+			return null;
 		return { local: true, path: raw, name: "", url: "" };
-	if (substr(raw, 0, 7) != "http://" && substr(raw, 0, 8) != "https://") {
+	}
+	if (substr(raw, 0, 8) != "https://") {
 		let bar = index(raw, "|");
 		if (bar > 0) {
 			let name = as_trim(substr(raw, 0, bar));
 			let rest = as_trim(substr(raw, bar + 1, length(raw)));
-			if (name != "" && (substr(rest, 0, 7) == "http://" || substr(rest, 0, 8) == "https://"))
+			if (valid_custom_label(name) && substr(rest, 0, 8) == "https://" && valid_url(rest) && has_mrs_url_ext(rest))
 				return { local: false, path: "", name: name, url: rest };
 		}
+		return null;
 	}
-	let seg = substr(raw, 0, 8) == "https://" ? "https://" : (substr(raw, 0, 7) == "http://" ? "http://" : "");
-	if (seg == "")
+	if (!valid_url(raw) || !has_mrs_url_ext(raw))
 		return null;
 	return { local: false, path: "", name: "", url: raw };
 }

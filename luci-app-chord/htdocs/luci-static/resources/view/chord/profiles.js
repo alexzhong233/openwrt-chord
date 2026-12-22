@@ -771,9 +771,9 @@ return view.extend({
 					uci.set('chord', sec, 'profile', candidate.profile);
 					uci.set('chord', sec, 'interval_hours', candidate.interval_hours);
 					return uci.save().then(function() {
-						return (typeof uci.apply === 'function')
-							? uci.apply()
-							: (ui.changes && typeof ui.changes.apply === 'function' ? ui.changes.apply(true) : Promise.resolve());
+						return (ui.changes && typeof ui.changes.apply === 'function')
+							? Promise.resolve(ui.changes.apply(true))
+							: Promise.resolve();
 					}).then(function() {
 						ui.hideModal();
 						ui.addNotification(null, E('p', {},
@@ -872,9 +872,9 @@ return view.extend({
 					throw new Error(_('Cannot delete this subscription because its section name is missing.'));
 				uci.remove('chord', sub.section);
 				return uci.save().then(function() {
-					return (typeof uci.apply === 'function')
-						? uci.apply()
-						: (ui.changes && typeof ui.changes.apply === 'function' ? ui.changes.apply(true) : Promise.resolve());
+					return (ui.changes && typeof ui.changes.apply === 'function')
+						? Promise.resolve(ui.changes.apply(true))
+						: Promise.resolve();
 				}).then(function() {
 					ui.addNotification(null, E('p', {}, _('Subscription deleted: ') + name), 'success');
 					return self.reloadUci();

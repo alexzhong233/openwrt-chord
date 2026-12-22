@@ -348,13 +348,17 @@ impl ChordConfig {
                 continue;
             }
             let parsed = if entry.starts_with('/') {
-                let stem = strip_mrs_suffix(entry.rsplit('/').next().unwrap_or(entry));
-                let slug = safe_slug(stem);
-                Some(CustomMrsRule {
-                    provider_name: format!("custom_{slug}"),
-                    path: entry.to_string(),
-                    url: None,
-                })
+                if !is_valid_local_mrs_path(entry) {
+                    None
+                } else {
+                    let stem = strip_mrs_suffix(entry.rsplit('/').next().unwrap_or(entry));
+                    let slug = safe_slug(stem);
+                    Some(CustomMrsRule {
+                        provider_name: format!("custom_{slug}"),
+                        path: entry.to_string(),
+                        url: None,
+                    })
+                }
             } else if let Some((name, url)) = split_named_url(entry) {
                 let slug = safe_slug(name);
                 Some(CustomMrsRule {
@@ -362,7 +366,7 @@ impl ChordConfig {
                     path: format!("/etc/chord/geodata/custom_{slug}.mrs"),
                     url: Some(url.to_string()),
                 })
-            } else if is_http_url(entry) {
+            } else if is_valid_https_mrs_url(entry) {
                 let base = custom_url_basename(entry);
                 let slug = safe_slug(base);
                 Some(CustomMrsRule {
@@ -441,19 +445,46 @@ pub fn safe_slug(input: &str) -> String {
     }
 }
 
-fn is_http_url(s: &str) -> bool {
+fn is_valid_local_mrs_path(s: &str) -> bool {
+    if !s.starts_with('/') || s.len() > 1024 || s.chars().any(char::is_whitespace) {
+        return false;
+    }
+    if !s.to_ascii_lowercase().ends_with(".mrs") {
+        return false;
+    }
+    if s.split('/').any(|seg| seg == ".." || seg == ".") {
+        return false;
+    }
+    s.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
+}
+
+fn is_valid_https_mrs_url(s: &str) -> bool {
+    if s.len() > 1024 || s.chars().any(char::is_whitespace) {
+        return false;
+    }
     let lower = s.to_ascii_lowercase();
-    lower.starts_with("https://") || lower.starts_with("http://")
+    if !lower.starts_with("https://") {
+        return false;
+    }
+    let no_frag = lower.split('#').next().unwrap_or(&lower);
+    let no_query = no_frag.split('?').next().unwrap_or(no_frag);
+    no_query.ends_with(".mrs")
 }
 
 fn split_named_url(entry: &str) -> Option<(&str, &str)> {
-    if is_http_url(entry) {
+    if entry.to_ascii_lowercase().starts_with("https://") {
         return None;
     }
     let (name, rest) = entry.split_once('|')?;
     let name = name.trim();
     let url = rest.trim();
-    if name.is_empty() || !is_http_url(url) {
+    let valid_name = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ' '));
+    if !valid_name || !is_valid_https_mrs_url(url) {
         return None;
     }
     Some((name, url))
@@ -1580,5 +1611,20 @@ mod tests {
         disabled.adblock.enabled = false;
         assert!(disabled.adblock_rule_sets().is_empty());
         assert!(disabled.custom_mrs_entries().is_empty());
+
+        // Reject plaintext http://, non-.mrs URLs, and traversal paths.
+        let bad_json = r#"{
+          "adblock": {
+            "enabled": "1",
+            "custom_mrs": [
+              "http://example.com/ads.mrs",
+              "https://example.com/ads.txt",
+              "/etc/chord/../secret.mrs",
+              "/etc/chord/geodata/not_mrs.yaml"
+            ]
+          }
+        }"#;
+        let bad_cfg = ChordConfig::from_json_str(bad_json).unwrap();
+        assert!(bad_cfg.custom_mrs_entries().is_empty());
     }
 }

@@ -1,4 +1,4 @@
-﻿# Well-known public CDN candidate addresses for chord-xbox.
+# Well-known public CDN candidate addresses for chord-xbox.
 # Columns: platform<TAB>IPv4<TAB>note
 # Notes are free-form labels shown in the speed test table.
 xbox_main	23.218.128.10	Akamai edge
