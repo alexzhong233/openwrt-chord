@@ -458,32 +458,14 @@ function collect_lan_ifaces(proxy) {
 	if (nc)
 		nc.load("network");
 
-	// 1. Honor explicit proxy.lan_inbound_interface if configured.
+	// Honor explicit proxy.lan_inbound_interface if configured; otherwise default
+	// strictly to the 'lan' network (br-lan) to avoid hijacking unrelated interfaces.
 	let explicit = opt_list(proxy, "lan_inbound_interface");
 	if (length(explicit) > 0) {
 		for (let i = 0; i < length(explicit); i++)
 			resolve_network_devices(nc, explicit[i], out);
 	} else {
-		// 2. Otherwise auto-discover all networks/devices in firewall 'lan' zone (includes br-lan + WireGuard wg0, etc.).
-		let fc = uci.cursor();
-		if (fc) {
-			fc.load("firewall");
-			fc.foreach("firewall", "zone", function(z) {
-				if (z == null || as_trim(z.name) != "lan")
-					return;
-				let nets = as_array(z.network);
-				for (let i = 0; i < length(nets); i++)
-					resolve_network_devices(nc, nets[i], out);
-				let devs = as_array(z.device);
-				for (let i = 0; i < length(devs); i++) {
-					let d = as_trim(devs[i]);
-					if (d != "" && valid_token(d))
-						add_unique(out, d);
-				}
-			});
-		}
-		if (length(out) == 0)
-			resolve_network_devices(nc, "lan", out);
+		resolve_network_devices(nc, "lan", out);
 	}
 
 	if (length(out) == 0)

@@ -36,8 +36,8 @@ return view.extend({
 		o.default = '7890';
 
 		o = s.option(form.DynamicList, 'lan_inbound_interface', _('入站接口（LAN / WireGuard）'),
-			_('留空则自动纳管防火墙 lan 区域内的全部接口（如 br-lan、wg0）。如需手动指定，可填写接口名或逻辑网络名。'));
-		o.placeholder = 'br-lan / wg0';
+			_('留空则默认仅代理 lan（br-lan）。如需让 WireGuard（如 wg0）或其他内网接口也走透明代理，在此手动添加逻辑网络名或网卡名（注意同时保留 lan）。'));
+		o.placeholder = 'lan / wg0';
 		o.rmempty = true;
 
 		o = s.option(form.Flag, 'ipv4_proxy', _('代理 IPv4'),
