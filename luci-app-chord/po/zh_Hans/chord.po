@@ -2496,3 +2496,6 @@ msgstr "自动模式每次编译时根据订阅、置顶覆写和去广告动态
 
 msgid "\"Preview DNS Compile\" calls chord-helper preview-dns and shows a paged preview of generated filter rules, nameserver-policy, and DNS YAML. \"Import Auto-Derived Results\" writes derived results into UCI manual fields."
 msgstr "“预览 DNS 编译结果”会调用 chord-helper preview-dns 分页展示生成的过滤规则、nameserver-policy 与 DNS YAML；“一键导入自动推导结果”会把自动生成结果写入 UCI 手动规则。"
+
+msgid "Calls chord-helper preview-dns and shows a paged preview of generated filter rules, nameserver-policy, and compiled DNS YAML."
+msgstr "调用 chord-helper preview-dns 分页展示生成的过滤规则、nameserver-policy 与编译后的 DNS YAML。"

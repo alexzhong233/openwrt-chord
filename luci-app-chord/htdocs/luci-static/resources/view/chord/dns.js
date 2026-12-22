@@ -866,7 +866,17 @@ return view.extend({
 				_('Manual nameserver-policy'),
 				_('Active in Manual mode. One "key = value" per line. Explicit domain keys take precedence over rule-set keys and are useful for Allow exceptions.'),
 				this.buildTextarea('nameserver_policy_text', 6, chordUI.WIDTH.TEXTAREA)
-			)
+			),
+			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px;' }, [
+				E('button', {
+					'class': 'btn cbi-button cbi-button-apply',
+					'click': function() { self.requestImportAuto(); }
+				}, _('Import Auto-Derived Results')),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-reset',
+					'click': function() { self.requestReset(); }
+				}, _('Reset to Auto'))
+			])
 		);
 
 		return E('div', { 'class': 'cbi-section' }, [
@@ -882,22 +892,14 @@ return view.extend({
 		this.previewDetails = null;
 
 		var section = E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('DNS Resolution Preview and Auto-Derivation')),
+			E('h3', {}, _('DNS Resolution Preview')),
 			E('p', { 'class': 'cbi-value-description' },
-				_('"Preview DNS Compile" calls chord-helper preview-dns and shows a paged preview of generated filter rules, nameserver-policy, and DNS YAML. "Import Auto-Derived Results" writes derived results into UCI manual fields.')),
+				_('Calls chord-helper preview-dns and shows a paged preview of generated filter rules, nameserver-policy, and compiled DNS YAML.')),
 			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;' }, [
 				E('button', {
 					'class': 'btn cbi-button cbi-button-action',
 					'click': function() { self.showPreview(); }
-				}, _('Preview DNS Compile')),
-				E('button', {
-					'class': 'btn cbi-button cbi-button-apply',
-					'click': function() { self.requestImportAuto(); }
-				}, _('Import Auto-Derived Results')),
-				E('button', {
-					'class': 'btn cbi-button cbi-button-reset',
-					'click': function() { self.requestReset(); }
-				}, _('Reset to Auto'))
+				}, _('Preview DNS Compile'))
 			]),
 			this.previewContentHost
 		]);
