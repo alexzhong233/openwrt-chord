@@ -213,7 +213,7 @@ xbox_infer_platform() {
 }
 
 xbox_probe_spec() {
-	PROBE_HOST='assets1.xboxlive.cn'
+	PROBE_HOST='assets2.xboxlive.cn'
 	PROBE_PATH='/Z/routing/extraextralarge.txt'
 	PROBE_UA=''
 	PROBE_REQUIRE_BODY=1
@@ -264,11 +264,22 @@ xbox_ping_rtt_ms() {
 	printf '%s' "$ms"
 }
 
+# Run a probe command in Chord's bypassed cgroupv2 (if present) so router-local
+# TCP probes reach the exact candidate IP directly instead of being intercepted
+# by inet chord transparent proxy output rules.
+xbox_run_direct() {
+	if [ -w /sys/fs/cgroup/services/chord/cgroup.procs ]; then
+		sh -c 'printf "%s\n" "$$" > /sys/fs/cgroup/services/chord/cgroup.procs 2>/dev/null || true; exec "$@"' -- "$@"
+	else
+		"$@"
+	fi
+}
+
 # Sets RES_OK (true/false), RES_LAT (ms), RES_SPEED (kbps), RES_CODE into the
-# caller shell. RES_LAT prefers direct ICMP RTT (not affected by transparent
-# TCP proxy redirects) and falls back to curl connect time.
+# caller shell. RES_LAT prefers direct ICMP RTT and falls back to direct curl
+# connect time. Optional $4=range_end (default 8388607 = 8 MiB), $5=max_time (default 4).
 xbox_measure_target() {
-	local ip="$1" host="${2:-}" platform="${3:-}"
+	local ip="$1" host="${2:-}" platform="${3:-}" range_end="${4:-8388607}" max_time="${5:-4}"
 	local result rc code=0 conn_ms=0 size=0 speed=0 parsed ping_ms=''
 	local start end elapsed body_ok=0 code_ok=0
 
@@ -289,16 +300,16 @@ xbox_measure_target() {
 
 	if command -v curl >/dev/null 2>&1; then
 		if [ -n "$PROBE_UA" ]; then
-			result=$(curl -sS -o /dev/null --noproxy '*' --range 0-1048575 \
+			result=$(xbox_run_direct curl -sS -o /dev/null --noproxy '*' --range "0-$range_end" \
 				-A "$PROBE_UA" \
 				-w '%{http_code} %{time_connect} %{size_download} %{speed_download}' \
-				--connect-timeout 2 --max-time 4 \
+				--connect-timeout 2 --max-time "$max_time" \
 				--resolve "$PROBE_HOST:80:$ip" \
 				"http://$PROBE_HOST$PROBE_PATH" 2>/dev/null)
 		else
-			result=$(curl -sS -o /dev/null --noproxy '*' --range 0-1048575 \
+			result=$(xbox_run_direct curl -sS -o /dev/null --noproxy '*' --range "0-$range_end" \
 				-w '%{http_code} %{time_connect} %{size_download} %{speed_download}' \
-				--connect-timeout 2 --max-time 4 \
+				--connect-timeout 2 --max-time "$max_time" \
 				--resolve "$PROBE_HOST:80:$ip" \
 				"http://$PROBE_HOST$PROBE_PATH" 2>/dev/null)
 		fi
@@ -312,7 +323,13 @@ $parsed
 EOF
 		fi
 		RES_CODE=${code:-0}
-		RES_SPEED=${speed:-0}
+		if [ "$PROBE_REQUIRE_BODY" = "1" ]; then
+			RES_SPEED=${speed:-0}
+		else
+			# Header-only endpoints (e.g. MS Store signed-URL CDN) return 403/404
+			# with tiny error bodies; rank them by direct latency instead of bogus speed.
+			RES_SPEED=0
+		fi
 		if [ "${size:-0}" -gt 0 ] && { [ "$RES_CODE" -eq 200 ] || [ "$RES_CODE" -eq 206 ]; }; then
 			body_ok=1
 		fi
@@ -344,12 +361,12 @@ EOF
 	if command -v uclient-fetch >/dev/null 2>&1; then
 		start=$(xbox_now_ms)
 		if [ -n "$PROBE_UA" ]; then
-			uclient-fetch -q -T 4 -O /dev/null \
+			xbox_run_direct uclient-fetch -q -T "$max_time" -O /dev/null \
 				--header "User-Agent: $PROBE_UA" \
 				--header "Host: $PROBE_HOST" \
 				"http://$ip$PROBE_PATH" >/dev/null 2>&1
 		else
-			uclient-fetch -q -T 4 -O /dev/null \
+			xbox_run_direct uclient-fetch -q -T "$max_time" -O /dev/null \
 				--header "Host: $PROBE_HOST" \
 				"http://$ip$PROBE_PATH" >/dev/null 2>&1
 		fi
@@ -751,7 +768,8 @@ rpc_auto_select() {
 			idx=$((idx + 1))
 			[ "$idx" -le "$max_cands" ] || { idx="$max_cands"; break; }
 			(
-				xbox_measure_target "$cip" "$host" "$g"
+				# Stage 1: fast parallel screening (2 MiB, 2.5s max)
+				xbox_measure_target "$cip" "$host" "$g" 2097151 3
 				printf '%s|%s|%s|%s|%s|%s\n' \
 					"$cip" "${RES_OK:-false}" "${RES_LAT:-0}" "${RES_SPEED:-0}" "${RES_CODE:-0}" "$note" \
 					> "$work/$idx"
@@ -765,6 +783,27 @@ rpc_auto_select() {
 $rows
 EOF
 		wait
+
+		# Stage 2: for throughput-measured platforms, re-benchmark the top 3
+		# finalists sequentially with an uncontested 8 MiB single stream so TCP
+		# slow-start and concurrent contention do not distort ranking or speed.
+		xbox_probe_spec "$g"
+		if [ "$PROBE_REQUIRE_BODY" = "1" ] && [ "$idx" -gt 0 ]; then
+			for f_idx in $(
+				i=1
+				while [ "$i" -le "$idx" ]; do
+					[ -r "$work/$i" ] && printf '%s|%s\n' "$i" "$(cat "$work/$i")"
+					i=$((i + 1))
+				done | awk -F '|' '$3 == "true" { print ($5 + 0), ($4 + 0), $1 }' | sort -k1,1nr -k2,2n | head -n 3 | awk '{ print $3 }'
+			); do
+				[ -r "$work/$f_idx" ] || continue
+				IFS='|' read -r r_ip r_ok r_lat r_spd r_code r_note < "$work/$f_idx"
+				xbox_measure_target "$r_ip" "$host" "$g" 8388607 4
+				printf '%s|%s|%s|%s|%s|%s\n' \
+					"$r_ip" "${RES_OK:-false}" "${RES_LAT:-0}" "${RES_SPEED:-0}" "${RES_CODE:-0}" "$r_note" \
+					> "$work/$f_idx"
+			done
+		fi
 
 		json_add_object
 		json_add_string group "$g"

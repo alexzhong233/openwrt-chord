@@ -790,7 +790,7 @@ return view.extend({
 				'disabled': anyTesting ? 'disabled' : null,
 				'title': tooltipParts.join(' · '),
 				'style': 'background:none;border:none;padding:2px 4px;margin:0;flex-shrink:0;text-align:right;' +
-					'font-family:monospace;font-weight:700;font-size:135%;line-height:1.2;white-space:nowrap;' +
+					'font-family:inherit;font-variant-numeric:tabular-nums;font-weight:700;font-size:122%;letter-spacing:-0.02em;line-height:1.2;white-space:nowrap;' +
 					'color:' + speedColor + ';' +
 					(anyTesting ? 'cursor:default;opacity:0.55;' : 'cursor:pointer;'),
 				'click': function() { return self.testCardSpeed(group); }
