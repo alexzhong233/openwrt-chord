@@ -2512,6 +2512,42 @@ msgstr "总行数"
 msgid "Auto-detected ISP DNS"
 msgstr "自动探测运营商 DNS"
 
+msgid "Default proxy group"
+msgstr "默认代理组"
+
+msgid "Service action completed"
+msgstr "服务操作已完成"
+
+msgid "Service action failed"
+msgstr "服务操作失败"
+
+msgid "Download / update Zashboard failed"
+msgstr "下载 / 更新 Zashboard 失败"
+
+msgid "Failed to check Concord update"
+msgstr "检查 Concord 更新失败"
+
+msgid "New Concord release available"
+msgstr "发现 Concord 新版本"
+
+msgid "Concord core is already up to date"
+msgstr "Concord 内核已是最新版本"
+
+msgid "Concord core update failed"
+msgstr "Concord 内核更新失败"
+
+msgid "Concord core updated to"
+msgstr "Concord 内核已更新至"
+
+msgid "Matching rules"
+msgstr "匹配规则数"
+
+msgid "Fallback Group"
+msgstr "兜底策略组"
+
+msgid "Rule Source"
+msgstr "来源"
+
 msgid "Tip on Bypass Mainland China IP: In Fake-IP mode, domain Proxy overrides receive a fake IP (198.18.x.x) and still enter the core even for mainland domains. In Redir-Host mode (when resolved to a mainland IP) or for raw mainland IP/CIDR Proxy overrides, firewall bypass takes precedence unless \"Bypass Mainland China IP\" is disabled."
 msgstr "绕过中国大陆 IP 提示：在 Fake-IP 模式下，按域名置顶 Proxy 会分配假 IP（198.18.x.x），即使是国内域名也能正常进入内核走代理；但在 Redir-Host 模式下解析出大陆真 IP，或直接填写大陆纯 IP/CIDR 置顶 Proxy 时，防火墙旁路会优先直连（如需生效请关闭「绕过中国大陆 IP」）。"
 

@@ -538,7 +538,7 @@ return view.extend({
 			return chordRpc.callServiceAction(action).then(function(res) {
 				res = res || {};
 				if (res.ok === false || res.error)
-					notify('error', _('Service action failed: ') + errorText(res, action));
+					notify('error', _('Service action failed') + ': ' + errorText(res, action));
 				else
 					notify('info', _('Service settings applied: ') + action);
 				return self.refreshStatus();
@@ -581,13 +581,13 @@ return view.extend({
 		return chordRpc.callServiceAction(action).then(function(res) {
 			res = res || {};
 			if (res.ok === false || res.error) {
-				notify('error', _('Service action failed: ') + errorText(res, action));
+				notify('error', _('Service action failed') + ': ' + errorText(res, action));
 			} else {
-				notify('info', _('Service action completed: ') + action);
+				notify('info', _('Service action completed') + ': ' + action);
 			}
 			return self.refreshStatus();
 		}, function(err) {
-			notify('error', _('Service action failed: ') + (err && err.message ? err.message : ''));
+			notify('error', _('Service action failed') + ': ' + (err && err.message ? err.message : ''));
 			return self.refreshStatus();
 		});
 	},
@@ -597,13 +597,13 @@ return view.extend({
 		return chordRpc.callInstallUi().then(function(res) {
 			res = res || {};
 			if (res.ok === false || res.error) {
-				notify('error', _('Download / update Zashboard failed: ') + errorText(res, ''));
+				notify('error', _('Download / update Zashboard failed') + ': ' + errorText(res, ''));
 			} else {
 				notify('info', _('Zashboard downloaded to /etc/chord/ui'));
 			}
 			return self.refreshStatus();
 		}, function(err) {
-			notify('error', _('Download / update Zashboard failed: ') + (err && err.message ? err.message : ''));
+			notify('error', _('Download / update Zashboard failed') + ': ' + (err && err.message ? err.message : ''));
 			return self.refreshStatus();
 		});
 	},
@@ -614,18 +614,18 @@ return view.extend({
 		return chordRpc.callCheckCoreUpdate('').then(function(res) {
 			res = res || {};
 			if (res.ok === false || res.error) {
-				notify('error', _('Failed to check Concord update: ') + errorText(res, ''), { id: 'core-update' });
+				notify('error', _('Failed to check Concord update') + ': ' + errorText(res, ''), { id: 'core-update' });
 			} else {
 				self.coreUpdateInfo = res;
 				self.updateStatus(self.statusData || {});
 				if (res.update_available) {
-					notify('info', _('New Concord release available: ') + (res.latest_tag || '') + ' (' + (res.asset_name || '') + ')', { id: 'core-update' });
+					notify('info', _('New Concord release available') + ': ' + (res.latest_tag || '') + ' (' + (res.asset_name || '') + ')', { id: 'core-update' });
 				} else {
-					notify('info', _('Concord core is already up to date: ') + (res.latest_tag || res.current_version || ''), { id: 'core-update' });
+					notify('info', _('Concord core is already up to date') + ': ' + (res.latest_tag || res.current_version || ''), { id: 'core-update' });
 				}
 			}
 		}, function(err) {
-			notify('error', _('Failed to check Concord update: ') + (err && err.message ? err.message : ''), { id: 'core-update' });
+			notify('error', _('Failed to check Concord update') + ': ' + (err && err.message ? err.message : ''), { id: 'core-update' });
 		}).then(function() {
 			if (btn) btn.disabled = false;
 		});
@@ -659,14 +659,14 @@ return view.extend({
 						chordRpc.callUpdateCore(customUrl, '').then(function(res) {
 							res = res || {};
 							if (res.ok === false || res.error) {
-								notify('error', _('Concord core update failed: ') + errorText(res, ''), { id: 'core-update' });
+								notify('error', _('Concord core update failed') + ': ' + errorText(res, ''), { id: 'core-update' });
 							} else {
 								self.coreUpdateInfo = null;
-								notify('info', _('Concord core updated to ') + (res.new_version || res.latest_tag || _('latest version')), { id: 'core-update' });
+								notify('info', _('Concord core updated to') + ' ' + (res.new_version || res.latest_tag || _('latest version')), { id: 'core-update' });
 							}
 							return self.refreshStatus();
 						}, function(err) {
-							notify('error', _('Concord core update failed: ') + (err && err.message ? err.message : ''), { id: 'core-update' });
+							notify('error', _('Concord core update failed') + ': ' + (err && err.message ? err.message : ''), { id: 'core-update' });
 							return self.refreshStatus();
 						}).then(function() {
 							if (btn) btn.disabled = false;

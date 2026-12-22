@@ -170,10 +170,10 @@ msgid "Flush Interval (seconds)"
 msgstr "刷新间隔（秒）"
 
 msgid "Flush Now"
-msgstr "立即刷新"
+msgstr "立即刷盘"
 
 msgid "Flush requested"
-msgstr "已请求刷新"
+msgstr "已请求刷盘"
 
 msgid "Friday"
 msgstr "星期五"
@@ -234,6 +234,9 @@ msgstr "隔离模式"
 
 msgid "Key"
 msgstr "键"
+
+msgid "Aggregation Entry"
+msgstr "聚合条目"
 
 msgid "Last Audit"
 msgstr "上次审计"

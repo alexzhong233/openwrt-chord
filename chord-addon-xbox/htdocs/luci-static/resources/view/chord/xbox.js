@@ -1629,17 +1629,38 @@ return view.extend({
 				var status = String(item.status || '');
 				var variant = status === 'ok' ? 'ok' : (status === 'blocked' ? 'block' : 'neutral');
 				var statusLabel = status === 'ok' ? _('ok') : (status === 'blocked' ? _('blocked') : status);
-				var answers = Array.isArray(item.answers) ? item.answers.join(', ') : String(item.answers == null ? '' : item.answers);
+				var ansList = Array.isArray(item.answers) ? item.answers.map(function(a) { return String(a == null ? '' : a).trim(); }).filter(Boolean) : [];
+				var ansFull = ansList.length ? ansList.join(', ') : String(item.answers == null ? '' : item.answers).trim();
+				var ansNode;
+				if (!ansFull) {
+					ansNode = E('span', { 'class': 'chord-muted' }, '-');
+				} else if (ansList.length > 1) {
+					var primaryAns = ansList.find(function(a) { return isIpv4(a) || a.indexOf(':') >= 0; }) || ansList[ansList.length - 1];
+					var summaryText = primaryAns + ' (+' + (ansList.length - 1) + ')';
+					var expanded = false;
+					ansNode = E('span', {
+						'title': ansFull,
+						'style': 'cursor:pointer;border-bottom:1px dotted rgba(128,128,128,0.55);',
+						'click': function(ev) {
+							expanded = !expanded;
+							ev.currentTarget.textContent = expanded ? ansFull : summaryText;
+							ev.currentTarget.style.whiteSpace = expanded ? 'normal' : 'nowrap';
+							ev.currentTarget.style.wordBreak = expanded ? 'break-all' : 'normal';
+						}
+					}, summaryText);
+				} else {
+					ansNode = E('span', { 'title': ansFull }, ansFull);
+				}
 				var latency = Number(item.latency_us);
 				var latText = isFinite(latency) && latency >= 0 ? (latency / 1000).toFixed(1) + ' ' + _('ms') : '-';
 				var clientText = item.client_name ? (String(item.client_name) + ' (' + String(item.client_ip || '') + ')') : String(item.client_ip || '-');
 				return E('tr', {}, [
 					E('td', { 'style': 'white-space:nowrap;' }, formatTime(item.ts)),
-					E('td', { 'style': 'white-space:nowrap;' }, clientText),
-					E('td', { 'style': 'font-family:monospace;word-break:break-all;' }, String(item.domain || '-')),
-					E('td', {}, String(item.qtype || '-')),
-					E('td', {}, statusLabel ? chordUi.badge(statusLabel, variant) : '-'),
-					E('td', { 'style': 'font-family:monospace;font-size:85%;word-break:break-all;' }, answers || '-'),
+					E('td', { 'style': 'max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': clientText }, clientText),
+					E('td', { 'style': 'font-family:monospace;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': String(item.domain || '-') }, String(item.domain || '-')),
+					E('td', { 'style': 'white-space:nowrap;' }, String(item.qtype || '-')),
+					E('td', { 'style': 'white-space:nowrap;' }, statusLabel ? chordUi.badge(statusLabel, variant) : '-'),
+					E('td', { 'style': 'font-family:monospace;font-size:85%;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, ansNode),
 					E('td', { 'style': 'white-space:nowrap;' }, latText)
 				]);
 			});

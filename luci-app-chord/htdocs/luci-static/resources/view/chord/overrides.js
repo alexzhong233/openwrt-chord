@@ -824,7 +824,7 @@ return view.extend({
 
 	buildStatusCell: function(row) {
 		if (row.action !== 'proxy')
-			return E('span', { 'style': 'opacity: 0.7;' }, _('N/A'));
+			return E('span', { 'style': 'opacity: 0.7;' }, '—');
 
 		if (this.groupsData.error)
 			return E('span', { 'style': 'color: #b45309;' }, _('Policy group list unavailable; cannot verify target group'));
@@ -1159,8 +1159,8 @@ return view.extend({
 		}
 
 		var metaChildren = [
-			E('span', {}, _('Default proxy group: ') + (st.default_group || _('Not determined'))),
-			E('span', {}, _('Auto-detected ISP DNS: ') +
+			E('span', {}, _('Default proxy group') + ': ' + (st.default_group || _('Not determined'))),
+			E('span', {}, _('Auto-detected ISP DNS') + ': ' +
 				(st.isp_dns.length ? st.isp_dns.join(', ') : _('None')))
 		];
 
@@ -1206,7 +1206,7 @@ return view.extend({
 		});
 
 		this.previewMetaBox.appendChild(E('div', { 'style': 'font-size: 90%; opacity: 0.78; margin-bottom: 6px;' },
-			_('Matching rules: ') + filtered.length + ' / ' + st.rows.length));
+			_('Matching rules') + ': ' + filtered.length + ' / ' + st.rows.length));
 
 		var pageSize = st.pageSize || 25;
 		var pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -1255,7 +1255,7 @@ return view.extend({
 		this.previewTableWrap.appendChild(E('table', { 'class': 'table chord-compact-table' }, [
 			E('thead', {}, E('tr', {}, [
 				E('th', {}, _('#')),
-				E('th', {}, _('Source')),
+				E('th', {}, _('Rule Source')),
 				E('th', {}, _('Rule Type')),
 				E('th', {}, _('Pattern')),
 				E('th', {}, _('Target'))
@@ -1336,7 +1336,7 @@ return view.extend({
 			'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0;'
 		}, [
 			chordUI.badge(this.groups.length + ' ' + _('Policy Groups'), 'neutral'),
-			chordUI.badge(_('Fallback Group: ') + (this.matchTarget || _('Not detected')),
+			chordUI.badge(_('Fallback Group') + ': ' + (this.matchTarget || _('Not detected')),
 				this.matchTarget ? 'ok' : 'warning')
 		]));
 

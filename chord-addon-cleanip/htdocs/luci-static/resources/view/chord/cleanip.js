@@ -1125,7 +1125,7 @@ return view.extend({
 
 		node.appendChild(E('table', { 'class': 'table cbi-section-table' }, [
 			E('thead', {}, E('tr', {}, [
-				E('th', {}, _('Key')),
+				E('th', {}, _('Aggregation Entry')),
 				E('th', {}, _('Count'))
 			])),
 			E('tbody', {}, tbody)
