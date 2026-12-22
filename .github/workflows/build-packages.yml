@@ -327,16 +327,11 @@ jobs:
           HELPER_ABS="$(realpath "prebuilt-helper/chord-helper-${RUST_TARGET}")"
           CLEANIP_ABS="$(realpath "prebuilt-helper/chord-cleanip-${RUST_TARGET}")"
           cd "$SDK_ROOT"
-          # Disable SDK ALL/ALL_KMODS BEFORE `make defconfig` so Kconfig respects
-          # the explicit `n` choices instead of re-enabling ~1000 =m kmods later.
-          sed -i -E \
-            -e 's/^CONFIG_(ALL|ALL_KMODS|ALL_NONSHARED)=y$/# CONFIG_\1 is not set/' \
-            -e 's/^(CONFIG_PACKAGE_kmod-.*)=m$/# \1 is not set/' \
-            .config 2>/dev/null || true
-          printf '%s\n' \
-            '# CONFIG_ALL is not set' \
-            '# CONFIG_ALL_KMODS is not set' \
-            '# CONFIG_ALL_NONSHARED is not set' >> .config
+          # None of our 6 packages build C code or kernel modules; removing the
+          # SDK's bundled package/kernel/linux prevents OpenWrt from repackaging
+          # 1,000+ unrelated kmod-*.{ipk,apk} files (5x on 25.12) while keeping
+          # all `kmod-*` runtime Depends metadata intact in our output packages.
+          rm -rf "$SDK_ROOT/package/kernel/linux"
           for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord luci-i18n-chord-zh-cn chord-addon-xbox luci-i18n-chord-xbox-zh-cn chord-addon-cleanip luci-i18n-chord-cleanip-zh-cn; do
             echo "CONFIG_PACKAGE_${pkg}=y" >> .config
           done
@@ -344,10 +339,7 @@ jobs:
             echo "CONFIG_USE_APK=y" >> .config
           fi
           make defconfig
-          echo "Selected kmods after defconfig: $(grep -c '^CONFIG_PACKAGE_kmod-.*=[ym]$' .config || true)"
 
-          # Compile all 6 packages in a single make invocation so shared prereqs
-          # (like package/kernel/linux on 25.12) execute at most once instead of 5x.
           make -j"$(nproc)" \
             package/chord/compile \
             package/chord-tsnet/compile \
