@@ -354,6 +354,7 @@ impl AuditConfig {
                     ("netflix", "https://www.netflix.com/"),
                     ("disney", "https://www.disneyplus.com/"),
                     ("youtube", "https://www.youtube.com/"),
+                    ("tiktok", "https://www.tiktok.com/"),
                 ],
             ),
             telegram,

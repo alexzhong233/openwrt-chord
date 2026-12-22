@@ -693,14 +693,10 @@ return view.extend({
 		this.updateModeFields();
 
 		var autoActionBar = E('div', {
-			'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;margin-bottom:14px;border:1px solid rgba(46,160,67,0.38);background:rgba(46,160,67,0.08);border-radius:10px;'
+			'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px;margin-bottom:14px;border:1px solid rgba(46,160,67,0.38);background:rgba(46,160,67,0.08);border-radius:10px;'
 		}, [
-			E('div', { 'style': 'min-width:220px;flex:1 1 320px;' }, [
-				E('div', { 'style': 'font-weight:600;font-size:105%;margin-bottom:2px;' },
-					_('One-Click CDN Auto-Selection')),
-				E('div', { 'class': 'cbi-value-description', 'style': 'margin:0;' },
-					_('Toggle platforms below, then click the button to benchmark and fill the fastest primary/backup IPs. Click "Save & Apply" at the bottom when ready to activate.'))
-			]),
+			E('div', { 'style': 'font-weight:600;font-size:105%;' },
+				_('One-Click CDN Auto-Selection')),
 			this.autoSelectBtn
 		]);
 

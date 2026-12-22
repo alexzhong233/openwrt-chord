@@ -161,6 +161,8 @@ function serviceLabel(key) {
 		return _('Disney+');
 	if (k === 'youtube')
 		return _('YouTube');
+	if (k === 'tiktok')
+		return _('TikTok');
 	return trim(key);
 }
 
@@ -790,7 +792,7 @@ return view.extend({
 					E('th', { 'style': 'min-width:210px;' }, _('Exit IP & Region')),
 					E('th', { 'style': 'white-space:nowrap;' }, _('IP Type')),
 					E('th', { 'style': 'white-space:nowrap;' }, _('Grade')),
-					E('th', { 'style': 'min-width:275px;white-space:nowrap;' }, _('AI / Streaming')),
+					E('th', { 'style': 'min-width:315px;white-space:nowrap;' }, _('AI / Streaming')),
 					E('th', { 'style': 'white-space:nowrap;' }, _('Latency')),
 					E('th', { 'style': 'white-space:nowrap;' }, _('Stability'))
 				])),
@@ -884,7 +886,7 @@ return view.extend({
 			E('span', { 'class': 'chord-muted' }, ' ' + _('Score') + ' ' + String(score))
 		]);
 
-		var probeCell = E('td', { 'style': 'min-width:275px;vertical-align:middle;' }, this.buildProbeCell(node));
+		var probeCell = E('td', { 'style': 'min-width:315px;vertical-align:middle;' }, this.buildProbeCell(node));
 
 		var latency = node.online && node.latency_ms != null
 			? fmtNumber(node.latency_ms) + ' ' + _('ms')
