@@ -94,7 +94,8 @@ flowchart TB
 | `chord` | 核心整合包 | UCI 配置 `/etc/config/chord`、服务脚本 `/etc/init.d/chord`、nftables 转发与 bypass 规则、`chord-helper` 二进制（YAML 编译器、DNS Tap 与采集 API）、`/tmp/chord` 运行时目录编排、`concord` 生命周期管理 |
 | `chord-tsnet` | Tailnet 用户态接入 | 基于 `tsnet` 的 Tailscale 接入能力，无需内核 `tun` 设备，可与 Chord 代理/分流策略协同工作 |
 | `chord-ui-zashboard` | 预打包前端资源 | 将 Zashboard 静态资源安装到 `/usr/share/chord/ui`，断网或纯内网环境也可直接使用面板；同时支持在 LuCI 中按需更新到 `/etc/chord/ui` |
-| `luci-app-chord` | 管理界面与后端 | LuCI 菜单/视图/ACL 与 `rpcd` 后端 `luci.chord`：服务控制、Profile 管理、订阅更新、覆写注入、DNS 预览、实时日志、统计、设备列表、UI 与广告规则更新 |
+| `luci-app-chord` | 管理界面与后端 | LuCI 菜单/视图/ACL（标准英文源 `msgid`）与 `rpcd` 后端 `luci.chord`：服务控制、Profile 管理、订阅更新、覆写注入、DNS 预览、实时日志、统计、设备列表、UI 与广告规则更新 |
+| `luci-i18n-chord-zh-cn` | 简体中文语言包 | 由 `po/zh_Hans/chord.po` 编译生成的 `/usr/lib/lua/luci/i18n/chord.zh-cn.lmo`，与 `luci-app-chord` 配合实现中/英双语自动切换 |
 
 主要持久化路径：
 
@@ -122,7 +123,7 @@ GitHub Releases 按 OpenWrt 版本与包格式提供矩阵产物：
 | 24.10 | `.ipk` | `opkg` |
 | 25.12 | `.apk` | `apk` |
 
-请下载与设备架构匹配的 `chord`、`chord-tsnet`、`chord-ui-zashboard`、`luci-app-chord` 安装包。Release 同时附带 `SHA256SUMS` 用于完整性校验。
+请下载与设备架构匹配的 `chord`、`chord-tsnet`、`chord-ui-zashboard`、`luci-app-chord` 及（按需）`luci-i18n-chord-zh-cn` 安装包。Release 同时附带 `SHA256SUMS` 用于完整性校验。
 
 ### 2. 安装
 
@@ -147,7 +148,7 @@ uci commit chord
 /etc/init.d/chord restart
 ```
 
-默认配置中 `dns.access_mode='dnat'`、`adblock.enabled='1'`，核心监听 `redir:7891`、`tproxy:7892` 与 `mixed:7890`，运行时目录位于 `/tmp/chord`。
+默认配置中 `dns.access_mode='dnat'`、`adblock.enabled='1'`，核心监听 `redir:7891`、`tproxy:7892` 与 `mixed:7890`，运行时目录位于 `/tmp/chord`。透明代理入站接口默认仅代理 `lan`（`br-lan`）；如需同时代理 WireGuard 等其他入站接口，可在 LuCI 的「代理」页或 `chord.proxy.lan_inbound_interface` 中显式添加对应接口（如 `lan`、`wg0`）。
 
 ### 4. 导入配置
 
@@ -260,19 +261,20 @@ stat -c '%s' chord-helper/target/x86_64-unknown-linux-musl/release/chord-helper
 
 发布配置已启用体积优化、LTO、单代码单元、strip 与 `panic = "abort"`。CI 会校验产物为静态链接且体积严格小于 3 MB（3145728 字节），超出即失败。
 
-### 使用 OpenWrt SDK 编译四个包
+### 使用 OpenWrt SDK 编译五个包
 
-将四个包目录复制到 SDK 的 `package/` 下，准备配置并逐个编译：
+将包目录与 `tools/` 复制到 SDK 根目录（`luci-app-chord` 同时产出 `luci-app-chord` 与 `luci-i18n-chord-zh-cn`），准备配置并逐个编译：
 
 ```sh
 # 在 OpenWrt SDK 根目录执行；$SDK 为 SDK 路径环境变量
 cp -a chord chord-tsnet chord-ui-zashboard luci-app-chord "$SDK/package/"
+cp -a tools "$SDK/"
 
 cd "$SDK"
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 
-for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord; do
+for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord luci-i18n-chord-zh-cn; do
   echo "CONFIG_PACKAGE_${pkg}=y" >> .config
 done
 # OpenWrt 25.12 使用 apk 包管理器
@@ -323,7 +325,7 @@ concord run -d /tmp/chord/home -c /tmp/chord/run/config.yaml
 - `build-packages.yml`
   - 触发：`push` 到 `main` / `master`、版本标签 `v*`、Pull Request 以及手动触发。
   - `build-helper`：分别交叉编译 `aarch64-unknown-linux-musl` 与 `x86_64-unknown-linux-musl` 静态二进制，校验静态链接与体积 `< 3 MB`。
-  - `build-packages`：自动解析 OpenWrt 22.03、24.10、25.12 的最新 x86/64 SDK，注入 `chord-helper`，编译 `chord`、`chord-tsnet`、`chord-ui-zashboard`、`luci-app-chord`，校验 `.ipk`（22.03/24.10）或 `.apk`（25.12）产物齐全。
+  - `build-packages`：自动解析 OpenWrt 22.03、24.10、25.12 的 SDK（覆盖 `x86/64` 与 `arm64`），注入 `chord-helper`，编译 `chord`、`chord-tsnet`、`chord-ui-zashboard`、`luci-app-chord` 与 `luci-i18n-chord-zh-cn`，校验 `.ipk`（22.03/24.10）或 `.apk`（25.12）产物齐全。
   - `release`：推送 `v*` 标签时汇总全部构建产物与 `SHA256SUMS`，自动发布 GitHub Release。
 - `sync-upstream.yml`
   - 定时（每日）或手动检查 `concord-net/concord` 与 `Zephyruso/zashboard` 的最新 Release。
