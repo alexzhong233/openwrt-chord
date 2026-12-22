@@ -7,7 +7,7 @@ use crate::store::atomic_write;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as JsonValue};
 use serde_yaml::{Mapping as YamlMapping, Value as YamlValue};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::net::{IpAddr, TcpStream};
@@ -466,10 +466,84 @@ fn resolve_existing_path(raw: &str, runtime_config: &str) -> Option<PathBuf> {
     None
 }
 
-fn yaml_mapping_from_text(text: &str) -> Option<YamlMapping> {
+fn yaml_proxies_from_text(text: &str) -> Option<Vec<YamlValue>> {
     match serde_yaml::from_str::<YamlValue>(text).ok()? {
-        YamlValue::Mapping(m) => Some(m),
+        YamlValue::Mapping(m) => m
+            .get(YamlValue::String("proxies".into()))
+            .or_else(|| m.get(YamlValue::String("payload".into())))
+            .and_then(|v| v.as_sequence())
+            .cloned(),
+        YamlValue::Sequence(seq) => Some(seq),
         _ => None,
+    }
+}
+
+fn collect_proxy_items(
+    items: &[YamlValue],
+    default_provider: &str,
+    override_cfg: Option<&YamlMapping>,
+    definitions: &mut HashMap<String, YamlValue>,
+    nodes: &mut Vec<NodeDef>,
+) {
+    let prefix = override_cfg
+        .and_then(|o| o.get(YamlValue::String("additional-prefix".into())))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let suffix = override_cfg
+        .and_then(|o| o.get(YamlValue::String("additional-suffix".into())))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let ov_udp = override_cfg
+        .and_then(|o| o.get(YamlValue::String("udp".into())))
+        .and_then(|v| v.as_bool());
+    let ov_skip_cert = override_cfg
+        .and_then(|o| o.get(YamlValue::String("skip-cert-verify".into())))
+        .and_then(|v| v.as_bool());
+
+    for item in items {
+        if let YamlValue::Mapping(m) = item {
+            let raw_name = m
+                .get(YamlValue::String("name".into()))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if raw_name.is_empty() {
+                continue;
+            }
+            let name = if prefix.is_empty() && suffix.is_empty() {
+                raw_name.to_string()
+            } else {
+                format!("{prefix}{raw_name}{suffix}")
+            };
+            let kind = m
+                .get(YamlValue::String("type".into()))
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown")
+                .trim()
+                .to_string();
+            let mut normalized = m.clone();
+            normalized.insert(
+                YamlValue::String("name".into()),
+                YamlValue::String(name.clone()),
+            );
+            if let Some(udp) = ov_udp {
+                normalized.insert(YamlValue::String("udp".into()), YamlValue::Bool(udp));
+            }
+            if let Some(scv) = ov_skip_cert {
+                normalized.insert(
+                    YamlValue::String("skip-cert-verify".into()),
+                    YamlValue::Bool(scv),
+                );
+            }
+            definitions
+                .entry(name.clone())
+                .or_insert_with(|| YamlValue::Mapping(normalized));
+            nodes.push(NodeDef {
+                name,
+                kind,
+                provider: default_provider.to_string(),
+            });
+        }
     }
 }
 
@@ -481,33 +555,7 @@ fn collect_yaml_proxies(
     nodes: &mut Vec<NodeDef>,
 ) {
     if let Some(YamlValue::Sequence(items)) = root.get(YamlValue::String("proxies".into())) {
-        for item in items {
-            if let YamlValue::Mapping(m) = item {
-                let name = m
-                    .get(YamlValue::String("name".into()))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                if name.is_empty() {
-                    continue;
-                }
-                let kind = m
-                    .get(YamlValue::String("type".into()))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("unknown")
-                    .trim()
-                    .to_string();
-                definitions
-                    .entry(name.clone())
-                    .or_insert_with(|| YamlValue::Mapping(m.clone()));
-                nodes.push(NodeDef {
-                    name,
-                    kind,
-                    provider: default_provider.to_string(),
-                });
-            }
-        }
+        collect_proxy_items(items, default_provider, None, definitions, nodes);
     }
 }
 
@@ -533,19 +581,15 @@ fn collect_from_yaml(
             }
             let before = nodes.len();
             if let YamlValue::Mapping(pm) = provider_val {
-                let inline = YamlMapping::from_iter([(
-                    YamlValue::String("proxies".into()),
-                    pm.get(YamlValue::String("proxies".into()))
-                        .cloned()
-                        .unwrap_or(YamlValue::Null),
-                )]);
-                collect_yaml_proxies(
-                    &inline,
-                    runtime_config,
-                    &provider,
-                    &mut definitions,
-                    &mut nodes,
-                );
+                let override_cfg = pm
+                    .get(YamlValue::String("override".into()))
+                    .and_then(|v| v.as_mapping());
+                if let Some(YamlValue::Sequence(items)) = pm
+                    .get(YamlValue::String("proxies".into()))
+                    .or_else(|| pm.get(YamlValue::String("payload".into())))
+                {
+                    collect_proxy_items(items, &provider, override_cfg, &mut definitions, &mut nodes);
+                }
                 if nodes.len() == before {
                     let raw_path = pm
                         .get(YamlValue::String("path".into()))
@@ -555,13 +599,19 @@ fn collect_from_yaml(
                                 .and_then(|v| v.as_str())
                         })
                         .unwrap_or("");
-                    if let Some(path) = resolve_existing_path(raw_path, runtime_config) {
+                    let resolved = resolve_existing_path(raw_path, runtime_config).or_else(|| {
+                        resolve_existing_path(
+                            &format!("./proxy_provider/{provider}.yaml"),
+                            runtime_config,
+                        )
+                    });
+                    if let Some(path) = resolved {
                         if let Ok(text) = fs::read_to_string(&path) {
-                            if let Some(ym) = yaml_mapping_from_text(&text) {
-                                collect_yaml_proxies(
-                                    &ym,
-                                    runtime_config,
+                            if let Some(items) = yaml_proxies_from_text(&text) {
+                                collect_proxy_items(
+                                    &items,
                                     &provider,
+                                    override_cfg,
                                     &mut definitions,
                                     &mut nodes,
                                 );
@@ -727,51 +777,18 @@ fn runtime_home_dir(runtime_config: &str) -> PathBuf {
     PathBuf::from("/tmp/chord/home")
 }
 
-fn rewrite_provider_paths(
-    root: &mut YamlMapping,
-    key: &str,
-    runtime_config: &str,
-) -> Option<PathBuf> {
-    let section_key = YamlValue::String(key.into());
-    let mut source_home = None;
-    if let Some(YamlValue::Mapping(providers)) = root.get_mut(&section_key) {
-        for (_, value) in providers.iter_mut() {
-            if let YamlValue::Mapping(provider) = value {
-                for field in ["path", "file"] {
-                    let fkey = YamlValue::String(field.into());
-                    if let Some(YamlValue::String(raw)) = provider.get(&fkey) {
-                        if let Some(resolved) = resolve_existing_path(raw, runtime_config) {
-                            if let Some(parent) = resolved.parent() {
-                                source_home = Some(parent.to_path_buf());
-                            }
-                            provider.insert(
-                                fkey,
-                                YamlValue::String(resolved.to_string_lossy().to_string()),
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-    source_home
-}
-
 fn build_isolated_yaml(
     runtime: &YamlValue,
     nodes: &[NodeDef],
+    definitions: &HashMap<String, YamlValue>,
     base_port: u16,
     ctrl_port: u16,
     runtime_config: &str,
-) -> Result<String, String> {
+) -> Result<(String, HashMap<String, u16>), String> {
     let mut root = match runtime {
         YamlValue::Mapping(m) => m.clone(),
         _ => return Err("runtime config is not a YAML mapping".into()),
     };
-    let end_port = (base_port as u32) + (nodes.len() as u32);
-    if end_port > 65535 {
-        return Err("insufficient ephemeral ports for isolated listeners".into());
-    }
     for key in [
         "port",
         "socks-port",
@@ -793,11 +810,67 @@ fn build_isolated_yaml(
         "routing-mark",
         "tunnels",
         "listeners",
+        "proxy-providers",
+        "proxy-groups",
+        "rule-providers",
+        "rules",
+        "hosts",
     ] {
         root.remove(YamlValue::String(key.into()));
     }
-    let _ = rewrite_provider_paths(&mut root, "proxy-providers", runtime_config);
-    let _ = rewrite_provider_paths(&mut root, "rule-providers", runtime_config);
+    let _ = runtime_config;
+
+    // Flatten all resolved proxy definitions (including inline payload & prefixed
+    // proxy-provider nodes) into top-level `proxies:` so concord validates every
+    // listener target directly without loading remote providers or rule-sets.
+    let mut flattened_proxies: Vec<YamlValue> = Vec::new();
+    let mut seen_proxies: HashSet<String> = HashSet::new();
+    let mut push_proxy = |name: &str, def: &YamlValue| {
+        if seen_proxies.insert(name.to_string()) {
+            flattened_proxies.push(def.clone());
+        }
+    };
+    if let Some(YamlValue::Sequence(existing)) = root.get(YamlValue::String("proxies".into())) {
+        for item in existing {
+            if let Some(name) = item
+                .as_mapping()
+                .and_then(|m| m.get(YamlValue::String("name".into())))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                push_proxy(name, item);
+            }
+        }
+    }
+    let mut def_keys: Vec<&String> = definitions.keys().collect();
+    def_keys.sort();
+    for key in def_keys {
+        if let Some(def) = definitions.get(key) {
+            push_proxy(key, def);
+        }
+    }
+
+    // Only create listeners for nodes that actually exist in flattened `proxies:`.
+    let eligible_nodes: Vec<&NodeDef> = nodes
+        .iter()
+        .filter(|n| seen_proxies.contains(&n.name))
+        .collect();
+    if eligible_nodes.is_empty() {
+        return Err("no proxy definitions available for isolated listeners".into());
+    }
+    let end_port = (base_port as u32) + (eligible_nodes.len() as u32);
+    if end_port > 65535 {
+        return Err("insufficient ephemeral ports for isolated listeners".into());
+    }
+    root.insert(
+        YamlValue::String("proxies".into()),
+        YamlValue::Sequence(flattened_proxies),
+    );
+    root.insert(
+        YamlValue::String("rules".into()),
+        YamlValue::Sequence(vec![YamlValue::String("MATCH,DIRECT".into())]),
+    );
 
     let insert_str = |map: &mut YamlMapping, key: &str, value: &str| {
         map.insert(
@@ -840,24 +913,28 @@ fn build_isolated_yaml(
         YamlValue::Mapping(profile),
     );
 
-    let mut listeners = Vec::with_capacity(nodes.len());
-    for (idx, node) in nodes.iter().enumerate() {
+    let mut listeners = Vec::with_capacity(eligible_nodes.len());
+    let mut ports = HashMap::with_capacity(eligible_nodes.len());
+    for (idx, node) in eligible_nodes.iter().enumerate() {
+        let port = base_port + idx as u16;
         let mut listener = YamlMapping::new();
         insert_str(&mut listener, "name", &format!("cleanip-{idx}"));
         insert_str(&mut listener, "type", "mixed");
         listener.insert(
             YamlValue::String("port".into()),
-            YamlValue::Number(serde_yaml::Number::from(base_port as u64 + idx as u64)),
+            YamlValue::Number(serde_yaml::Number::from(port as u64)),
         );
         insert_str(&mut listener, "listen", "127.0.0.1");
         insert_str(&mut listener, "proxy", &node.name);
         listeners.push(YamlValue::Mapping(listener));
+        ports.insert(node.name.clone(), port);
     }
     root.insert(
         YamlValue::String("listeners".into()),
         YamlValue::Sequence(listeners),
     );
-    serde_yaml::to_string(&YamlValue::Mapping(root)).map_err(|e| e.to_string())
+    let yaml = serde_yaml::to_string(&YamlValue::Mapping(root)).map_err(|e| e.to_string())?;
+    Ok((yaml, ports))
 }
 
 struct IsolatedGuard {
@@ -922,15 +999,17 @@ fn prepare_isolated_home(home: &Path, source_home: &Path) -> Result<(), String> 
 fn start_isolated(
     cfg: &AuditConfig,
     nodes: &[NodeDef],
+    definitions: &HashMap<String, YamlValue>,
     runtime: &YamlValue,
 ) -> Result<(IsolatedGuard, HashMap<String, u16>), String> {
     let bin = Path::new(&cfg.concord_bin);
     if !bin.is_file() {
         return Err(format!("concord binary not found at {}", cfg.concord_bin));
     }
-    let yaml = build_isolated_yaml(
+    let (yaml, ports) = build_isolated_yaml(
         runtime,
         nodes,
+        definitions,
         cfg.base_port,
         cfg.isolated_ctrl_port,
         &cfg.runtime_config,
@@ -946,7 +1025,8 @@ fn start_isolated(
     let log_path = tmp_root.join("isolated.log");
     let log_file = OpenOptions::new()
         .create(true)
-        .append(true)
+        .write(true)
+        .truncate(true)
         .open(&log_path)
         .map_err(|e| format!("unable to open isolated log: {e}"))?;
     let log_err = log_file
@@ -1025,10 +1105,6 @@ fn start_isolated(
             "isolated listener ports did not open: {}",
             truncate_chars(&tail, 200)
         ));
-    }
-    let mut ports = HashMap::new();
-    for (idx, node) in nodes.iter().enumerate() {
-        ports.insert(node.name.clone(), cfg.base_port + idx as u16);
     }
     Ok((guard, ports))
 }
@@ -1763,7 +1839,7 @@ pub fn run_audit(config_path: &str) -> Result<(), String> {
     }
 
     let (mode, mut results) = if let Some(runtime_val) = runtime.as_ref() {
-        match start_isolated(&cfg, &nodes, runtime_val) {
+        match start_isolated(&cfg, &nodes, &discovery.definitions, runtime_val) {
             Ok((mut guard, ports)) => {
                 log_line(format!(
                     "isolated concord ready on 127.0.0.1:{} with {} worker ports",
@@ -2033,14 +2109,18 @@ proxies:
                 provider: "default".into(),
             },
         ];
-        let out = build_isolated_yaml(
+        let (defs, _) = collect_from_yaml(Some(&runtime), "/tmp/chord/run/config.yaml");
+        let (out, ports) = build_isolated_yaml(
             &runtime,
             &nodes,
+            &defs,
             18100,
             19091,
             "/tmp/chord/run/config.yaml",
         )
         .unwrap();
+        assert_eq!(ports.get("Node A"), Some(&18100));
+        assert_eq!(ports.get("Node B"), Some(&18101));
         let parsed: YamlValue = serde_yaml::from_str(&out).unwrap();
         let map = parsed.as_mapping().unwrap();
         assert_eq!(
@@ -2048,6 +2128,10 @@ proxies:
             None
         );
         assert_eq!(map.get(YamlValue::String("dns".into())), None);
+        assert_eq!(
+            map.get(YamlValue::String("proxy-providers".into())),
+            None
+        );
         assert_eq!(
             map.get(YamlValue::String("external-controller".into()))
                 .and_then(|v| v.as_str()),
@@ -2069,6 +2153,67 @@ proxies:
                 .get("proxy")
                 .and_then(|v| v.as_str()),
             Some("Node B")
+        );
+    }
+
+    #[test]
+    fn collects_inline_payload_and_prefixed_providers_and_skips_missing_defs() {
+        let runtime: YamlValue = serde_yaml::from_str(
+            r#"
+proxy-providers:
+  zanzhz:
+    type: inline
+    payload:
+      - name: JP-1
+        type: socks5
+        server: 198.51.100.1
+        port: 1080
+    override:
+      additional-prefix: "[z] "
+      udp: true
+"#,
+        )
+        .unwrap();
+        let (defs, collected) = collect_from_yaml(Some(&runtime), "/tmp/chord/run/config.yaml");
+        assert_eq!(collected.len(), 1);
+        assert_eq!(collected[0].name, "[z] JP-1");
+        assert!(defs.contains_key("[z] JP-1"));
+        assert_eq!(
+            defs["[z] JP-1"]
+                .as_mapping()
+                .and_then(|m| m.get(YamlValue::String("udp".into())))
+                .and_then(|v| v.as_bool()),
+            Some(true)
+        );
+
+        let nodes = vec![
+            NodeDef {
+                name: "[z] JP-1".into(),
+                kind: "socks5".into(),
+                provider: "zanzhz".into(),
+            },
+            NodeDef {
+                name: "Missing Node".into(),
+                kind: "ss".into(),
+                provider: "unknown".into(),
+            },
+        ];
+        let (yaml, ports) =
+            build_isolated_yaml(&runtime, &nodes, &defs, 18100, 19091, "/tmp/chord/run/config.yaml")
+                .unwrap();
+        assert_eq!(ports.len(), 1);
+        assert_eq!(ports.get("[z] JP-1"), Some(&18100));
+        assert!(!ports.contains_key("Missing Node"));
+        let parsed: YamlValue = serde_yaml::from_str(&yaml).unwrap();
+        let listeners = parsed
+            .as_mapping()
+            .and_then(|m| m.get(YamlValue::String("listeners".into())))
+            .and_then(|v| v.as_sequence())
+            .unwrap();
+        assert_eq!(listeners.len(), 1);
+        assert_eq!(
+            listeners[0].get("proxy").and_then(|v| v.as_str()),
+            Some("[z] JP-1")
         );
     }
 
