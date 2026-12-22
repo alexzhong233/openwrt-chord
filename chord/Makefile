@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=chord
 PKG_VERSION:=0.1.1.3
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 # Derive the upstream release tag and asset version from PKG_VERSION so
 # sync-upstream.yml can bump PKG_VERSION without leaving a stale tag behind.
