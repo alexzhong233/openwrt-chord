@@ -223,10 +223,17 @@ detect_arch() {
 		return 0
 	fi
 	raw_arch=""
-	if [ "$PKG_MGR" = "apk" ]; then
-		raw_arch=$(apk --print-arch 2>/dev/null | head -n 1 || true)
-	elif [ "$PKG_MGR" = "opkg" ]; then
+	if [ -r /etc/openwrt_release ]; then
+		raw_arch=$(sed -n "s/^DISTRIB_ARCH=['\"]\?\([^'\"]*\)['\"]\?/\1/p" /etc/openwrt_release | head -n 1)
+	fi
+	if [ -z "$raw_arch" ] && [ "$PKG_MGR" = "apk" ] && [ -r /etc/apk/arch ]; then
+		raw_arch=$(awk 'NF { print $1; exit }' /etc/apk/arch 2>/dev/null || true)
+	fi
+	if [ -z "$raw_arch" ] && [ "$PKG_MGR" = "opkg" ]; then
 		raw_arch=$(opkg print-architecture 2>/dev/null | awk '$1 == "arch" && $2 != "all" && $2 != "noarch" { print $3, $2 }' | sort -rn | head -n 1 | awk '{ print $2 }')
+	fi
+	if [ -z "$raw_arch" ] && [ "$PKG_MGR" = "apk" ]; then
+		raw_arch=$(apk --print-arch 2>/dev/null | head -n 1 || true)
 	fi
 	[ -n "$raw_arch" ] || raw_arch=$(uname -m 2>/dev/null || true)
 
