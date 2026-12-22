@@ -194,17 +194,24 @@ function apply_github_mirror(url, mirror) {
 	let m = as_trim(mirror);
 	if (m == "")
 		return url;
+	let prefixes = ["https://github.com/", "https://raw.githubusercontent.com/"];
+	let matched = false;
+	for (let i = 0; i < length(prefixes); i++) {
+		let p = prefixes[i];
+		if (substr(url, 0, length(p)) == p) {
+			matched = true;
+			break;
+		}
+	}
+	if (!matched)
+		return url;
+	if (index(m, "{url}") >= 0)
+		return replace(m, "{url}", url);
 	while (length(m) > 0 && substr(m, length(m) - 1, 1) == "/")
 		m = substr(m, 0, length(m) - 1);
 	if (m == "")
 		return url;
-	let prefixes = ["https://github.com/", "https://raw.githubusercontent.com/"];
-	for (let i = 0; i < length(prefixes); i++) {
-		let p = prefixes[i];
-		if (substr(url, 0, length(p)) == p)
-			return m + "/" + url;
-	}
-	return url;
+	return m + "/" + url;
 }
 
 // Deterministic slug shared with chord-helper's config::safe_slug.

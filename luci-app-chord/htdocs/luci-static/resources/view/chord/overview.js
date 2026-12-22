@@ -544,8 +544,8 @@ return view.extend({
 		var self = this;
 		var state = this.globalState || {};
 		var mirror = trim(state.github_mirror);
-		if (mirror !== '' && !/^https?:\/\/[^\s]+$/i.test(mirror)) {
-			notify('warning', _('GitHub mirror must start with http:// or https://'));
+		if (mirror !== '' && !/^https:\/\/[^\s]+$/i.test(mirror)) {
+			notify('warning', _('GitHub mirror must start with https://'));
 			return Promise.resolve();
 		}
 		if (btn)

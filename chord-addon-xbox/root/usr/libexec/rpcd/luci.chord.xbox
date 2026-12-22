@@ -83,16 +83,39 @@ rpc_status() {
 	json_dump
 }
 
+xbox_has_auto_select_pending() {
+	local g ip
+	xbox_load_config
+	for g in $XBOX_PLATFORM_IDS; do
+		if [ "$(xbox_platform_enabled "$g")" = "1" ]; then
+			ip=$(xbox_platform_primary "$g")
+			if [ -z "$ip" ]; then
+				return 0
+			fi
+		fi
+	done
+	return 1
+}
+
 rpc_apply() {
-	local out rc ok=0
-	# Enabled platforms left without an IP are auto-selected on apply.
-	rpc_auto_select '{"group":"all"}' >/dev/null 2>&1 || true
+	local out rc ok=0 pending=0
 	out=$(/etc/init.d/chord-xbox restart 2>&1)
 	rc=$?
 	[ "$rc" -eq 0 ] && ok=1
 
+	# Avoid blocking synchronous ubus apply with multi-platform speed probing;
+	# run auto_select asynchronously in the background when enabled platforms have empty IPs.
+	if [ "$ok" -eq 1 ] && xbox_has_auto_select_pending; then
+		pending=1
+		(
+			rpc_auto_select '{"group":"all"}' >/dev/null 2>&1 || true
+			/etc/init.d/chord-xbox restart >/dev/null 2>&1 || true
+		) </dev/null >/dev/null 2>&1 &
+	fi
+
 	json_init
 	json_add_boolean ok "$ok"
+	json_add_boolean auto_select_pending "$pending"
 	json_add_string output "$out"
 	json_dump
 }
@@ -521,6 +544,8 @@ EOF
 			uci -q set "chord_xbox.main.$p_opt=$best1_ip"
 			if [ -n "$best2_ip" ]; then
 				uci -q set "chord_xbox.main.$b_opt=$best2_ip"
+			else
+				uci -q delete "chord_xbox.main.$b_opt" 2>/dev/null || true
 			fi
 			changed=1
 			json_add_boolean selected 1

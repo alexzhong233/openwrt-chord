@@ -132,6 +132,7 @@ struct NodeDef {
     provider: String,
 }
 
+#[derive(Default)]
 struct Discovery {
     nodes: Vec<NodeDef>,
     definitions: HashMap<String, YamlValue>,
@@ -1522,6 +1523,35 @@ fn write_pure_provider(
     )
 }
 
+fn sync_pure_provider_and_overlay(
+    cfg: &AuditConfig,
+    results: &[NodeResult],
+    discovery: &Discovery,
+) -> (bool, String, bool) {
+    if !cfg.update_pure_group {
+        let removed = remove_pure_overlay(cfg);
+        return (false, "disabled".to_string(), removed);
+    }
+    let (updated, message) = write_pure_provider(cfg, results, discovery);
+    let provider_exists = Path::new(&cfg.pure_provider_file).is_file();
+    let overlay_changed = if updated || provider_exists {
+        match write_pure_overlay(cfg) {
+            Ok(changed) => changed,
+            Err(e) => {
+                log_line(format!("failed to write pure overlay: {e}"));
+                false
+            }
+        }
+    } else {
+        log_line(format!(
+            "skipped pure overlay {}: provider file {} does not exist",
+            cfg.pure_overlay_file, cfg.pure_provider_file
+        ));
+        remove_pure_overlay(cfg)
+    };
+    (updated, message, overlay_changed)
+}
+
 fn markdown_escape(value: &str) -> String {
     value
         .replace('|', "\\|")
@@ -1795,20 +1825,8 @@ pub fn run_audit(config_path: &str) -> Result<(), String> {
         }
     }
 
-    let (pure_updated, pure_message, pure_overlay_changed) = if cfg.update_pure_group {
-        let (updated, message) = write_pure_provider(&cfg, &results, &discovery);
-        let overlay_changed = match write_pure_overlay(&cfg) {
-            Ok(changed) => changed,
-            Err(e) => {
-                log_line(format!("failed to write pure overlay: {e}"));
-                false
-            }
-        };
-        (updated, message, overlay_changed)
-    } else {
-        let removed = remove_pure_overlay(&cfg);
-        (false, "disabled".to_string(), removed)
-    };
+    let (pure_updated, pure_message, pure_overlay_changed) =
+        sync_pure_provider_and_overlay(&cfg, &results, &discovery);
     if (pure_updated || pure_overlay_changed) && cfg.reload_after_pure {
         reload_chord_after_pure();
     }
@@ -2148,6 +2166,26 @@ proxies:
         assert!(remove_pure_overlay(&cfg));
         assert!(!overlay.exists());
         assert!(!remove_pure_overlay(&cfg));
+
+        // Guard: when update_pure_group is true but provider file was not written / does not exist,
+        // sync_pure_provider_and_overlay must NOT create a dangling overlay (and removes any stale one).
+        let cfg_on = AuditConfig::from_root(&json!({
+            "audit": {
+                "update_pure_group": true,
+                "pure_provider_file": provider.to_string_lossy(),
+                "pure_overlay_file": overlay.to_string_lossy()
+            }
+        }))
+        .unwrap();
+        assert!(!provider.exists());
+        assert!(write_pure_overlay(&cfg_on).unwrap());
+        assert!(overlay.exists());
+        let (u, _, ov_changed) =
+            sync_pure_provider_and_overlay(&cfg_on, &[], &Discovery::default());
+        assert!(!u);
+        assert!(ov_changed);
+        assert!(!provider.exists());
+        assert!(!overlay.exists());
 
         let _ = fs::remove_dir_all(&dir);
     }

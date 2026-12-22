@@ -15,9 +15,9 @@ XBOX_IMPORTED_CANDIDATES=$XBOX_RUNTIME_DIR/candidates.tsv
 XBOX_DNSMASQ_CONF=$XBOX_RUNTIME_DIR/dnsmasq.conf
 XBOX_DNSMASQ_PID=$XBOX_RUNTIME_DIR/dnsmasq.pid
 XBOX_ACTIVE_FILE=$XBOX_RUNTIME_DIR/active
-XBOX_ONLINE_GH_PATH="concord-net/openwrt-chord/main/chord-addon-xbox/files/default-candidates.tsv"
+XBOX_ONLINE_GH_PATH="alexzhong233/openwrt-chord/main/chord-addon-xbox/files/default-candidates.tsv"
 XBOX_ONLINE_CANDIDATES_RAW="https://raw.githubusercontent.com/$XBOX_ONLINE_GH_PATH"
-XBOX_ONLINE_CANDIDATES_JSDELIVR="https://cdn.jsdelivr.net/gh/concord-net/openwrt-chord@main/chord-addon-xbox/files/default-candidates.tsv"
+XBOX_ONLINE_CANDIDATES_JSDELIVR="https://cdn.jsdelivr.net/gh/alexzhong233/openwrt-chord@main/chord-addon-xbox/files/default-candidates.tsv"
 xbox_tap_port=1053
 
 xbox_log() {
@@ -159,13 +159,13 @@ xbox_platform_backup() {
 
 xbox_platform_option_names() {
 	case "$1" in
-		xbox_main) printf '%s\n%s\n' main_ip main_ip2 ;;
-		xbox_legacy) printf '%s\n%s\n' legacy_ip legacy_ip2 ;;
+		xbox_main) printf '%s\n%s\n' main_ip main2_ip ;;
+		xbox_legacy) printf '%s\n%s\n' legacy_ip legacy2_ip ;;
 		ms_store) printf '%s\n%s\n' app_ip app2_ip ;;
-		playstation) printf '%s\n%s\n' ps_ip ps_ip2 ;;
-		nintendo) printf '%s\n%s\n' ns_ip ns_ip2 ;;
-		ea) printf '%s\n%s\n' ea_ip ea_ip2 ;;
-		battlenet) printf '%s\n%s\n' battle_ip battle_ip2 ;;
+		playstation) printf '%s\n%s\n' ps_ip ps2_ip ;;
+		nintendo) printf '%s\n%s\n' ns_ip ns2_ip ;;
+		ea) printf '%s\n%s\n' ea_ip ea2_ip ;;
+		battlenet) printf '%s\n%s\n' battle_ip battle2_ip ;;
 	esac
 }
 

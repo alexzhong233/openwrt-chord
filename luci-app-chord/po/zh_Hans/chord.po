@@ -1717,8 +1717,8 @@ msgstr "拉取上限"
 msgid "Follow routing rules (respect_rules)"
 msgstr "跟随路由规则（respect-rules）"
 
-msgid "GitHub mirror must start with http:// or https://"
-msgstr "GitHub 镜像地址必须以 http:// 或 https:// 开头"
+msgid "GitHub mirror must start with https://"
+msgstr "GitHub 镜像地址必须以 https:// 开头"
 
 msgid "GitHub mirror saved."
 msgstr "GitHub 镜像站已保存。"

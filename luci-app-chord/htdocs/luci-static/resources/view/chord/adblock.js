@@ -915,6 +915,10 @@ return view.extend({
 
 		uci.remove('chord', row.section);
 		return uci.save().then(function() {
+			return (typeof uci.apply === 'function')
+				? uci.apply()
+				: (ui.changes && typeof ui.changes.apply === 'function' ? ui.changes.apply(true) : Promise.resolve());
+		}).then(function() {
 			self.reloadManualRows();
 			return callServiceAction('reload').then(function(raw) {
 				var res = unwrapResult(raw);
@@ -1234,6 +1238,10 @@ return view.extend({
 		btn.textContent = _('Updating...');
 
 		this.saveSettings().then(function() {
+			return (typeof uci.apply === 'function')
+				? uci.apply()
+				: (ui.changes && typeof ui.changes.apply === 'function' ? ui.changes.apply(true) : Promise.resolve());
+		}).then(function() {
 			return callUpdateAdblock();
 		}).then(function(raw) {
 			var res = unwrapResult(raw);
