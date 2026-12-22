@@ -742,6 +742,16 @@ return view.extend({
 			var backup = (entry && entry.backup_ip) || trim(self.data[group.slots[1].key]);
 			var ipText = !enabled ? '-' : (isIpv4(ip) ? ip : _('Auto-Fastest'));
 			var backupText = !enabled ? '-' : (isIpv4(backup) ? backup : _('Auto-Fastest'));
+			var speedKbps = (entry && entry.ip === ip) ? Number(entry.speed_kbps || 0) : 0;
+			var latMs = (entry && entry.ip === ip) ? Number(entry.latency_ms || 0) : 0;
+			var benchParts = [];
+			if (enabled && isIpv4(ip)) {
+				if (isFinite(speedKbps) && speedKbps > 0)
+					benchParts.push(formatSpeed(speedKbps));
+				if (isFinite(latMs) && latMs > 0)
+					benchParts.push(String(Math.round(latMs)) + ' ' + _('ms'));
+			}
+			var benchText = !enabled ? '-' : (benchParts.length ? benchParts.join(' · ') : _('Not tested'));
 
 			var toggle = buildCheckbox(enabled, function(checked) {
 				self.setPlatformEnabled(group, checked);
@@ -763,6 +773,10 @@ return view.extend({
 				E('div', { 'style': 'margin:5px 0;' }, [
 					E('span', { 'class': 'chord-muted' }, _('Backup IP') + ': '),
 					E('span', { 'style': 'font-family:monospace;word-break:break-all;' }, backupText)
+				]),
+				E('div', { 'style': 'margin:5px 0;' }, [
+					E('span', { 'class': 'chord-muted' }, _('Avg Speed') + ': '),
+					E('span', { 'style': 'font-family:monospace;font-weight:600;' }, benchText)
 				]),
 				E('div', {
 					'style': 'display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;'

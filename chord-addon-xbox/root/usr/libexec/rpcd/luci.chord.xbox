@@ -7,6 +7,36 @@
 . /usr/share/libubox/jshn.sh
 . /usr/share/chord-xbox/common.sh
 
+XBOX_SPEED_CACHE="$XBOX_RUNTIME_DIR/speed-cache.tsv"
+
+xbox_cache_speed() {
+	local grp="$1" ip="$2" spd="${3:-0}" lat="${4:-0}"
+	local now tmp
+	[ -n "$grp" ] && [ -n "$ip" ] || return 0
+	mkdir -p "$XBOX_RUNTIME_DIR" 2>/dev/null || true
+	now=$(date +%s 2>/dev/null || printf '0')
+	tmp="${XBOX_SPEED_CACHE}.tmp.$$"
+	{
+		if [ -r "$XBOX_SPEED_CACHE" ]; then
+			awk -F '\t' -v g="$grp" -v ip="$ip" 'NF >= 4 && !($1 == g && $2 == ip)' "$XBOX_SPEED_CACHE"
+		fi
+		printf '%s\t%s\t%s\t%s\t%s\n' "$grp" "$ip" "$spd" "$lat" "$now"
+	} > "$tmp" 2>/dev/null && mv -f "$tmp" "$XBOX_SPEED_CACHE" 2>/dev/null || rm -f "$tmp"
+}
+
+xbox_lookup_speed() {
+	local grp="$1" ip="$2"
+	[ -n "$grp" ] && [ -n "$ip" ] && [ -r "$XBOX_SPEED_CACHE" ] || return 1
+	awk -F '\t' -v g="$grp" -v ip="$ip" '
+		NF >= 4 && $1 == g && $2 == ip {
+			printf "%d %d %d\n", $3 + 0, $4 + 0, ($5 + 0)
+			found = 1
+			exit
+		}
+		END { if (!found) exit 1 }
+	' "$XBOX_SPEED_CACHE"
+}
+
 xbox_chord_running() {
 	pidof concord >/dev/null 2>&1
 }
@@ -16,6 +46,7 @@ rpc_status() {
 	local count=0 clients_count=0
 	local override_active=0 nft_active=0 running=0
 	local pid enabled active ip backup mode name
+	local cached c_spd c_lat c_ts
 
 	xbox_load_config
 	mkdir -p "$XBOX_RUNTIME_DIR" 2>/dev/null || true
@@ -69,6 +100,17 @@ rpc_status() {
 				mode=auto
 			fi
 		fi
+		c_spd=0
+		c_lat=0
+		c_ts=0
+		if [ -n "$ip" ]; then
+			cached=$(xbox_lookup_speed "$pid" "$ip" 2>/dev/null || true)
+			if [ -n "$cached" ]; then
+				read c_spd c_lat c_ts <<EOF
+$cached
+EOF
+			fi
+		fi
 		json_add_object
 		json_add_string id "$pid"
 		json_add_string name "$name"
@@ -77,6 +119,9 @@ rpc_status() {
 		json_add_string ip "$ip"
 		json_add_string backup_ip "$backup"
 		json_add_string mode "$mode"
+		json_add_int speed_kbps "${c_spd:-0}"
+		json_add_int latency_ms "${c_lat:-0}"
+		json_add_int measured_at "${c_ts:-0}"
 		json_close_object
 	done
 	json_close_array
@@ -396,7 +441,10 @@ rpc_test_cdn() {
 		[ -n "$p" ] && xbox_is_platform "$p" || p=''
 		xbox_measure_target "$ip" "$h" "$p"
 		oknum=0
-		[ "$RES_OK" = "true" ] && oknum=1
+		if [ "$RES_OK" = "true" ]; then
+			oknum=1
+			[ -n "$p" ] && xbox_cache_speed "$p" "$ip" "${RES_SPEED:-0}" "${RES_LAT:-0}"
+		fi
 		json_add_object
 		json_add_string ip "$ip"
 		json_add_boolean ok "$oknum"
@@ -766,8 +814,10 @@ EOF
 		b_opt="$2"
 		if [ -n "$best1_ip" ]; then
 			uci -q set "chord_xbox.main.$p_opt=$best1_ip"
+			xbox_cache_speed "$g" "$best1_ip" "${best1_spd:-0}" "${best1_lat:-0}"
 			if [ -n "$best2_ip" ]; then
 				uci -q set "chord_xbox.main.$b_opt=$best2_ip"
+				xbox_cache_speed "$g" "$best2_ip" "${best2_spd:-0}" "${best2_lat:-0}"
 			else
 				uci -q delete "chord_xbox.main.$b_opt" 2>/dev/null || true
 			fi
