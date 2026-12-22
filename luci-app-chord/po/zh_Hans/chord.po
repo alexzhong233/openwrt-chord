@@ -2517,3 +2517,6 @@ msgstr "置顶覆写在 Fake-IP 与 Redir-Host 模式下均生效。Allow 豁免
 
 msgid "Top overrides inspired by PassWall. Overrides work in both Fake-IP and Redir-Host modes. Rules are injected at the top of the config during compile, ahead of built-in rules. Allow exempts the domain from DNS-level Adblock (including .mrs presets) and lets it follow normal routing; this list is shared with Adblock's manual list, so you do not need to configure it twice. Direct forces a real IP and sends traffic direct. Proxy forces a fake IP and routes traffic through the proxy ahead of geosite_cn. Block returns a real IP so the DNS reject policy blocks the domain."
 msgstr "灵感来自 PassWall 的置顶覆写（Fake-IP 与 Redir-Host 模式均生效），编译时注入到配置最顶部、优先于内置规则。Allow 豁免 DNS 层去广告（含 .mrs 预设）并走正常路由，与广告页手动清单共用；Direct 强制真 IP 直连；Proxy 强制走代理并排在 geosite_cn 之前；Block 落入 DNS 拒绝策略直接拦截。"
+
+msgid "Configure userspace tailnet access via optional chord-tsnet (supports MagicDNS, accepting remote subnet routes, using remote exit nodes, dialer proxy, and loopback inbound ports; does not advertise local subnet routes or act as an exit node—use standalone tailscale for that)."
+msgstr "通过可选包 chord-tsnet 配置用户态 Tailnet 接入（支持访问 MagicDNS、接收对端子网路由、使用对端出口节点、前置代理与回环入站端口放行；不支持本机对外广播子网路由或作为出口节点，该需求请使用系统独立 tailscale）。"

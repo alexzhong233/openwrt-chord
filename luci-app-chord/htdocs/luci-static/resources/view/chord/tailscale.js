@@ -329,9 +329,9 @@ function normalizeStatus(raw) {
 			persistenceMode = 'ephemeral';
 		else if (stateSaved === true)
 			persistenceMode = 'saved';
+		else if (state === 'disabled' || state === 'missing_lib' || state === 'needs_login' || loggedIn === false)
+			persistenceMode = 'not_logged_in';
 		else if (stateSaved === false)
-			persistenceMode = (loggedIn === false || state === 'needs_login') ? 'not_logged_in' : 'ephemeral';
-		else if (state === 'needs_login' || loggedIn === false)
 			persistenceMode = 'not_logged_in';
 		else if (loggedIn === true || state === 'running' || state === 'starting' || state === 'needs_approval')
 			persistenceMode = 'saved';
@@ -692,7 +692,7 @@ return view.extend({
 		var groups = Array.isArray(data.groups) ? data.groups : normalizeGroups(data.groups);
 
 		var m = new form.Map('chord', _('Tailscale Userspace Access'),
-			_('Configure tailnet access through chord-tsnet, including authentication, exit node, dialer proxy, and inbound ports.'));
+			_('Configure userspace tailnet access via optional chord-tsnet (supports MagicDNS, accepting remote subnet routes, using remote exit nodes, dialer proxy, and loopback inbound ports; does not advertise local subnet routes or act as an exit node—use standalone tailscale for that).'));
 
 		var s = m.section(form.NamedSection, 'tailscale', 'tailscale', _('Tailscale Settings'));
 		s.addremove = false;
