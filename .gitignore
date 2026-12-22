@@ -1,4 +1,4 @@
-/chord-helper/target/
+**/target/
 *.ipk
 *.apk
 *.tar.gz
@@ -6,5 +6,3 @@
 *.bak
 .DS_Store
 Thumbs.db
-
-chord-cleanip/target/

@@ -187,16 +187,16 @@ xbox_default_test_jobs() {
 }
 
 rpc_test_cdn() {
-	local input="$1" host='' targets='' jobs='' t job ip h out first=1
+	local input="$1" host='' targets='' jobs='' job ip h
+	local ttype='' i v raw_t oknum
 
 	if [ -n "$input" ]; then
 		json_init
 		json_load "$input" 2>/dev/null || true
 		json_get_var host host 2>/dev/null || true
-		local ttype=''
 		json_get_type ttype targets 2>/dev/null || true
 		if [ "$ttype" = 'array' ] && json_select targets 2>/dev/null; then
-			local i=1 v
+			i=1
 			while [ "$i" -le 64 ]; do
 				v=''
 				json_get_var v "$i" 2>/dev/null || break
@@ -205,7 +205,7 @@ rpc_test_cdn() {
 			done
 			json_select .. 2>/dev/null || true
 		elif [ "$ttype" = 'string' ]; then
-			local raw_t=''
+			raw_t=''
 			json_get_var raw_t targets 2>/dev/null || true
 			targets=$(printf '%s' "$raw_t" | tr ',' ' ')
 		fi
@@ -223,19 +223,27 @@ rpc_test_cdn() {
 		jobs=$(xbox_default_test_jobs)
 	fi
 
-	out='{"ok":true,"items":['
+	json_init
+	json_add_boolean ok 1
+	json_add_array items
 	for job in $jobs; do
 		ip="${job%%|*}"
 		h="${job#*|}"
 		xbox_is_ipv4 "$ip" || continue
 		xbox_is_domain "$h" || h='assets2.xboxlive.cn'
 		xbox_measure_target "$ip" "$h"
-		[ "$first" -eq 1 ] || out="$out,"
-		first=0
-		out="$out{\"ip\":\"$ip\",\"ok\":$RES_OK,\"latency_ms\":$RES_LAT,\"speed_kbps\":$RES_SPEED,\"http_code\":$RES_CODE}"
+		oknum=0
+		[ "$RES_OK" = "true" ] && oknum=1
+		json_add_object
+		json_add_string ip "$ip"
+		json_add_boolean ok "$oknum"
+		json_add_int latency_ms "$RES_LAT"
+		json_add_int speed_kbps "$RES_SPEED"
+		json_add_int http_code "$RES_CODE"
+		json_close_object
 	done
-	out="$out]}"
-	printf '%s\n' "$out"
+	json_close_array
+	json_dump
 }
 
 xbox_read_github_mirror() {
@@ -663,7 +671,11 @@ rpc_logs() {
 	fi
 
 	if [ -z "$raw" ]; then
-		printf '{"items":[],"latest_id":0}\n'
+		json_init
+		json_add_array items
+		json_close_array
+		json_add_int latest_id 0
+		json_dump
 		return 0
 	fi
 

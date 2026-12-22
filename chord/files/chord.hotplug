@@ -1,0 +1,69 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+#
+# Hotplug hook for Chord: refresh firewall rules when an interface comes up
+# while chord is running, covering late-starting bypass cgroups and configured
+# LAN inbound interfaces.
+
+case "${ACTION:-}" in
+	ifup|ifupdate|ifadd|add|renew) ;;
+	*) exit 0 ;;
+esac
+
+pidof concord >/dev/null 2>&1 || pidof chord-helper >/dev/null 2>&1 || exit 0
+
+FW_UC=/usr/lib/chord/firewall.uc
+[ -f "$FW_UC" ] || exit 0
+command -v ucode >/dev/null 2>&1 || exit 0
+
+run_dir="$(uci -q get chord.global.run_dir 2>/dev/null)"
+[ -n "$run_dir" ] || run_dir=/tmp/chord/run
+
+trigger=0
+
+# Late-starting bypass cgroups may now be present.
+if [ -s "$run_dir/missing-cgroups" ]; then
+	trigger=1
+fi
+
+if [ "$trigger" = "0" ]; then
+	iface="${INTERFACE:-}"
+	device="${DEVICE:-}"
+
+	# Explicitly configured lan_inbound_interface entries (logical network
+	# names or device names, including resolved network.<name>.device).
+	for name in $(uci -q get chord.proxy.lan_inbound_interface 2>/dev/null); do
+		[ -n "$name" ] || continue
+		if [ "$name" = "$iface" ] || [ "$name" = "$device" ]; then
+			trigger=1
+			break
+		fi
+		for dev in $(uci -q get "network.$name.device" 2>/dev/null) \
+			$(uci -q get "network.$name.ifname" 2>/dev/null); do
+			if [ -n "$dev" ] && { [ "$dev" = "$device" ] || [ "$dev" = "$iface" ]; }; then
+				trigger=1
+				break
+			fi
+		done
+		[ "$trigger" = "1" ] && break
+	done
+
+	# Default lan network when no explicit inbound interfaces are configured.
+	if [ "$trigger" = "0" ] && [ -z "$(uci -q get chord.proxy.lan_inbound_interface 2>/dev/null)" ]; then
+		if [ "$iface" = "lan" ]; then
+			trigger=1
+		else
+			for dev in $(uci -q get network.lan.device 2>/dev/null) \
+				$(uci -q get network.lan.ifname 2>/dev/null); do
+				if [ -n "$dev" ] && [ "$dev" = "$device" ]; then
+					trigger=1
+					break
+				fi
+			done
+		fi
+	fi
+fi
+
+[ "$trigger" = "1" ] || exit 0
+ucode "$FW_UC" reload "$run_dir" >/dev/null 2>&1 || true
+exit 0

@@ -5,6 +5,9 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+/// Hard cap on a single HTTP response body, to prevent OOM on routers.
+pub const MAX_HTTP_BODY_BYTES: usize = 8 * 1024 * 1024;
+
 #[derive(Debug, Clone)]
 pub struct Url {
     pub scheme: String,
@@ -183,23 +186,49 @@ enum ChunkState {
     Size,
     Data(usize),
     DataCrlf,
+    Trailers,
     Done,
 }
 
 struct ChunkedDecoder {
     buf: Vec<u8>,
     state: ChunkState,
+    max_body: usize,
+    decoded_total: usize,
 }
 
 impl ChunkedDecoder {
     fn new() -> Self {
+        Self::with_limit(MAX_HTTP_BODY_BYTES)
+    }
+
+    fn with_limit(max_body: usize) -> Self {
         Self {
             buf: Vec::new(),
             state: ChunkState::Size,
+            max_body,
+            decoded_total: 0,
         }
     }
 
-    fn feed(&mut self, input: &[u8]) -> Vec<u8> {
+    fn is_done(&self) -> bool {
+        self.state == ChunkState::Done
+    }
+
+    /// Called at EOF: a chunked body is only complete after the terminating
+    /// zero-size chunk and its trailing CRLF.
+    fn finish(&self) -> Result<(), String> {
+        if self.state == ChunkState::Done {
+            Ok(())
+        } else {
+            Err("incomplete chunked response: EOF before terminating chunk".into())
+        }
+    }
+
+    fn feed(&mut self, input: &[u8]) -> Result<Vec<u8>, String> {
+        if self.state == ChunkState::Done {
+            return Ok(Vec::new());
+        }
         self.buf.extend_from_slice(input);
         let mut out = Vec::new();
         loop {
@@ -215,29 +244,42 @@ impl ChunkedDecoder {
                     };
                     let line = String::from_utf8_lossy(&self.buf[..pos]);
                     let size_text = line.split(';').next().unwrap_or("").trim();
-                    let size = match usize::from_str_radix(size_text, 16) {
-                        Ok(n) => n,
-                        Err(_) => {
-                            self.state = ChunkState::Done;
-                            self.buf.clear();
-                            break;
-                        }
-                    };
+                    if size_text.is_empty()
+                        || !size_text.bytes().all(|b| b.is_ascii_hexdigit())
+                    {
+                        return Err(format!(
+                            "invalid chunk size '{size_text}' in chunked response"
+                        ));
+                    }
+                    let size = usize::from_str_radix(size_text, 16)
+                        .map_err(|_| format!("chunk size overflow '{size_text}' in chunked response"))?;
                     self.buf.drain(..pos + 2);
                     if size == 0 {
-                        self.state = ChunkState::Done;
-                        self.buf.clear();
-                        break;
+                        self.state = ChunkState::Trailers;
+                    } else {
+                        if size > self.max_body.saturating_sub(self.decoded_total) {
+                            return Err(format!(
+                                "HTTP response body exceeds limit of {} bytes",
+                                self.max_body
+                            ));
+                        }
+                        self.state = ChunkState::Data(size);
                     }
-                    self.state = ChunkState::Data(size);
                 }
                 ChunkState::Data(remaining) => {
                     if self.buf.is_empty() {
                         break;
                     }
                     let take = remaining.min(self.buf.len());
+                    if self.decoded_total.saturating_add(take) > self.max_body {
+                        return Err(format!(
+                            "HTTP response body exceeds limit of {} bytes",
+                            self.max_body
+                        ));
+                    }
                     out.extend_from_slice(&self.buf[..take]);
                     self.buf.drain(..take);
+                    self.decoded_total += take;
                     if take == remaining {
                         self.state = ChunkState::DataCrlf;
                     } else {
@@ -248,24 +290,147 @@ impl ChunkedDecoder {
                     if self.buf.is_empty() {
                         break;
                     }
+                    if self.buf.len() == 1 && self.buf[0] == b'\r' {
+                        break;
+                    }
                     if self.buf.starts_with(b"\r\n") {
                         self.buf.drain(..2);
-                    } else if self.buf[0] == b'\n' {
-                        self.buf.drain(..1);
+                        self.state = ChunkState::Size;
                     } else {
-                        // Tolerate a missing CRLF; continue with the next size.
+                        return Err(
+                            "malformed chunked response: missing CRLF after chunk data".into()
+                        );
                     }
-                    self.state = ChunkState::Size;
+                }
+                ChunkState::Trailers => {
+                    let pos = match self.buf.windows(2).position(|w| w == b"\r\n") {
+                        Some(p) => p,
+                        None => break,
+                    };
+                    self.buf.drain(..pos + 2);
+                    if pos == 0 {
+                        self.buf.clear();
+                        self.state = ChunkState::Done;
+                        break;
+                    }
                 }
             }
         }
-        out
+        Ok(out)
     }
 }
 
+#[derive(Debug)]
 pub struct HttpResponse {
     pub status: u16,
     pub body: String,
+}
+
+/// Reads the complete HTTP response body after headers, enforcing
+/// `max_body` and strict Content-Length / chunked framing.
+fn read_body_from_stream(
+    stream: &mut TcpStream,
+    head: &ResponseHead,
+    initial: Vec<u8>,
+    max_body: usize,
+) -> Result<Vec<u8>, String> {
+    let chunked = header_is_chunked(&head.headers);
+    let content_length = match header_value(&head.headers, "content-length") {
+        Some(v) => {
+            let n = v
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| format!("invalid Content-Length header '{v}'"))?;
+            if n > max_body as u64 {
+                return Err(format!(
+                    "HTTP response body exceeds limit of {max_body} bytes (Content-Length {n})"
+                ));
+            }
+            Some(n as usize)
+        }
+        None => None,
+    };
+    let mut tmp = [0u8; 4096];
+
+    if chunked {
+        let mut decoder = ChunkedDecoder::with_limit(max_body);
+        let mut decoded = Vec::new();
+        let mut raw = initial;
+        loop {
+            if !raw.is_empty() {
+                decoded.extend_from_slice(&decoder.feed(&raw)?);
+                raw.clear();
+                if decoded.len() > max_body {
+                    return Err(format!(
+                        "HTTP response body exceeds limit of {max_body} bytes"
+                    ));
+                }
+                if decoder.is_done() {
+                    return Ok(decoded);
+                }
+            }
+            match stream.read(&mut tmp) {
+                Ok(0) => {
+                    decoder.finish()?;
+                    return Ok(decoded);
+                }
+                Ok(n) => raw.extend_from_slice(&tmp[..n]),
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(format!("response read failed: {e}")),
+            }
+        }
+    }
+
+    if let Some(len) = content_length {
+        let mut body = Vec::with_capacity(len);
+        let take = len.min(initial.len());
+        body.extend_from_slice(&initial[..take]);
+        if body.len() >= len {
+            return Ok(body);
+        }
+        loop {
+            match stream.read(&mut tmp) {
+                Ok(0) => {
+                    return Err(format!(
+                        "truncated HTTP response: expected {len} bytes, got {}",
+                        body.len()
+                    ));
+                }
+                Ok(n) => {
+                    let need = len - body.len();
+                    let take = need.min(n);
+                    body.extend_from_slice(&tmp[..take]);
+                    if body.len() >= len {
+                        return Ok(body);
+                    }
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(format!("response read failed: {e}")),
+            }
+        }
+    }
+
+    if initial.len() > max_body {
+        return Err(format!(
+            "HTTP response body exceeds limit of {max_body} bytes"
+        ));
+    }
+    let mut body = initial;
+    loop {
+        match stream.read(&mut tmp) {
+            Ok(0) => return Ok(body),
+            Ok(n) => {
+                if body.len().saturating_add(n) > max_body {
+                    return Err(format!(
+                        "HTTP response body exceeds limit of {max_body} bytes"
+                    ));
+                }
+                body.extend_from_slice(&tmp[..n]);
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("response read failed: {e}")),
+        }
+    }
 }
 
 fn request_http(
@@ -273,6 +438,22 @@ fn request_http(
     path_override: Option<&str>,
     timeout: Duration,
     bearer: Option<&str>,
+) -> Result<HttpResponse, String> {
+    request_http_with_limit(
+        url,
+        path_override,
+        timeout,
+        bearer,
+        MAX_HTTP_BODY_BYTES,
+    )
+}
+
+fn request_http_with_limit(
+    url: &Url,
+    path_override: Option<&str>,
+    timeout: Duration,
+    bearer: Option<&str>,
+    max_body: usize,
 ) -> Result<HttpResponse, String> {
     if url.scheme != "http" {
         return Err(format!(
@@ -314,54 +495,8 @@ fn request_http(
         }
     };
 
-    let chunked = header_is_chunked(&head.headers);
-    let content_length = header_value(&head.headers, "content-length")
-        .and_then(|v| v.trim().parse::<usize>().ok());
-    let mut raw = buf[head.body_start..].to_vec();
-    let mut decoder = ChunkedDecoder::new();
-    let mut decoded = Vec::new();
-    let mut eof = false;
-    loop {
-        if chunked {
-            if !raw.is_empty() {
-                decoded.extend_from_slice(&decoder.feed(&raw));
-                raw.clear();
-            }
-            if decoder.state == ChunkState::Done {
-                break;
-            }
-        } else if let Some(len) = content_length {
-            if raw.len() >= len {
-                raw.truncate(len);
-                break;
-            }
-        }
-        if eof {
-            break;
-        }
-        match stream.read(&mut tmp) {
-            Ok(0) => {
-                eof = true;
-                if !chunked && content_length.is_none() {
-                    decoded.extend_from_slice(&raw);
-                    raw.clear();
-                } else if !chunked {
-                    decoded.extend_from_slice(&raw);
-                    raw.clear();
-                }
-            }
-            Ok(n) => raw.extend_from_slice(&tmp[..n]),
-            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            Err(e) => return Err(format!("response read failed: {e}")),
-        }
-    }
-    if !chunked {
-        if content_length.is_some() && decoded.is_empty() {
-            decoded = raw;
-        } else if decoded.is_empty() {
-            decoded = raw;
-        }
-    }
+    let initial = buf[head.body_start..].to_vec();
+    let decoded = read_body_from_stream(&mut stream, &head, initial, max_body)?;
     Ok(HttpResponse {
         status: head.status,
         body: String::from_utf8_lossy(&decoded).to_string(),
@@ -496,12 +631,12 @@ where
         }
         if !raw.is_empty() {
             if chunked {
-                let decoded = decoder.feed(&raw);
+                let decoded = decoder.feed(&raw)?;
                 raw.clear();
                 if !decoded.is_empty() {
                     emit_lines(&mut pending, &decoded, &mut on_line);
                 }
-                if decoder.state == ChunkState::Done {
+                if decoder.is_done() {
                     return Ok(());
                 }
             } else {
@@ -511,6 +646,9 @@ where
         }
         match stream.read(&mut tmp) {
             Ok(0) => {
+                if chunked {
+                    decoder.finish()?;
+                }
                 if !pending.is_empty() {
                     let text = String::from_utf8_lossy(&pending).to_string();
                     let text = text.trim_end_matches(|c| c == '\r' || c == '\n');
@@ -612,6 +750,15 @@ fn native_proxy_http_get(
     url: &str,
     timeout_sec: u64,
 ) -> Result<ProxyFetch, String> {
+    native_proxy_http_get_with_limit(proxy_port, url, timeout_sec, MAX_HTTP_BODY_BYTES)
+}
+
+fn native_proxy_http_get_with_limit(
+    proxy_port: u16,
+    url: &str,
+    timeout_sec: u64,
+    max_body: usize,
+) -> Result<ProxyFetch, String> {
     let parsed = parse_url(url)?;
     if parsed.scheme != "http" {
         return Err("HTTPS probe requires curl".into());
@@ -633,29 +780,25 @@ fn native_proxy_http_get(
     stream
         .write_all(req.as_bytes())
         .map_err(|e| format!("proxy write failed: {e}"))?;
-    let mut raw = Vec::new();
+
+    let mut buf = Vec::with_capacity(4096);
     let mut tmp = [0u8; 4096];
-    loop {
-        match stream.read(&mut tmp) {
-            Ok(0) => break,
-            Ok(n) => raw.extend_from_slice(&tmp[..n]),
-            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            Err(e) => {
-                if raw.is_empty() {
-                    return Err(format!("proxy read failed: {e}"));
-                }
-                break;
-            }
+    let head = loop {
+        if buf.len() > 256 * 1024 {
+            return Err("proxy response headers too large".into());
         }
-    }
-    let head = parse_head(&raw).ok_or_else(|| "invalid proxy response".to_string())?;
-    let chunked = header_is_chunked(&head.headers);
-    let body_bytes = if chunked {
-        let mut decoder = ChunkedDecoder::new();
-        decoder.feed(&raw[head.body_start..])
-    } else {
-        raw[head.body_start..].to_vec()
+        match stream.read(&mut tmp) {
+            Ok(0) => return Err("proxy closed connection before response headers".into()),
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("proxy read failed: {e}")),
+        }
+        if let Some(head) = parse_head(&buf) {
+            break head;
+        }
     };
+    let initial = buf[head.body_start..].to_vec();
+    let body_bytes = read_body_from_stream(&mut stream, &head, initial, max_body)?;
     Ok(ProxyFetch {
         body: String::from_utf8_lossy(&body_bytes).to_string(),
         status: Some(head.status),
@@ -711,10 +854,247 @@ mod tests {
     fn decodes_chunked_streams() {
         let mut dec = ChunkedDecoder::new();
         let mut out = Vec::new();
-        out.extend_from_slice(&dec.feed(b"5\r\nhello\r\n"));
-        out.extend_from_slice(&dec.feed(b"6\r\n world\r\n0\r\n\r\n"));
+        out.extend_from_slice(&dec.feed(b"5\r\nhello\r\n").unwrap());
+        out.extend_from_slice(&dec.feed(b"6\r\n world\r\n0\r\n\r\n").unwrap());
         assert_eq!(String::from_utf8(out).unwrap(), "hello world");
         assert_eq!(dec.state, ChunkState::Done);
+        assert!(dec.finish().is_ok());
+    }
+
+    #[test]
+    fn decodes_chunked_with_extensions_and_trailers() {
+        let mut dec = ChunkedDecoder::new();
+        let data = b"4;ext=1\r\nWiki\r\n5\r\npedia\r\n0\r\nX-Trailer: yes\r\n\r\n";
+        let out = dec.feed(data).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "Wikipedia");
+        assert!(dec.is_done());
+    }
+
+    #[test]
+    fn chunked_decoder_rejects_malformed_hex_size() {
+        let mut dec = ChunkedDecoder::new();
+        let err = dec.feed(b"zz\r\nhello\r\n").unwrap_err();
+        assert!(err.contains("invalid chunk size"), "{err}");
+
+        let mut dec = ChunkedDecoder::new();
+        let huge = "f".repeat(32);
+        let input = format!("{huge}\r\n");
+        let err = dec.feed(input.as_bytes()).unwrap_err();
+        assert!(
+            err.contains("overflow") || err.contains("exceeds limit"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn chunked_decoder_rejects_missing_crlf_after_data() {
+        let mut dec = ChunkedDecoder::new();
+        let err = dec.feed(b"5\r\nhelloXX").unwrap_err();
+        assert!(err.contains("missing CRLF"), "{err}");
+
+        // A lone LF is also corrupted, not tolerated.
+        let mut dec = ChunkedDecoder::new();
+        let err = dec.feed(b"5\r\nhello\n").unwrap_err();
+        assert!(err.contains("missing CRLF"), "{err}");
+    }
+
+    #[test]
+    fn chunked_decoder_rejects_premature_eof() {
+        let mut dec = ChunkedDecoder::new();
+        dec.feed(b"5\r\nhel").unwrap();
+        let err = dec.finish().unwrap_err();
+        assert!(err.contains("incomplete chunked response"), "{err}");
+
+        // Complete data chunk but no terminating zero chunk.
+        let mut dec = ChunkedDecoder::new();
+        dec.feed(b"5\r\nhello\r\n").unwrap();
+        assert!(dec.finish().is_err());
+
+        // Zero chunk seen but trailing CRLF missing.
+        let mut dec = ChunkedDecoder::new();
+        dec.feed(b"0\r\n").unwrap();
+        assert!(dec.finish().is_err());
+    }
+
+    #[test]
+    fn chunked_decoder_enforces_body_limit() {
+        let mut dec = ChunkedDecoder::with_limit(4);
+        let err = dec.feed(b"5\r\nhello\r\n").unwrap_err();
+        assert!(err.contains("exceeds limit"), "{err}");
+
+        let mut dec = ChunkedDecoder::with_limit(5);
+        let out = dec.feed(b"5\r\nhello\r\n0\r\n\r\n").unwrap();
+        assert_eq!(out, b"hello");
+
+        let mut dec = ChunkedDecoder::with_limit(5);
+        assert!(dec.feed(b"3\r\nabc\r\n3\r\ndef\r\n").is_err());
+    }
+
+    fn serve_once(response: Vec<u8>) -> u16 {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut conn, _)) = listener.accept() {
+                let mut req = [0u8; 1024];
+                let _ = conn.read(&mut req);
+                let _ = conn.write_all(&response);
+            }
+        });
+        port
+    }
+
+    fn make_response(headers: &str, body: &[u8]) -> Vec<u8> {
+        let mut out = format!("HTTP/1.1 200 OK\r\n{headers}\r\n").into_bytes();
+        out.extend_from_slice(body);
+        out
+    }
+
+    #[test]
+    fn request_http_honors_content_length_exact() {
+        let response = make_response("Content-Length: 5\r\nConnection: close\r\n", b"hello");
+        let port = serve_once(response);
+        let url = parse_url(&format!("http://127.0.0.1:{port}/")).unwrap();
+        let resp = request_http_with_limit(
+            &url,
+            None,
+            Duration::from_secs(2),
+            None,
+            MAX_HTTP_BODY_BYTES,
+        )
+        .unwrap();
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.body, "hello");
+    }
+
+    #[test]
+    fn request_http_rejects_truncated_content_length() {
+        let response = make_response("Content-Length: 10\r\nConnection: close\r\n", b"hello");
+        let port = serve_once(response);
+        let url = parse_url(&format!("http://127.0.0.1:{port}/")).unwrap();
+        let err = request_http_with_limit(
+            &url,
+            None,
+            Duration::from_secs(2),
+            None,
+            MAX_HTTP_BODY_BYTES,
+        )
+        .unwrap_err();
+        assert!(err.contains("truncated HTTP response"), "{err}");
+    }
+
+    #[test]
+    fn request_http_rejects_oversized_content_length_immediately() {
+        let response = make_response("Content-Length: 999999999\r\nConnection: close\r\n", b"");
+        let port = serve_once(response);
+        let url = parse_url(&format!("http://127.0.0.1:{port}/")).unwrap();
+        let err = request_http_with_limit(
+            &url,
+            None,
+            Duration::from_secs(2),
+            None,
+            1024,
+        )
+        .unwrap_err();
+        assert!(err.contains("exceeds limit"), "{err}");
+    }
+
+    #[test]
+    fn request_http_enforces_body_limit_without_content_length() {
+        let response = make_response("Connection: close\r\n", b"0123456789");
+        let port = serve_once(response);
+        let url = parse_url(&format!("http://127.0.0.1:{port}/")).unwrap();
+        let err = request_http_with_limit(
+            &url,
+            None,
+            Duration::from_secs(2),
+            None,
+            8,
+        )
+        .unwrap_err();
+        assert!(err.contains("exceeds limit"), "{err}");
+    }
+
+    #[test]
+    fn request_http_enforces_body_limit_on_chunked_body() {
+        let chunked = b"5\r\nhello\r\n5\r\nworld\r\n0\r\n\r\n";
+        let response = make_response("Transfer-Encoding: chunked\r\n", chunked);
+        let port = serve_once(response.clone());
+        let url = parse_url(&format!("http://127.0.0.1:{port}/")).unwrap();
+        let err = request_http_with_limit(&url, None, Duration::from_secs(2), None, 8)
+            .unwrap_err();
+        assert!(err.contains("exceeds limit"), "{err}");
+
+        let port = serve_once(response);
+        let url = parse_url(&format!("http://127.0.0.1:{port}/")).unwrap();
+        let resp = request_http_with_limit(&url, None, Duration::from_secs(2), None, 10).unwrap();
+        assert_eq!(resp.body, "helloworld");
+    }
+
+    #[test]
+    fn request_http_rejects_truncated_chunked_stream() {
+        let response = make_response("Transfer-Encoding: chunked\r\n", b"5\r\nhello\r\n");
+        let port = serve_once(response);
+        let url = parse_url(&format!("http://127.0.0.1:{port}/")).unwrap();
+        let err = request_http_with_limit(
+            &url,
+            None,
+            Duration::from_secs(2),
+            None,
+            MAX_HTTP_BODY_BYTES,
+        )
+        .unwrap_err();
+        assert!(err.contains("incomplete chunked response"), "{err}");
+    }
+
+    #[test]
+    fn native_proxy_http_get_honors_content_length_and_limits() {
+        // Exact Content-Length.
+        let response = make_response("Content-Length: 5\r\nConnection: close\r\n", b"hello");
+        let port = serve_once(response);
+        let res = native_proxy_http_get_with_limit(
+            port,
+            "http://example.test/",
+            2,
+            MAX_HTTP_BODY_BYTES,
+        )
+        .unwrap();
+        assert_eq!(res.status, Some(200));
+        assert_eq!(res.body, "hello");
+
+        // Oversized Content-Length rejected before body read.
+        let response = make_response("Content-Length: 100\r\nConnection: close\r\n", b"");
+        let port = serve_once(response);
+        let err = native_proxy_http_get_with_limit(port, "http://example.test/", 2, 10)
+            .unwrap_err();
+        assert!(err.contains("exceeds limit"), "{err}");
+
+        // Truncated Content-Length.
+        let response = make_response("Content-Length: 10\r\nConnection: close\r\n", b"hello");
+        let port = serve_once(response);
+        let err = native_proxy_http_get_with_limit(
+            port,
+            "http://example.test/",
+            2,
+            MAX_HTTP_BODY_BYTES,
+        )
+        .unwrap_err();
+        assert!(err.contains("truncated HTTP response"), "{err}");
+
+        // Chunked malformed hex rejected.
+        let response = make_response(
+            "Transfer-Encoding: chunked\r\nConnection: close\r\n",
+            b"zz\r\nboom\r\n",
+        );
+        let port = serve_once(response);
+        let err = native_proxy_http_get_with_limit(
+            port,
+            "http://example.test/",
+            2,
+            MAX_HTTP_BODY_BYTES,
+        )
+        .unwrap_err();
+        assert!(err.contains("invalid chunk size"), "{err}");
     }
 
     #[test]

@@ -24,8 +24,48 @@ env:
   HELPER_MAX_BYTES: '3145728'
 
 jobs:
+  lint-and-test:
+    name: Lint and test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            chord-helper -> target
+            chord-cleanip -> target
+
+      - name: Run Rust tests
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path chord-helper/Cargo.toml
+          cargo test --manifest-path chord-cleanip/Cargo.toml
+
+      - name: Check POSIX shell script syntax
+        run: |
+          set -euo pipefail
+          checked=0
+          while IFS= read -r file; do
+            [ -f "$file" ] || continue
+            head -n 1 "$file" | grep -qE '^#!/bin/sh([[:space:]]|$)' || continue
+            sh -n "$file"
+            echo "sh -n: $file OK"
+            checked=$((checked + 1))
+          done < <(git ls-files)
+          if [ "$checked" -eq 0 ]; then
+            echo "::error::No POSIX sh scripts found to check"
+            exit 1
+          fi
+
   build-helper:
     name: Build chord-helper (${{ matrix.target }})
+    needs: lint-and-test
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

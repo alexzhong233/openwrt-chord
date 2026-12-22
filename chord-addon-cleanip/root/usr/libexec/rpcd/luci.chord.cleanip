@@ -19,6 +19,10 @@ RESULTS=$RUN_DIR/results.json
 AGG_DIR=$RUN_DIR/agg
 SUMMARY=$AGG_DIR/summary.json
 MONITOR_PID=$RUN_DIR/monitor.pid
+AUDIT_LOCK=$RUN_DIR/audit.lock
+AUDIT_LOCK_DIR=$RUN_DIR/audit.lock.d
+AUDIT_LOCK_STALE=60
+AUDIT_LOCK_KIND=''
 
 REQUEST='{}'
 
@@ -158,11 +162,81 @@ method_status() {
 	json_dump
 }
 
+audit_lock_acquire() {
+	mkdir -p "$RUN_DIR" 2>/dev/null || true
+	AUDIT_LOCK_KIND=''
+	if command -v flock >/dev/null 2>&1; then
+		exec 9>"$AUDIT_LOCK" || return 1
+		if flock -n 9 2>/dev/null; then
+			AUDIT_LOCK_KIND=flock
+			return 0
+		fi
+		exec 9>&- 2>/dev/null || true
+		return 1
+	fi
+
+	local owner='' now=0 mtime=0 age=0 attempts=0
+	while [ "$attempts" -lt 2 ]; do
+		if mkdir "$AUDIT_LOCK_DIR" 2>/dev/null; then
+			printf '%s\n' "$$" > "$AUDIT_LOCK_DIR/pid"
+			AUDIT_LOCK_KIND=dir
+			return 0
+		fi
+		owner="$(strip_digits "$(cat "$AUDIT_LOCK_DIR/pid" 2>/dev/null)")"
+		now="$(date +%s 2>/dev/null || echo 0)"
+		mtime="$(stat -c %Y "$AUDIT_LOCK_DIR" 2>/dev/null || date -r "$AUDIT_LOCK_DIR" +%s 2>/dev/null || echo 0)"
+		case "$now" in ''|*[!0-9]*) now=0 ;; esac
+		case "$mtime" in ''|*[!0-9]*) mtime=0 ;; esac
+		if [ "$now" -gt 0 ] && [ "$mtime" -gt 0 ]; then
+			age=$((now - mtime))
+			[ "$age" -lt 0 ] && age=0
+		fi
+		if [ "$age" -lt "$AUDIT_LOCK_STALE" ]; then
+			if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+				return 1
+			fi
+			# No owner yet (creator may still be writing its PID).
+			[ -n "$owner" ] || return 1
+		fi
+		# Owning PID is dead or the lock dir is older than the stale limit.
+		rm -rf "$AUDIT_LOCK_DIR" 2>/dev/null || true
+		attempts=$((attempts + 1))
+	done
+	return 1
+}
+
+audit_lock_release() {
+	if [ "$AUDIT_LOCK_KIND" = "flock" ]; then
+		flock -u 9 2>/dev/null || true
+		exec 9>&- 2>/dev/null || true
+	elif [ "$AUDIT_LOCK_KIND" = "dir" ]; then
+		local owner=''
+		owner="$(strip_digits "$(cat "$AUDIT_LOCK_DIR/pid" 2>/dev/null)")"
+		if [ -z "$owner" ] || [ "$owner" = "$$" ]; then
+			rm -rf "$AUDIT_LOCK_DIR" 2>/dev/null || true
+		fi
+	fi
+	AUDIT_LOCK_KIND=''
+}
+
 method_run_audit() {
 	local pid
 
+	# Serialize the check + launch + AUDIT_PID update so concurrent callers
+	# cannot spawn duplicate audit processes or clobber the log/pidfile.
+	if ! audit_lock_acquire; then
+		pid="$(detect_pid audit "$AUDIT_PID" 2>/dev/null || true)"
+		json_init
+		json_add_boolean ok 1
+		json_add_boolean already_running 1
+		json_add_int pid "${pid:-0}"
+		json_dump
+		return 0
+	fi
+
 	pid="$(detect_pid audit "$AUDIT_PID" 2>/dev/null || true)"
 	if [ -n "$pid" ]; then
+		audit_lock_release
 		json_init
 		json_add_boolean ok 1
 		json_add_boolean already_running 1
@@ -171,22 +245,26 @@ method_run_audit() {
 		return 0
 	fi
 	if [ ! -x "$BIN" ]; then
+		audit_lock_release
 		emit_error "chord-cleanip binary is missing"
 		return 0
 	fi
 	if ! ensure_config; then
+		audit_lock_release
 		emit_error "unable to generate runtime config"
 		return 0
 	fi
 	mkdir -p "$RUN_DIR" "$RUN_DIR/agg"
 	: > "$AUDIT_LOG"
 	if command -v nohup >/dev/null 2>&1; then
-		nohup "$BIN" audit --config "$CONFIG_JSON" </dev/null >>"$AUDIT_LOG" 2>&1 &
+		# Close the lock fd in the child so it cannot keep the lock held.
+		nohup "$BIN" audit --config "$CONFIG_JSON" </dev/null >>"$AUDIT_LOG" 2>&1 9>&- &
 	else
-		"$BIN" audit --config "$CONFIG_JSON" </dev/null >>"$AUDIT_LOG" 2>&1 &
+		"$BIN" audit --config "$CONFIG_JSON" </dev/null >>"$AUDIT_LOG" 2>&1 9>&- &
 	fi
 	pid=$!
 	printf '%s\n' "$pid" > "$AUDIT_PID"
+	audit_lock_release
 
 	json_init
 	json_add_boolean ok 1

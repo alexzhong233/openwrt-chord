@@ -235,7 +235,19 @@ fn dns_poll_once(
     cfg: &MonitorConfig,
     state: &Arc<Mutex<AggState>>,
 ) -> Result<bool, String> {
+    dns_poll_with_fetcher(cfg, state, |url| http_get_json(url, 2, None))
+}
+
+fn dns_poll_with_fetcher<F>(
+    cfg: &MonitorConfig,
+    state: &Arc<Mutex<AggState>>,
+    mut fetch: F,
+) -> Result<bool, String>
+where
+    F: FnMut(&str) -> Result<JsonValue, String>,
+{
     let helper = cfg.helper_url.trim().trim_end_matches('/');
+    let mut reset_retry_used = false;
     loop {
         if signals::stop_requested() {
             return Ok(false);
@@ -245,13 +257,20 @@ fn dns_poll_once(
             Err(_) => return Err("aggregation state lock poisoned".into()),
         };
         let url = format!("{helper}/api/logs?since_id={cursor}&limit=500");
-        let value = http_get_json(&url, 2, None)?;
+        let value = fetch(&url)?;
         let items = value
             .get("items")
             .and_then(|v| v.as_array())
             .cloned()
             .unwrap_or_default();
         let fetched = items.len();
+        let latest_id = value.get("latest_id").and_then(|v| v.as_u64()).unwrap_or(0);
+        let stale_cursor = cursor > 0 && latest_id < cursor;
+        if stale_cursor {
+            log_msg(format!(
+                "helper log ring reset detected (latest_id={latest_id} < cursor={cursor}); resetting cursor to 0"
+            ));
+        }
         let mut rows: Vec<(u64, Option<String>)> = items
             .iter()
             .filter_map(|item| {
@@ -266,6 +285,9 @@ fn dns_poll_once(
             let mut guard = state
                 .lock()
                 .map_err(|_| "aggregation state lock poisoned".to_string())?;
+            if stale_cursor {
+                guard.cursor = 0;
+            }
             for (id, key) in rows {
                 if id > guard.cursor {
                     if let Some(key) = key {
@@ -279,6 +301,10 @@ fn dns_poll_once(
             if new_events > 0 {
                 guard.updated = unix_now();
             }
+        }
+        if stale_cursor && latest_id > 0 && fetched == 0 && !reset_retry_used {
+            reset_retry_used = true;
+            continue;
         }
         if fetched < 500 || !advanced {
             return Ok(true);
@@ -440,4 +466,142 @@ pub fn run_monitor(config_path: &str) -> Result<(), String> {
     }
     log_msg("monitor stopped");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::collections::VecDeque;
+
+    fn test_cfg() -> MonitorConfig {
+        MonitorConfig {
+            agg_dir: String::new(),
+            api_url: "http://127.0.0.1:9090".into(),
+            api_secret: String::new(),
+            helper_url: "http://127.0.0.1:1058".into(),
+            log_level: "info".into(),
+            persist: false,
+            flush_interval: 60,
+            persist_dir: String::new(),
+            pid_file: String::new(),
+        }
+    }
+
+    fn dns_item(id: u64, domain: &str, status: &str) -> JsonValue {
+        json!({"id": id, "domain": domain, "status": status})
+    }
+
+    #[test]
+    fn dns_poll_advances_monotonically_and_ingests() {
+        let cfg = test_cfg();
+        let state = Arc::new(Mutex::new(AggState {
+            cursor: 10,
+            ..Default::default()
+        }));
+        let urls = Arc::new(Mutex::new(Vec::new()));
+        let urls_ref = urls.clone();
+        let mut responses = VecDeque::from([json!({
+            "latest_id": 12,
+            "items": [
+                dns_item(11, "a.example", "noerror"),
+                dns_item(12, "b.example", "nxdomain"),
+                dns_item(10, "old.example", "noerror")
+            ]
+        })]);
+        let ok = dns_poll_with_fetcher(&cfg, &state, |url| {
+            urls_ref.lock().unwrap().push(url.to_string());
+            responses
+                .pop_front()
+                .ok_or_else(|| "unexpected extra fetch".to_string())
+        })
+        .unwrap();
+        assert!(ok);
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.cursor, 12);
+        assert_eq!(guard.dns.get("noerror | a.example"), Some(&1));
+        assert_eq!(guard.dns.get("nxdomain | b.example"), Some(&1));
+        assert_eq!(guard.dns.get("noerror | old.example"), None);
+        drop(guard);
+        let urls = urls.lock().unwrap();
+        assert_eq!(urls.len(), 1);
+        assert!(urls[0].contains("since_id=10&limit=500"));
+    }
+
+    #[test]
+    fn dns_poll_resets_cursor_on_helper_restart() {
+        let cfg = test_cfg();
+        let state = Arc::new(Mutex::new(AggState {
+            cursor: 50,
+            ..Default::default()
+        }));
+        // Helper restarted with a fresh in-memory ring: latest_id is 0 here.
+        let mut responses = VecDeque::from([json!({"latest_id": 0, "items": []})]);
+        dns_poll_with_fetcher(&cfg, &state, |_url| {
+            responses
+                .pop_front()
+                .ok_or_else(|| "unexpected extra fetch".to_string())
+        })
+        .unwrap();
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.cursor, 0);
+    }
+
+    #[test]
+    fn dns_poll_recovers_after_helper_restart_with_empty_stale_batch() {
+        let cfg = test_cfg();
+        let state = Arc::new(Mutex::new(AggState {
+            cursor: 50,
+            ..Default::default()
+        }));
+        let urls = Arc::new(Mutex::new(Vec::new()));
+        let urls_ref = urls.clone();
+        let mut responses = VecDeque::from([
+            // Stale since_id=50 returns no entries, but helper reports latest_id=1.
+            json!({"latest_id": 1, "items": []}),
+            // Immediate retry with since_id=0 must ingest the new batch.
+            json!({
+                "latest_id": 1,
+                "items": [dns_item(1, "new.example", "noerror")]
+            }),
+        ]);
+        dns_poll_with_fetcher(&cfg, &state, |url| {
+            urls_ref.lock().unwrap().push(url.to_string());
+            responses
+                .pop_front()
+                .ok_or_else(|| "unexpected extra fetch".to_string())
+        })
+        .unwrap();
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.cursor, 1);
+        assert_eq!(guard.dns.get("noerror | new.example"), Some(&1));
+        drop(guard);
+        let urls = urls.lock().unwrap();
+        assert_eq!(urls.len(), 2);
+        assert!(urls[0].contains("since_id=50"));
+        assert!(urls[1].contains("since_id=0"));
+    }
+
+    #[test]
+    fn dns_poll_reingests_when_stale_response_contains_new_ring_entries() {
+        let cfg = test_cfg();
+        let state = Arc::new(Mutex::new(AggState {
+            cursor: 50,
+            ..Default::default()
+        }));
+        let mut responses = VecDeque::from([json!({
+            "latest_id": 2,
+            "items": [dns_item(1, "x.example", "noerror"), dns_item(2, "y.example", "noerror")]
+        })]);
+        dns_poll_with_fetcher(&cfg, &state, |_url| {
+            responses
+                .pop_front()
+                .ok_or_else(|| "unexpected extra fetch".to_string())
+        })
+        .unwrap();
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.cursor, 2);
+        assert_eq!(guard.dns.get("noerror | x.example"), Some(&1));
+        assert_eq!(guard.dns.get("noerror | y.example"), Some(&1));
+    }
 }

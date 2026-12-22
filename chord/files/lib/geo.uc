@@ -144,11 +144,11 @@ function download_file(url, tmp_path) {
 	unlink(tmp_path);
 	let cmd;
 	if (tool == "curl")
-		cmd = "curl -fsSL --connect-timeout 20 --retry 2 -o " + shquote(tmp_path) + " " + shquote(url);
+		cmd = "curl -fsSL --connect-timeout 20 --max-time 120 --retry 2 -o " + shquote(tmp_path) + " " + shquote(url);
 	else if (tool == "wget")
-		cmd = "wget -q -O " + shquote(tmp_path) + " " + shquote(url);
+		cmd = "wget -q -T 20 --tries=2 -O " + shquote(tmp_path) + " " + shquote(url);
 	else
-		cmd = "uclient-fetch -q -O " + shquote(tmp_path) + " " + shquote(url);
+		cmd = "uclient-fetch -q -T 20 -O " + shquote(tmp_path) + " " + shquote(url);
 
 	let r = run_cmd(cmd);
 	if (r.code != 0) {
@@ -412,15 +412,36 @@ function extract_zip(zip_path, dest_dir) {
 	return true;
 }
 
-function refresh_ui_bind_mount(ui_dir, home_dir) {
+function is_mountpoint(mp) {
+	return run_cmd("mountpoint -q " + shquote(mp)).code == 0;
+}
+
+function unmount_ui_bind_mount(home_dir) {
 	let mp = home_dir + "/ui";
-	let r = run_cmd("mountpoint -q " + shquote(mp));
-	if (r.code != 0)
-		return;
-	run_cmd("umount " + shquote(mp));
-	r = run_cmd("mount --bind " + shquote(ui_dir) + " " + shquote(mp));
-	if (r.code != 0)
-		log_warn("failed to refresh UI bind mount " + mp + ": " + trim(r.output));
+	if (!is_mountpoint(mp))
+		return false;
+	let r = run_cmd("umount " + shquote(mp));
+	if (r.code != 0) {
+		r = run_cmd("umount -l " + shquote(mp));
+		if (r.code != 0)
+			log_warn("failed to unmount UI bind mount " + mp + ": " + trim(r.output));
+	}
+	return true;
+}
+
+function mount_ui_bind_mount(home_dir) {
+	let mp = home_dir + "/ui";
+	if (!access(UI_DIR))
+		return false;
+	run_cmd("mkdir -p " + shquote(mp));
+	if (is_mountpoint(mp))
+		run_cmd("umount " + shquote(mp));
+	let r = run_cmd("mount --bind " + shquote(UI_DIR) + " " + shquote(mp));
+	if (r.code != 0) {
+		log_warn("failed to bind-mount UI at " + mp + ": " + trim(r.output));
+		return false;
+	}
+	return true;
 }
 
 function update_ui(settings) {
@@ -459,11 +480,15 @@ function update_ui(settings) {
 		return false;
 	}
 
-	run_cmd("rm -rf " + shquote(old));
 	let had_ui = access(UI_DIR) ? true : false;
+	// Detach the runtime bind mount before moving /etc/chord/ui aside so
+	// home_dir/ui never points at the old renamed tree.
+	unmount_ui_bind_mount(settings.home_dir);
+	run_cmd("rm -rf " + shquote(old));
 	if (had_ui) {
 		if (!rename(UI_DIR, old)) {
 			log_warn("failed to move old UI aside");
+			mount_ui_bind_mount(settings.home_dir);
 			run_cmd("rm -rf " + shquote(stage));
 			return false;
 		}
@@ -472,6 +497,7 @@ function update_ui(settings) {
 		log_warn("failed to atomically install new UI");
 		if (had_ui)
 			rename(old, UI_DIR);
+		mount_ui_bind_mount(settings.home_dir);
 		run_cmd("rm -rf " + shquote(stage));
 		return false;
 	}
@@ -481,7 +507,7 @@ function update_ui(settings) {
 		run_cmd("rm -rf " + shquote(old));
 	chmod(UI_DIR, 493);
 
-	refresh_ui_bind_mount(UI_DIR, settings.home_dir);
+	mount_ui_bind_mount(settings.home_dir);
 	log_info("updated UI in " + UI_DIR);
 	return true;
 }

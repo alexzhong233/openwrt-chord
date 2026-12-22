@@ -17,6 +17,8 @@ RUN_DIR=/tmp/chord-cleanip
 CONFIG_JSON=$RUN_DIR/config.json
 CRON_FILE=/etc/crontabs/root
 CRON_MARK='# chord-cleanip audit'
+CLEANIP_RELOADING=0
+JSON=''
 
 . /lib/functions.sh
 . /usr/share/libubox/jshn.sh
@@ -122,6 +124,7 @@ load_settings() {
 
 write_runtime_config() {
 	local tmp="$CONFIG_JSON.tmp.$$"
+	local json_out=''
 
 	mkdir -p "$RUN_DIR/agg"
 	json_init
@@ -152,10 +155,14 @@ write_runtime_config() {
 	json_add_string api_url "$monitor_api_url"
 	json_add_string helper_url "$monitor_helper_url"
 	json_close_object
-	json_dump > "$tmp" 2>/dev/null || true
-	if [ ! -s "$tmp" ]; then
-		printf '%s\n' "$JSON" > "$tmp"
+	json_out="$(json_dump 2>/dev/null || true)"
+	if [ -z "$json_out" ]; then
+		json_out="${JSON:-}"
 	fi
+	if [ -z "$json_out" ]; then
+		json_out='{}'
+	fi
+	printf '%s\n' "$json_out" > "$tmp"
 	chmod 600 "$tmp" 2>/dev/null || true
 	mv -f "$tmp" "$CONFIG_JSON"
 	chmod 600 "$CONFIG_JSON" 2>/dev/null || true
@@ -170,19 +177,32 @@ build_cron_expr() {
 }
 
 sync_cron() {
-	local expr line tmp changed=0
+	local desired='' existing='' tmp changed=0
+
+	if [ "$audit_enabled" = "1" ]; then
+		desired="$(build_cron_expr) $BIN audit --config $CONFIG_JSON >>$RUN_DIR/audit.log 2>&1 $CRON_MARK"
+	fi
+	if [ -f "$CRON_FILE" ]; then
+		existing="$(grep -F "$CRON_MARK" "$CRON_FILE" 2>/dev/null || true)"
+	fi
+
+	# Leave the crontab (and crond) untouched when it already matches.
+	if [ -z "$desired" ] && [ -z "$existing" ]; then
+		return 0
+	fi
+	if [ -n "$desired" ] && [ "$existing" = "$desired" ]; then
+		return 0
+	fi
 
 	[ -d "${CRON_FILE%/*}" ] || mkdir -p "${CRON_FILE%/*}" 2>/dev/null || true
 	tmp="${CRON_FILE}.cleanip.$$"
 	if [ -f "$CRON_FILE" ]; then
-		grep -v "$CRON_MARK" "$CRON_FILE" > "$tmp" 2>/dev/null || : > "$tmp"
+		grep -vF "$CRON_MARK" "$CRON_FILE" > "$tmp" 2>/dev/null || : > "$tmp"
 	else
 		: > "$tmp"
 	fi
-	if [ "$audit_enabled" = "1" ]; then
-		expr="$(build_cron_expr)"
-		line="$expr $BIN audit --config $CONFIG_JSON >>$RUN_DIR/audit.log 2>&1 $CRON_MARK"
-		printf '%s\n' "$line" >> "$tmp"
+	if [ -n "$desired" ]; then
+		printf '%s\n' "$desired" >> "$tmp"
 	fi
 	if [ -f "$CRON_FILE" ]; then
 		if ! cmp -s "$tmp" "$CRON_FILE"; then
@@ -225,12 +245,18 @@ start_service() {
 
 stop_service() {
 	load_settings
+	if [ "${CLEANIP_RELOADING:-0}" = "1" ]; then
+		# Reload reconfigures in place; keep an unchanged audit cron entry.
+		return 0
+	fi
 	audit_enabled=0
 	sync_cron
 }
 
 reload_service() {
+	CLEANIP_RELOADING=1
 	stop
+	CLEANIP_RELOADING=0
 	start
 }
 

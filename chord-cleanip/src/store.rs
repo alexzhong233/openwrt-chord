@@ -1,8 +1,13 @@
 use serde::Serialize;
 use serde_json::Value as JsonValue;
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct QueryItem {
@@ -29,11 +34,24 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), String> {
                 .map_err(|e| format!("unable to create directory {}: {e}", parent.display()))?;
         }
     }
-    let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(format!(".tmp.{}", std::process::id()));
-    let tmp_path = PathBuf::from(tmp);
-    fs::write(&tmp_path, data)
-        .map_err(|e| format!("unable to write {}: {e}", tmp_path.display()))?;
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| format!("invalid destination path {}", path.display()))?;
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let mut tmp_name = OsString::from(".");
+    tmp_name.push(file_name);
+    tmp_name.push(format!(".{}.{}.tmp", std::process::id(), seq));
+    let tmp_path = path.with_file_name(tmp_name);
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = fs::File::create(&tmp_path)?;
+        file.write_all(data)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_result {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("unable to write {}: {e}", tmp_path.display()));
+    }
     if let Err(e) = fs::rename(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
         return Err(format!("unable to replace {}: {e}", path.display()));
@@ -188,6 +206,50 @@ mod tests {
         assert!(empty.items.is_empty());
         assert!(query_agg(&dir, "bogus", "", 1, 25).is_err());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_atomic_writes_to_same_path_succeed() {
+        use std::sync::Arc;
+        use std::thread;
+
+        let dir = temp_dir("store-concurrent");
+        let target = Arc::new(dir.join("hits.tsv"));
+        let threads = 8usize;
+        let iterations = 40usize;
+        let mut handles = Vec::new();
+        for t in 0..threads {
+            let target = target.clone();
+            handles.push(thread::spawn(move || {
+                for i in 0..iterations {
+                    let payload = format!("thread-{t}.test:443\t{}\n", i + 1);
+                    atomic_write(&target, payload.as_bytes()).unwrap();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        let content = fs::read_to_string(target.as_ref()).unwrap();
+        let mut valid = false;
+        for t in 0..threads {
+            for i in 0..iterations {
+                if content == format!("thread-{t}.test:443\t{}\n", i + 1) {
+                    valid = true;
+                }
+            }
+        }
+        assert!(valid, "unexpected final content: {content:?}");
+
+        let leftovers: Vec<_> = fs::read_dir(dir.as_path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 

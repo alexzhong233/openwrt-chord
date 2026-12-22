@@ -105,6 +105,201 @@ is_enabled_value() {
 	esac
 }
 
+bool_01() {
+	if is_enabled_value "$1"; then
+		printf '1'
+	else
+		printf '0'
+	fi
+}
+
+helper_compute_sig() {
+	local tap="$1" core="$2" ipv6="$3" api="$4" ring="$5" access="$6" rdir="$7"
+	local spec
+	spec="tap_port=$tap
+core_dns_port=$core
+ipv6_dns=$ipv6
+helper_api_listen=$api
+ring_capacity=$ring
+access_mode=$access
+run_dir=$rdir"
+	if command -v md5sum >/dev/null 2>&1; then
+		printf '%s\n' "$spec" | md5sum | awk '{print $1}'
+	elif command -v sha256sum >/dev/null 2>&1; then
+		printf '%s\n' "$spec" | sha256sum | awk '{print $1}'
+	else
+		printf '%s' "$spec" | tr '\n' ';'
+	fi
+}
+
+current_helper_sig() {
+	helper_compute_sig "$tap_port" "$core_dns_port" "$(bool_01 "$ipv6_dns")" \
+		"$helper_api_listen" "$ring_capacity" "$dns_access_mode" "$run_dir"
+}
+
+read_saved_helper_sig() {
+	local sig_file="$run_dir/helper.sig"
+	local sig
+	[ -r "$sig_file" ] || return 1
+	sig="$(tr -d ' \t\r\n' < "$sig_file" 2>/dev/null)"
+	[ -n "$sig" ] || return 1
+	printf '%s' "$sig"
+}
+
+running_helper_sig() {
+	local pid raw arg prev tap_listen='' upstream='' api='' ring=''
+	local tap_port_run core_port_run ipv6_run=0
+
+	pid="$(pidof chord-helper 2>/dev/null | awk '{print $1}')"
+	[ -n "$pid" ] || return 1
+	[ -r "/proc/$pid/cmdline" ] || return 1
+	raw="$(tr '\000' '\n' < "/proc/$pid/cmdline" 2>/dev/null)"
+	[ -n "$raw" ] || return 1
+
+	prev=''
+	for arg in $raw; do
+		case "$prev" in
+			--tap-listen) tap_listen="$arg" ;;
+			--upstream) upstream="$arg" ;;
+			--api-listen) api="$arg" ;;
+			--ring-capacity) ring="$arg" ;;
+		esac
+		prev="$arg"
+	done
+	[ -n "$tap_listen" ] && [ -n "$upstream" ] && [ -n "$api" ] && [ -n "$ring" ] || return 1
+
+	tap_port_run="${tap_listen##*:}"
+	core_port_run="${upstream##*:}"
+	case "$tap_listen" in
+		\[*\]:*) ipv6_run=1 ;;
+		*) ipv6_run=0 ;;
+	esac
+	helper_compute_sig "$tap_port_run" "$core_port_run" "$ipv6_run" \
+		"$api" "$ring" "$dns_access_mode" "$run_dir"
+}
+
+write_helper_sig() {
+	local sig_file="$run_dir/helper.sig"
+	local sig
+	sig="$(current_helper_sig)"
+	mkdir -p "$run_dir" 2>/dev/null || true
+	if printf '%s\n' "$sig" > "$sig_file.$$" 2>/dev/null && mv -f "$sig_file.$$" "$sig_file" 2>/dev/null; then
+		return 0
+	fi
+	rm -f "$sig_file.$$" 2>/dev/null || true
+	printf '%s\n' "$sig" > "$sig_file" 2>/dev/null || log_warn "failed to write $sig_file"
+}
+
+helper_runtime_changed() {
+	local new_sig old_sig
+	new_sig="$(current_helper_sig)"
+	if old_sig="$(read_saved_helper_sig)"; then
+		[ "$new_sig" = "$old_sig" ] && return 1
+		return 0
+	fi
+	if old_sig="$(running_helper_sig)"; then
+		[ "$new_sig" = "$old_sig" ] && return 1
+		return 0
+	fi
+	# Previous helper parameters are unknown; assume changed so the service
+	# is restarted cleanly with the new runtime arguments.
+	return 0
+}
+
+restart_service_for_helper_change() {
+	# Recreate the procd-managed instances so chord-helper picks up the new
+	# runtime arguments. A SIGHUP alone would leave concord pointing at the
+	# stale tap/upstream ports.
+	if type restart >/dev/null 2>&1; then
+		restart
+		return $?
+	fi
+	if [ -x /etc/init.d/chord ]; then
+		/etc/init.d/chord restart
+		return $?
+	fi
+	stop_service
+	start_service
+}
+
+stop_cgroup_watcher() {
+	local pid_file="$run_dir/cgroup-watch.pid"
+	local pid
+	[ -r "$pid_file" ] || return 0
+	pid="$(cat "$pid_file" 2>/dev/null)"
+	if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+		kill "$pid" 2>/dev/null || true
+	fi
+	rm -f "$pid_file" 2>/dev/null || true
+}
+
+start_cgroup_watcher() {
+	local missing_file="$run_dir/missing-cgroups"
+	local pid_file="$run_dir/cgroup-watch.pid"
+	local oldpid watcher_pid
+
+	if [ ! -s "$missing_file" ]; then
+		stop_cgroup_watcher
+		return 0
+	fi
+	[ -f "$LIB_DIR/firewall.uc" ] || return 0
+	command -v ucode >/dev/null 2>&1 || return 0
+
+	if [ -r "$pid_file" ]; then
+		oldpid="$(cat "$pid_file" 2>/dev/null)"
+		if [ -n "$oldpid" ] && kill -0 "$oldpid" 2>/dev/null; then
+			return 0
+		fi
+	fi
+
+	# Bounded watcher: check every 5s for up to 120s, trigger a firewall
+	# reload as soon as a previously missing cgroup path appears, then exit
+	# once all are present or the timeout is reached.
+	sh -c '
+		pid_file="$1"
+		missing_file="$2"
+		fw_uc="$3"
+		run_dir="$4"
+		printf "%s\n" "$$" > "$pid_file" 2>/dev/null || true
+		cleanup() {
+			cur="$(cat "$pid_file" 2>/dev/null)"
+			[ "$cur" = "$$" ] && rm -f "$pid_file" 2>/dev/null
+		}
+		trap cleanup EXIT
+		trap "exit 0" HUP INT TERM
+		notified=" "
+		remaining=120
+		while [ "$remaining" -gt 0 ]; do
+			pending=0
+			changed=0
+			if [ -s "$missing_file" ]; then
+				while IFS= read -r line; do
+					[ -n "$line" ] || continue
+					if [ -e "/sys/fs/cgroup/$line" ]; then
+						case "$notified" in
+							*" $line "*) ;;
+							*) notified="$notified$line "; changed=1 ;;
+						esac
+					else
+						pending=1
+					fi
+				done < "$missing_file"
+			fi
+			if [ "$changed" = "1" ]; then
+				ucode "$fw_uc" reload "$run_dir" >/dev/null 2>&1 || true
+			fi
+			[ -s "$missing_file" ] || break
+			[ "$pending" = "1" ] || break
+			remaining=$((remaining - 5))
+			[ "$remaining" -gt 0 ] || break
+			sleep 5
+		done
+		cleanup
+	' chord-cgroup-watch "$pid_file" "$missing_file" "$LIB_DIR/firewall.uc" "$run_dir" </dev/null >/dev/null 2>&1 &
+	watcher_pid=$!
+	printf '%s\n' "$watcher_pid" > "$pid_file" 2>/dev/null || true
+}
+
 #
 # Export UCI /etc/config/chord to JSON for chord-helper compile.
 # Shapes:
@@ -342,6 +537,8 @@ export_uci_json() {
 resolve_profile() {
 	local requested="$1"
 	local f
+	local nl='
+'
 
 	if [ -z "$requested" ]; then
 		for f in "$CONFIG_DIR/profiles"/*.yaml; do
@@ -354,7 +551,7 @@ resolve_profile() {
 	fi
 
 	case "$requested" in
-		*../*|*/..|..|.|*'\n'*)
+		*../*|*/..|..|.|*"$nl"*)
 			return 1
 			;;
 		/*)
@@ -536,6 +733,7 @@ apply_network_rules() {
 	if [ -f "$LIB_DIR/firewall.uc" ] && command -v ucode >/dev/null 2>&1; then
 		ucode "$LIB_DIR/firewall.uc" apply "$run_dir" || log_warn "firewall apply failed"
 	fi
+	start_cgroup_watcher
 }
 
 register_daemons() {
@@ -618,6 +816,7 @@ start_service() {
 
 	compile_config "$profile_path" || return 1
 	apply_network_rules
+	write_helper_sig
 	register_daemons
 	log_info "started with profile $profile_path"
 	return 0
@@ -625,6 +824,7 @@ start_service() {
 
 stop_service() {
 	load_settings
+	stop_cgroup_watcher
 
 	# Withdraw the firewall first so traffic stops hitting the proxy/tap.
 	if [ -f "$LIB_DIR/firewall.uc" ] && command -v ucode >/dev/null 2>&1; then
@@ -641,6 +841,7 @@ stop_service() {
 		ucode "$LIB_DIR/dns_mode.uc" rollback "$run_dir" || log_warn "dns_mode rollback failed"
 	fi
 
+	rm -f "$run_dir/missing-cgroups" 2>/dev/null || true
 	unmount_runtime_mounts
 	log_info "stopped"
 	return 0
@@ -653,6 +854,16 @@ reload_service() {
 	if ! is_enabled_value "$enabled"; then
 		log_info "disabled; reload skipped"
 		return 0
+	fi
+
+	if helper_runtime_changed; then
+		if [ -n "$(pidof concord 2>/dev/null)" ] || [ -n "$(pidof chord-helper 2>/dev/null)" ]; then
+			log_info "chord-helper runtime parameters changed; restarting service"
+			restart_service_for_helper_change
+			return $?
+		fi
+	else
+		write_helper_sig
 	fi
 
 	mkdir -p "$run_dir" "$home_dir" 2>/dev/null || true

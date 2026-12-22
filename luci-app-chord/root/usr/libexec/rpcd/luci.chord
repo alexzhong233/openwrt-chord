@@ -832,7 +832,11 @@ function method_service_action(req) {
 	let run_dir = get_run_dir(sections);
 	let active = run_dir + "/config.yaml";
 
-	if (action != "stop" && fs.access(active)) {
+	// Only pre-validate the live runtime config for reload (SIGHUP). For
+	// start/restart hand off directly to the init script so it can recompile
+	// and validate a fresh config from the read-only source profile even if
+	// the stale runtime config.yaml is corrupted.
+	if (action == "reload" && fs.access(active)) {
 		let v = run(shquote(CONCORD) + " -t -c " + shquote(active));
 		if (v.code != 0)
 			return { ok: false, error: "concord -t -c validation failed", output: truncate(v.output, 1500) };
@@ -1157,15 +1161,44 @@ function method_update_subscription(req) {
 	fs.chmod(dest, 384);
 	let st = profile_stat(dest);
 
-	return {
+	// Record the successful update timestamp in UCI (unix seconds, matching
+	// formatLastUpdate() in profiles.js).
+	let last_update = as_str(time());
+	let uci_r = run("uci -q set " + shquote("chord." + target.name + ".last_update=" + last_update) +
+		" && uci -q commit chord");
+	let timestamp_saved = uci_r.code == 0;
+
+	let res = {
 		ok: true,
 		section: target.name,
 		profile: dest_raw,
 		size: st.size,
 		validated: true,
 		active: active,
+		last_update: last_update,
+		timestamp_saved: timestamp_saved,
 		warnings: comp.warnings ?? ""
 	};
+	if (!timestamp_saved) {
+		res.warning = "failed to persist last_update to UCI";
+		if (trim(as_str(uci_r.output)) != "")
+			res.output = truncate(uci_r.output, 500);
+	}
+
+	if (active) {
+		let rl = reload_direct();
+		res.reloaded = rl.ok ? true : false;
+		res.reload = rl;
+		if (!rl.ok) {
+			res.reload_error = as_str(rl.error ?? "reload failed");
+			res.warning = res.warning != null
+				? res.warning + "; reload failed: " + res.reload_error
+				: "reload failed: " + res.reload_error;
+		}
+	} else {
+		res.reloaded = false;
+	}
+	return res;
 }
 
 /* -------------------------------------------------------------------------
@@ -1656,16 +1689,40 @@ function detect_concord_triple() {
 	return arch != "" ? (arch + "-unknown-linux-musl") : "";
 }
 
+// Core-update URLs must strictly use https:// (no plaintext http://).
+function valid_https_url(url) {
+	let s = as_str(url);
+	let n = length(s);
+	if (n < 9 || n > 2048)
+		return false;
+	if (substr(s, 0, 8) != "https://")
+		return false;
+	let rest = substr(s, 8);
+	if (rest == "" || substr(rest, 0, 1) == "/" ||
+	    substr(rest, 0, 1) == "?" || substr(rest, 0, 1) == "#")
+		return false;
+	for (let i = 0; i < n; i++) {
+		let c = substr(s, i, 1);
+		if (c == " " || c == "\t" || c == "\n" || c == "\r" ||
+		    c == "'" || c == "\"" || c == "`" || c == "\\")
+			return false;
+		let code = ord(c);
+		if (code < 32 || code == 127)
+			return false;
+	}
+	return true;
+}
+
 function fetch_text_url(url, timeout_sec) {
-	if (!valid_url(url))
-		return { ok: false, error: "invalid URL" };
+	if (!valid_https_url(url))
+		return { ok: false, error: "invalid URL; https:// required" };
 	let tool = detect_downloader();
 	if (tool == "")
 		return { ok: false, error: "no download tool found (need curl, wget or uclient-fetch)" };
 	let t = timeout_sec > 0 ? timeout_sec : 20;
 	let cmd;
 	if (tool == "curl")
-		cmd = "curl -fsSL -H 'Accept: application/vnd.github+json' -H 'User-Agent: openwrt-chord' --connect-timeout 10 --max-time " + t + " " + shquote(url);
+		cmd = "curl -fsSL --proto '=https' --proto-redir '=https' -H 'Accept: application/vnd.github+json' -H 'User-Agent: openwrt-chord' --connect-timeout 10 --max-time " + t + " " + shquote(url);
 	else if (tool == "wget")
 		cmd = "wget -q -T " + t + " -O - " + shquote(url);
 	else
@@ -1677,15 +1734,15 @@ function fetch_text_url(url, timeout_sec) {
 }
 
 function download_large_file(url, dest, max_bytes) {
-	if (!valid_url(url))
-		return { ok: false, error: "invalid download URL" };
+	if (!valid_https_url(url))
+		return { ok: false, error: "invalid download URL; https:// required" };
 	let tool = detect_downloader();
 	if (tool == "")
 		return { ok: false, error: "no download tool found (need curl, wget or uclient-fetch)" };
 	fs.unlink(dest);
 	let cmd;
 	if (tool == "curl")
-		cmd = "curl -fsSL -H 'User-Agent: openwrt-chord' --connect-timeout 20 --max-time 300 -o " + shquote(dest) + " " + shquote(url);
+		cmd = "curl -fsSL --proto '=https' --proto-redir '=https' -H 'User-Agent: openwrt-chord' --connect-timeout 20 --max-time 300 -o " + shquote(dest) + " " + shquote(url);
 	else if (tool == "wget")
 		cmd = "wget -q -O " + shquote(dest) + " " + shquote(url);
 	else
@@ -1726,14 +1783,14 @@ function apply_github_mirror(url, mirror) {
 	let m = trim(as_str(mirror));
 	if (u == "" || m == "")
 		return raw;
-	if (!valid_url(u))
-		return raw;
-	if (!valid_url(m))
-		return raw;
+	if (!valid_https_url(u))
+		return "";
+	if (!valid_https_url(m))
+		return "";
 	let host = url_host(u);
 	if (host != "github.com" && host != "www.github.com" &&
 	    host != "raw.githubusercontent.com")
-		return raw;
+		return "";
 	if (index(m, "{url}") >= 0)
 		return replace(m, "{url}", u);
 	if (substr(m, length(m) - 1) != "/")
@@ -1741,12 +1798,136 @@ function apply_github_mirror(url, mirror) {
 	return m + u;
 }
 
+function valid_core_api_url(url) {
+	let s = as_str(url);
+	if (!valid_https_url(s) || length(s) > 512)
+		return false;
+	if (match(s, /^https:\/\/api\.github\.com\/repos\/concord-net\/concord\/releases(\/latest|\/tags\/[A-Za-z0-9._+-]+)$/) == null)
+		return false;
+	let m = match(s, /\/tags\/([A-Za-z0-9._+-]+)$/);
+	if (m != null && length(m) > 1 && (m[1] == "." || m[1] == ".."))
+		return false;
+	return true;
+}
+
+function valid_core_tag(tag) {
+	let s = as_str(tag);
+	if (length(s) < 1 || length(s) > 128)
+		return false;
+	if (s == "." || s == "..")
+		return false;
+	return match(s, /^[A-Za-z0-9._+-]+$/) != null;
+}
+
+function valid_core_asset_name(name) {
+	let s = as_str(name);
+	if (length(s) < 16 || length(s) > 200)
+		return false;
+	return match(s, /^concord-[A-Za-z0-9._+-]+\.tar\.gz$/) != null;
+}
+
+// Strictly parse an upstream GitHub release asset URL:
+// https://github.com/concord-net/concord/releases/download/<tag>/concord-<...>.tar.gz
+function parse_core_download_url(url) {
+	let s = as_str(url);
+	if (!valid_https_url(s))
+		return null;
+	let m = match(s, /^https:\/\/github\.com\/concord-net\/concord\/releases\/download\/([A-Za-z0-9._+-]+)\/(concord-[A-Za-z0-9._+-]+\.tar\.gz)$/);
+	if (m == null || length(m) < 3)
+		return null;
+	let tag = m[1];
+	let asset = m[2];
+	if (!valid_core_tag(tag) || !valid_core_asset_name(asset))
+		return null;
+	return { tag: tag, asset_name: asset, url: s };
+}
+
+// Accept either the exact allowlisted upstream asset URL or that upstream URL
+// prefixed by the UCI-configured (https-only) github_mirror.
+function resolve_core_download_url(raw, mirror) {
+	let s = trim(as_str(raw));
+	if (s == "")
+		return { ok: false, error: "missing download URL" };
+	if (substr(s, 0, 7) == "http://")
+		return { ok: false, error: "plaintext http:// download URLs are not allowed; require https://" };
+	if (!valid_https_url(s))
+		return { ok: false, error: "invalid download URL; require https://" };
+
+	let m = trim(as_str(mirror));
+	if (m != "" && !valid_https_url(m))
+		return { ok: false, error: "github_mirror must use https:// for core updates" };
+
+	let parsed = parse_core_download_url(s);
+	if (parsed != null) {
+		let final_url = apply_github_mirror(parsed.url, m);
+		if (!valid_https_url(final_url))
+			return { ok: false, error: "invalid mirrored download URL; require https://" };
+		return {
+			ok: true,
+			tag: parsed.tag,
+			asset_name: parsed.asset_name,
+			upstream_url: parsed.url,
+			final_url: final_url
+		};
+	}
+
+	if (m != "") {
+		let upstream = "";
+		let ph = index(m, "{url}");
+		if (ph >= 0) {
+			let pre = substr(m, 0, ph);
+			let post = substr(m, ph + 5);
+			if (length(s) > length(pre) + length(post) &&
+			    substr(s, 0, length(pre)) == pre &&
+			    (post == "" || substr(s, length(s) - length(post)) == post))
+				upstream = substr(s, length(pre), length(s) - length(pre) - length(post));
+		} else {
+			let base = m;
+			if (substr(base, length(base) - 1) != "/")
+				base += "/";
+			if (substr(s, 0, length(base)) == base)
+				upstream = substr(s, length(base));
+		}
+		if (upstream != "") {
+			let p2 = parse_core_download_url(upstream);
+			if (p2 != null) {
+				let final_url = apply_github_mirror(p2.url, m);
+				if (final_url == s && valid_https_url(final_url)) {
+					return {
+						ok: true,
+						tag: p2.tag,
+						asset_name: p2.asset_name,
+						upstream_url: p2.url,
+						final_url: final_url
+					};
+				}
+			}
+		}
+	}
+
+	return { ok: false, error: "download URL is not an allowlisted GitHub release asset URL" };
+}
+
+function valid_release_file_url(url, tag) {
+	let s = as_str(url);
+	if (!valid_https_url(s))
+		return false;
+	let m = match(s, /^https:\/\/github\.com\/concord-net\/concord\/releases\/download\/([A-Za-z0-9._+-]+)\/([A-Za-z0-9._+-]+)$/);
+	if (m == null || length(m) < 3)
+		return false;
+	if (!valid_core_tag(m[1]) || m[1] != as_str(tag))
+		return false;
+	if (m[2] == "." || m[2] == "..")
+		return false;
+	return true;
+}
+
 function fetch_redirect_url(url) {
-	if (!valid_url(url))
-		return { ok: false, error: "invalid URL" };
+	if (!valid_https_url(url))
+		return { ok: false, error: "invalid URL; https:// required" };
 	if (run("command -v curl").code != 0)
 		return { ok: false, error: "curl is not installed" };
-	let cmd = "curl -sL -o /dev/null --connect-timeout 10 --max-time 25 -w '%{http_code} %{url_effective}' " + shquote(url);
+	let cmd = "curl -sL --proto '=https' --proto-redir '=https' -o /dev/null --connect-timeout 10 --max-time 25 -w '%{http_code} %{url_effective}' " + shquote(url);
 	let r = run(cmd);
 	if (r.code != 0)
 		return { ok: false, error: "redirect probe failed", output: truncate(r.output, 500) };
@@ -1763,7 +1944,7 @@ function fetch_redirect_url(url) {
 	if (sp > 0 && match(substr(last, 0, sp), /^[0-9]+$/) != null) {
 		code = parse_uint(substr(last, 0, sp), 0);
 		eff = trim(substr(last, sp + 1));
-	} else if (substr(last, 0, 7) == "http://" || substr(last, 0, 8) == "https://") {
+	} else if (substr(last, 0, 8) == "https://") {
 		code = 200;
 		eff = last;
 	} else {
@@ -1771,9 +1952,7 @@ function fetch_redirect_url(url) {
 		let lines2 = split(as_str(r.output), "\n");
 		for (let i = 0; i < length(lines2); i++) {
 			let candidate = trim(lines2[i]);
-			let pos = index(candidate, "http://");
-			if (pos < 0)
-				pos = index(candidate, "https://");
+			let pos = index(candidate, "https://");
 			if (pos >= 0) {
 				code = 200;
 				eff = substr(candidate, pos);
@@ -1783,6 +1962,8 @@ function fetch_redirect_url(url) {
 	}
 	if (code < 200 || code >= 400 || eff == "")
 		return { ok: false, error: "redirect probe failed (HTTP " + code + ")", output: truncate(last, 500) };
+	if (!valid_https_url(eff))
+		return { ok: false, error: "redirect probe ended on a non-https URL", output: truncate(eff, 500) };
 	return { ok: true, url: eff };
 }
 
@@ -1805,6 +1986,284 @@ function norm_ver_token(v) {
 	return s;
 }
 
+function is_hex_char(c) {
+	return (c >= "0" && c <= "9") || (c >= "a" && c <= "f") || (c >= "A" && c <= "F");
+}
+
+function normalize_sha256(v) {
+	let s = trim(as_str(v));
+	if (length(s) != 64)
+		return "";
+	for (let i = 0; i < 64; i++) {
+		if (!is_hex_char(substr(s, i, 1)))
+			return "";
+	}
+	return lower_ascii(s);
+}
+
+function find_sha256_token(text) {
+	let s = as_str(text);
+	let n = length(s);
+	for (let i = 0; i + 64 <= n; i++) {
+		let cand = substr(s, i, 64);
+		let h = normalize_sha256(cand);
+		if (h == "")
+			continue;
+		if (i > 0 && is_hex_char(substr(s, i - 1, 1)))
+			continue;
+		if (i + 64 < n && is_hex_char(substr(s, i + 64, 1)))
+			continue;
+		return h;
+	}
+	return "";
+}
+
+function compute_file_sha256(path) {
+	let r = run("sha256sum " + shquote(path));
+	if (r.code == 0) {
+		let h = find_sha256_token(r.output);
+		if (h != "")
+			return { ok: true, sha256: h };
+	}
+	let r2 = run("openssl dgst -sha256 " + shquote(path));
+	if (r2.code == 0) {
+		let h2 = find_sha256_token(r2.output);
+		if (h2 != "")
+			return { ok: true, sha256: h2 };
+	}
+	return { ok: false, error: "unable to compute local SHA-256 (sha256sum/openssl failed)" };
+}
+
+function sha256_from_digest_field(v) {
+	let s = trim(as_str(v));
+	let m = match(s, /^sha256:([0-9A-Fa-f]{64})$/);
+	if (m != null && length(m) > 1)
+		return normalize_sha256(m[1]);
+	return "";
+}
+
+function checksum_names_for_asset(asset_name) {
+	return ["SHA256SUMS", "checksums.txt", asset_name + ".sha256", "sha256sums.txt"];
+}
+
+function find_release_asset_by_name(assets, name) {
+	for (let i = 0; i < length(assets); i++) {
+		let a = assets[i];
+		if (type(a) == "object" && as_str(a.name) == name)
+			return a;
+	}
+	let lower = lower_ascii(name);
+	for (let i = 0; i < length(assets); i++) {
+		let a = assets[i];
+		if (type(a) == "object" && lower_ascii(as_str(a.name)) == lower)
+			return a;
+	}
+	return null;
+}
+
+function parse_sha256_checksums(text, asset_name, checksum_name) {
+	let lines = split(as_str(text), "\n");
+	let matched = "";
+	let bare = "";
+	let bare_count = 0;
+	for (let i = 0; i < length(lines); i++) {
+		let line = trim(lines[i]);
+		if (line == "" || substr(line, 0, 1) == "#")
+			continue;
+		let m = match(line, /^([0-9A-Fa-f]{64})$/);
+		if (m != null && length(m) > 1) {
+			bare = lower_ascii(m[1]);
+			bare_count++;
+			continue;
+		}
+		m = match(line, /^([0-9A-Fa-f]{64})[ \t]+(.*)$/);
+		if (m == null || length(m) < 3)
+			continue;
+		let hex = lower_ascii(m[1]);
+		let file = trim(as_str(m[2] ?? ""));
+		if (substr(file, 0, 1) == "*")
+			file = substr(file, 1);
+		if (substr(file, 0, 2) == "./")
+			file = substr(file, 2);
+		if (file == asset_name) {
+			if (matched != "" && matched != hex)
+				return "";
+			matched = hex;
+		}
+	}
+	if (matched != "")
+		return matched;
+	if (bare_count == 1 &&
+	    lower_ascii(checksum_name) == lower_ascii(asset_name + ".sha256"))
+		return bare;
+	return "";
+}
+
+function fetch_expected_sha256_from_checksums(tag, asset_name, mirror, assets) {
+	if (!valid_core_tag(tag) || !valid_core_asset_name(asset_name))
+		return { ok: false, error: "invalid release tag or asset name for checksum lookup" };
+	let m = trim(as_str(mirror));
+	if (m != "" && !valid_https_url(m))
+		return { ok: false, error: "github_mirror must use https:// for core updates" };
+	let list = checksum_names_for_asset(asset_name);
+	let last_err = "";
+	for (let i = 0; i < length(list); i++) {
+		let cname = list[i];
+		let asset_obj = find_release_asset_by_name(assets, cname);
+		let cname_actual = cname;
+		let url = "";
+		if (asset_obj != null) {
+			let an = as_str(asset_obj.name);
+			if (an != "")
+				cname_actual = an;
+			url = trim(as_str(asset_obj.browser_download_url));
+			if (!valid_release_file_url(url, tag)) {
+				last_err = "checksum asset URL is not allowlisted";
+				continue;
+			}
+		} else {
+			if (index(cname, "/") >= 0 || index(cname, "\\") >= 0 || index(cname, "..") >= 0)
+				continue;
+			url = "https://github.com/concord-net/concord/releases/download/" + tag + "/" + cname;
+			if (!valid_release_file_url(url, tag))
+				continue;
+		}
+		let final_url = apply_github_mirror(url, m);
+		if (!valid_https_url(final_url)) {
+			last_err = "invalid checksum download URL; require https://";
+			continue;
+		}
+		let resp = fetch_text_url(final_url, 20);
+		if (!resp.ok) {
+			last_err = resp.error;
+			continue;
+		}
+		let sha = parse_sha256_checksums(resp.body, asset_name, cname_actual);
+		if (sha != "")
+			return { ok: true, sha256: sha, source: "checksum:" + cname_actual };
+		last_err = "no matching SHA-256 entry for " + asset_name + " in " + cname_actual;
+	}
+	return { ok: false, error: last_err != "" ? last_err : "release checksum asset is unavailable" };
+}
+
+function resolve_expected_sha256_for_release(tag, asset_name, mirror) {
+	if (!valid_core_tag(tag) || !valid_core_asset_name(asset_name))
+		return { ok: false, error: "invalid release tag or asset name" };
+	let api_url = "https://api.github.com/repos/concord-net/concord/releases/tags/" + tag;
+	if (!valid_core_api_url(api_url))
+		return { ok: false, error: "invalid release API URL" };
+	let resp = fetch_text_url(api_url, 20);
+	if (resp.ok) {
+		let rel = parse_json_output(resp.body);
+		if (rel != null && type(rel) == "object") {
+			let assets = (type(rel.assets) == "array") ? rel.assets : [];
+			let asset_obj = null;
+			for (let i = 0; i < length(assets); i++) {
+				if (type(assets[i]) == "object" && as_str(assets[i].name) == asset_name) {
+					asset_obj = assets[i];
+					break;
+				}
+			}
+			if (asset_obj != null) {
+				let digest = sha256_from_digest_field(asset_obj.digest);
+				if (digest != "")
+					return { ok: true, sha256: digest, source: "asset.digest" };
+			}
+			let via_sums = fetch_expected_sha256_from_checksums(tag, asset_name, mirror, assets);
+			if (via_sums.ok)
+				return via_sums;
+			return {
+				ok: false,
+				error: "unable to obtain SHA-256 digest for " + asset_name + ": " +
+					as_str(via_sums.error ?? "checksum lookup failed")
+			};
+		}
+	}
+	let fallback = fetch_expected_sha256_from_checksums(tag, asset_name, mirror, []);
+	if (fallback.ok)
+		return fallback;
+	let err = "unable to obtain SHA-256 digest for " + asset_name;
+	if (!resp.ok && resp.error)
+		err += ": " + as_str(resp.error);
+	else if (fallback.error)
+		err += ": " + as_str(fallback.error);
+	return { ok: false, error: err };
+}
+
+function valid_tar_entry_path(entry) {
+	if (entry == "")
+		return false;
+	if (substr(entry, 0, 1) == "/")
+		return false;
+	let n = length(entry);
+	for (let i = 0; i < n; i++) {
+		let c = substr(entry, i, 1);
+		if (c == "\\")
+			return false;
+		let code = ord(c);
+		if (code < 32 || code == 127)
+			return false;
+	}
+	let parts = split(entry, "/");
+	for (let i = 0; i < length(parts); i++) {
+		if (parts[i] == "..")
+			return false;
+	}
+	return true;
+}
+
+function validate_archive_entries(archive) {
+	let l = run("tar -tzf " + shquote(archive));
+	if (l.code != 0)
+		return {
+			ok: false,
+			error: "failed to list concord archive entries for pre-extraction validation",
+			output: truncate(l.output, 1000)
+		};
+	let lines = split(as_str(l.output), "\n");
+	let entries = 0;
+	for (let i = 0; i < length(lines); i++) {
+		let entry = lines[i];
+		if (entry == "")
+			continue;
+		entries++;
+		if (!valid_tar_entry_path(entry))
+			return {
+				ok: false,
+				error: "unsafe path in concord archive: " + truncate(entry, 200)
+			};
+	}
+	if (entries == 0)
+		return { ok: false, error: "concord archive contains no entries" };
+
+	let v = run("tar -tvzf " + shquote(archive));
+	if (v.code != 0)
+		return {
+			ok: false,
+			error: "failed to inspect concord archive entry types for pre-extraction validation",
+			output: truncate(v.output, 1000)
+		};
+	let vlines = split(as_str(v.output), "\n");
+	let ventries = 0;
+	for (let i = 0; i < length(vlines); i++) {
+		let line = vlines[i];
+		if (line == "")
+			continue;
+		ventries++;
+		let c = substr(line, 0, 1);
+		if (c != "-" && c != "d")
+			return {
+				ok: false,
+				error: "unsafe archive entry type '" + c + "'; only regular files and directories are allowed"
+			};
+	}
+	if (ventries == 0)
+		return { ok: false, error: "concord archive contains no entries" };
+	if (ventries != entries)
+		return { ok: false, error: "archive entry listing mismatch during safety validation" };
+	return { ok: true, count: entries };
+}
+
 function method_check_core_update(req) {
 	let sections = read_uci_sections();
 	let global = find_section(sections, "global");
@@ -1812,10 +2271,21 @@ function method_check_core_update(req) {
 	let triple = detect_concord_triple();
 	if (triple == "")
 		return { ok: false, error: "unable to detect system architecture" };
+	if (mirror != "" && !valid_https_url(mirror))
+		return { ok: false, error: "github_mirror must use https:// for core updates" };
 	let current = concord_version();
-	let api_url = trim(as_str(req.api_url));
-	if (api_url == "")
-		api_url = "https://api.github.com/repos/concord-net/concord/releases/latest";
+	let req_api = trim(as_str(req.api_url));
+	let api_url = "https://api.github.com/repos/concord-net/concord/releases/latest";
+	if (req_api != "") {
+		if (!valid_core_api_url(req_api))
+			return {
+				ok: false,
+				current_version: current,
+				arch: triple,
+				error: "invalid api_url: only allowlisted https://api.github.com/repos/concord-net/concord/releases URLs are accepted"
+			};
+		api_url = req_api;
+	}
 
 	let api_error = "";
 	let resp = fetch_text_url(api_url, 20);
@@ -1833,6 +2303,7 @@ function method_check_core_update(req) {
 		let assets = (type(rel.assets) == "array") ? rel.assets : [];
 		let asset_name = "";
 		let download_url = "";
+		let asset_digest = "";
 		let suffix = "-" + triple + ".tar.gz";
 
 		for (let i = 0; i < length(assets); i++) {
@@ -1840,16 +2311,60 @@ function method_check_core_update(req) {
 			if (type(a) != "object")
 				continue;
 			let name = as_str(a.name);
-			let url = as_str(a.browser_download_url);
-			if (substr(name, 0, 8) == "concord-" && length(name) > length(suffix) &&
-			    substr(name, length(name) - length(suffix)) == suffix && url != "") {
-				asset_name = name;
-				download_url = url;
-				break;
-			}
+			let url = trim(as_str(a.browser_download_url));
+			if (substr(name, 0, 8) != "concord-" || length(name) <= length(suffix) ||
+			    substr(name, length(name) - length(suffix)) != suffix || url == "")
+				continue;
+			if (!valid_core_asset_name(name))
+				continue;
+			let parsed = parse_core_download_url(url);
+			if (parsed == null || parsed.asset_name != name)
+				continue;
+			if (tag != "" && parsed.tag != tag)
+				continue;
+			if (tag == "")
+				tag = parsed.tag;
+			asset_name = name;
+			download_url = parsed.url;
+			asset_digest = a.digest;
+			break;
 		}
 
 		if (download_url != "") {
+			if (!valid_core_tag(tag)) {
+				return {
+					ok: false,
+					current_version: current,
+					arch: triple,
+					error: "invalid release tag in GitHub release metadata"
+				};
+			}
+			let sha_res;
+			let digest_sha = sha256_from_digest_field(asset_digest);
+			if (digest_sha != "")
+				sha_res = { ok: true, sha256: digest_sha, source: "asset.digest" };
+			else
+				sha_res = fetch_expected_sha256_from_checksums(tag, asset_name, mirror, assets);
+			if (!sha_res.ok) {
+				return {
+					ok: false,
+					current_version: current,
+					arch: triple,
+					latest_tag: tag,
+					asset_name: asset_name,
+					error: "unable to obtain SHA-256 digest for " + asset_name + ": " +
+						as_str(sha_res.error ?? "checksum lookup failed")
+				};
+			}
+			let final_download_url = apply_github_mirror(download_url, mirror);
+			if (!valid_https_url(final_download_url)) {
+				return {
+					ok: false,
+					current_version: current,
+					arch: triple,
+					error: "invalid mirrored download URL; require https://"
+				};
+			}
 			let cur_norm = norm_ver_token(current);
 			let tag_norm = norm_ver_token(tag);
 			let update_available = (cur_norm == "" || tag_norm == "") ? true : (cur_norm != tag_norm);
@@ -1860,19 +2375,27 @@ function method_check_core_update(req) {
 				current_version: current,
 				latest_tag: tag,
 				asset_name: asset_name,
-				download_url: apply_github_mirror(download_url, mirror),
+				download_url: final_download_url,
+				expected_sha256: sha_res.sha256,
+				sha256_source: as_str(sha_res.source ?? ""),
 				release_url: as_str(rel.html_url),
 				update_available: update_available
 			};
 		}
-		api_error = "no release asset found for " + triple;
+		api_error = "no allowlisted release asset found for " + triple;
 	}
 
 	// Fallback: probe the GitHub release redirect (optionally through a mirror)
 	// and derive the asset name from the final redirected tag URL.
 	let probe_url = apply_github_mirror("https://github.com/concord-net/concord/releases/latest", mirror);
+	if (!valid_https_url(probe_url)) {
+		let err = api_error != "" ? api_error : "failed to prepare fallback release probe URL";
+		return { ok: false, current_version: current, arch: triple, error: err };
+	}
 	let probe = fetch_redirect_url(probe_url);
 	let tag = probe.ok ? extract_release_tag(probe.url) : "";
+	if (tag != "" && !valid_core_tag(tag))
+		tag = "";
 	if (tag == "") {
 		let err = api_error != "" ? api_error : "failed to determine latest Concord release tag";
 		if (!probe.ok && probe.error)
@@ -1884,8 +2407,26 @@ function method_check_core_update(req) {
 	}
 
 	let asset_name = "concord-" + tag + "-" + triple + ".tar.gz";
+	if (!valid_core_asset_name(asset_name))
+		return { ok: false, current_version: current, arch: triple, error: "invalid derived release asset name" };
 	let direct_url = "https://github.com/concord-net/concord/releases/download/" + tag + "/" + asset_name;
+	if (parse_core_download_url(direct_url) == null)
+		return { ok: false, current_version: current, arch: triple, error: "derived release asset URL is not allowlisted" };
 	let download_url = apply_github_mirror(direct_url, mirror);
+	if (!valid_https_url(download_url))
+		return { ok: false, current_version: current, arch: triple, error: "invalid mirrored download URL; require https://" };
+	let sha_res = fetch_expected_sha256_from_checksums(tag, asset_name, mirror, []);
+	if (!sha_res.ok) {
+		return {
+			ok: false,
+			current_version: current,
+			arch: triple,
+			latest_tag: tag,
+			asset_name: asset_name,
+			error: "unable to obtain SHA-256 digest for " + asset_name + ": " +
+				as_str(sha_res.error ?? "checksum lookup failed")
+		};
+	}
 	let cur_norm = norm_ver_token(current);
 	let tag_norm = norm_ver_token(tag);
 	let update_available = (cur_norm == "" || tag_norm == "") ? true : (cur_norm != tag_norm);
@@ -1897,6 +2438,8 @@ function method_check_core_update(req) {
 		latest_tag: tag,
 		asset_name: asset_name,
 		download_url: download_url,
+		expected_sha256: sha_res.sha256,
+		sha256_source: as_str(sha_res.source ?? ""),
 		release_url: "https://github.com/concord-net/concord/releases/tag/" + tag,
 		update_available: update_available,
 		fallback: true
@@ -1914,19 +2457,55 @@ function method_update_core(req) {
 	let prev_ver = concord_version();
 	let url = trim(as_str(req.url));
 	let tag = "";
+	let asset_name = "";
+	let expected_sha = "";
+
+	if (mirror != "" && !valid_https_url(mirror))
+		return { ok: false, error: "github_mirror must use https:// for core updates" };
 
 	if (url == "") {
 		let chk = method_check_core_update(req);
 		if (!chk.ok)
 			return chk;
-		url = chk.download_url;
-		tag = chk.latest_tag;
-	} else if (!valid_url(url)) {
-		return { ok: false, error: "invalid download URL" };
+		url = trim(as_str(chk.download_url));
+		tag = trim(as_str(chk.latest_tag));
+		asset_name = trim(as_str(chk.asset_name));
+		expected_sha = normalize_sha256(chk.expected_sha256 ?? "");
+		if (url == "")
+			return { ok: false, error: "core update check returned no download URL" };
 	}
-	url = apply_github_mirror(url, mirror);
-	if (!valid_url(url))
-		return { ok: false, error: "invalid download URL" };
+
+	let resolved = resolve_core_download_url(url, mirror);
+	if (!resolved.ok)
+		return resolved;
+	if (tag != "" && resolved.tag != tag)
+		return { ok: false, error: "download URL tag does not match release tag" };
+	if (asset_name != "" && resolved.asset_name != asset_name)
+		return { ok: false, error: "download URL asset does not match release asset name" };
+	tag = resolved.tag;
+	asset_name = resolved.asset_name;
+	url = resolved.final_url;
+	if (!valid_https_url(url))
+		return { ok: false, error: "invalid download URL; require https://" };
+
+	if (expected_sha == "") {
+		let sha_res = resolve_expected_sha256_for_release(tag, asset_name, mirror);
+		if (!sha_res.ok)
+			return {
+				ok: false,
+				error: as_str(sha_res.error ?? "unable to obtain expected SHA-256 digest"),
+				latest_tag: tag,
+				asset_name: asset_name
+			};
+		expected_sha = normalize_sha256(sha_res.sha256);
+	}
+	if (expected_sha == "")
+		return {
+			ok: false,
+			error: "no valid SHA-256 digest available for " + asset_name + "; refusing update",
+			latest_tag: tag,
+			asset_name: asset_name
+		};
 
 	let work_dir = "/tmp/chord/core-update";
 	run("rm -rf " + shquote(work_dir));
@@ -1938,6 +2517,33 @@ function method_update_core(req) {
 	if (!dl.ok) {
 		run("rm -rf " + shquote(work_dir));
 		return dl;
+	}
+
+	// Mandatory SHA-256 verification before extraction/install.
+	let actual = compute_file_sha256(archive);
+	if (!actual.ok) {
+		run("rm -rf " + shquote(work_dir));
+		return { ok: false, error: as_str(actual.error ?? "failed to compute SHA-256") };
+	}
+	if (actual.sha256 != expected_sha) {
+		run("rm -rf " + shquote(work_dir));
+		return {
+			ok: false,
+			error: "SHA-256 verification failed for concord.tar.gz (expected " + expected_sha +
+				", got " + actual.sha256 + ")",
+			expected_sha256: expected_sha,
+			actual_sha256: actual.sha256
+		};
+	}
+
+	// Validate every tar entry's path and type before extracting.
+	let tv = validate_archive_entries(archive);
+	if (!tv.ok) {
+		run("rm -rf " + shquote(work_dir));
+		let res = { ok: false, error: as_str(tv.error ?? "unsafe archive rejected") };
+		if (tv.output != null)
+			res.output = tv.output;
+		return res;
 	}
 
 	let ext = run("tar -xzf " + shquote(archive) + " -C " + shquote(work_dir + "/extract"));

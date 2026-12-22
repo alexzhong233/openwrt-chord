@@ -32,7 +32,47 @@ function escape_include_path(path) {
 	return out;
 }
 
-function collect_nft_dropins(dir) {
+function validate_nft_candidate(base_ruleset, dropin_paths, run_dir) {
+	if (run_dir == null || run_dir == "")
+		run_dir = "/tmp/chord/run";
+	mkdir(run_dir, 493);
+	let tmp = run_dir + "/dropin-check.nft";
+	let text = base_ruleset;
+	for (let i = 0; i < length(dropin_paths); i++)
+		text += "include \"" + escape_include_path(dropin_paths[i]) + "\"\n";
+	if (writefile(tmp, text) == null)
+		return { code: 1, output: "failed to write " + tmp };
+	let res = run_cmd("nft -c -f " + shquote(tmp));
+	unlink(tmp);
+	return res;
+}
+
+function validate_nft_dropin_isolated(path, run_dir) {
+	if (run_dir == null || run_dir == "")
+		run_dir = "/tmp/chord/run";
+	let data = readfile(path);
+	if (data == null)
+		return { code: 1, output: "failed to read " + path };
+	mkdir(run_dir, 493);
+	let tmp = run_dir + "/dropin-check.nft";
+	// A drop-in usually declares a full `table inet chord { ... }` block,
+	// but plain chain fragments are also accepted when wrapped.
+	let variants = [data, "table inet chord_dropin_check {\n" + data + "\n}\n"];
+	let last = { code: 1, output: "no validation attempted" };
+	for (let i = 0; i < length(variants); i++) {
+		if (writefile(tmp, variants[i]) == null)
+			return { code: 1, output: "failed to write " + tmp };
+		last = run_cmd("nft -c -f " + shquote(tmp));
+		if (last.code == 0) {
+			unlink(tmp);
+			return last;
+		}
+	}
+	unlink(tmp);
+	return last;
+}
+
+function collect_nft_dropins(dir, run_dir, base_ruleset) {
 	let out = [];
 	let names = lsdir(dir);
 	if (names == null)
@@ -61,6 +101,19 @@ function collect_nft_dropins(dir) {
 			continue;
 		if (trim(data) == "")
 			continue;
+		let res;
+		let candidate = [];
+		for (let j = 0; j < length(out); j++)
+			candidate[length(candidate)] = out[j];
+		candidate[length(candidate)] = full;
+		if (base_ruleset != null)
+			res = validate_nft_candidate(base_ruleset, candidate, run_dir);
+		else
+			res = validate_nft_dropin_isolated(full, run_dir);
+		if (res.code != 0) {
+			log_warn("skipping invalid nft drop-in " + full + ": " + trim(res.output));
+			continue;
+		}
 		out[length(out)] = full;
 	}
 	return out;
@@ -367,8 +420,9 @@ function get_section(cursor, name) {
 	return cursor.get_all("chord", name) ?? {};
 }
 
-function collect_cgroups(proxy) {
+function collect_cgroups(proxy, run_dir) {
 	let out = [];
+	let missing = [];
 	let names = opt_list(proxy, "bypass_cgroup");
 	for (let i = 0; i < length(names); i++) {
 		let p = as_trim(names[i]);
@@ -400,9 +454,31 @@ function collect_cgroups(proxy) {
 		let cg_fs = "/sys/fs/cgroup/" + norm;
 		if (norm == "services/chord" && !access(cg_fs) && access("/sys/fs/cgroup/services"))
 			mkdir(cg_fs, 448);
-		if (!access(cg_fs))
+		if (!access(cg_fs)) {
+			add_unique(missing, norm);
 			continue;
+		}
 		add_unique(out, { level: length(parts), path: norm });
+	}
+	if (run_dir != null && run_dir != "") {
+		let missing_file = run_dir + "/missing-cgroups";
+		if (length(missing) > 0) {
+			mkdir(run_dir, 493);
+			let content = "";
+			for (let i = 0; i < length(missing); i++)
+				content += missing[i] + "\n";
+			let tmp = missing_file + ".tmp";
+			if (writefile(tmp, content) != null) {
+				if (!rename(tmp, missing_file)) {
+					writefile(missing_file, content);
+					unlink(tmp);
+				}
+			} else {
+				writefile(missing_file, content);
+			}
+		} else if (access(missing_file)) {
+			unlink(missing_file);
+		}
 	}
 	return out;
 }
@@ -550,6 +626,24 @@ function collect_lan_ifaces(proxy) {
 	return out;
 }
 
+function iface_is_ethernet(name) {
+	let type_path = "/sys/class/net/" + name + "/type";
+	if (access(type_path)) {
+		let data = readfile(type_path);
+		if (data != null)
+			return trim(data) == "1";
+	}
+	// No sysfs entry: conservatively treat known L3 tunnel/PPP names as
+	// lacking Ethernet headers and everything else as Ethernet-like.
+	let l3_prefixes = ["wg", "pppoe-", "tun", "tailscale"];
+	for (let i = 0; i < length(l3_prefixes); i++) {
+		let p = l3_prefixes[i];
+		if (length(name) >= length(p) && substr(name, 0, length(p)) == p)
+			return false;
+	}
+	return true;
+}
+
 function read_ip_list(path, ipv6, dest) {
 	let data = readfile(path);
 	if (data == null)
@@ -623,6 +717,13 @@ function load_settings() {
 	read_ip_list(geodata_dir + "/china_ip.txt", false, china_v4);
 	read_ip_list(geodata_dir + "/china_ip6.txt", true, china_v6);
 
+	let lan_ifaces = collect_lan_ifaces(proxy);
+	let lan_l2_ifaces = [];
+	for (let i = 0; i < length(lan_ifaces); i++) {
+		if (iface_is_ethernet(lan_ifaces[i]))
+			lan_l2_ifaces[length(lan_l2_ifaces)] = lan_ifaces[i];
+	}
+
 	return {
 		run_dir: run_dir,
 		geodata_dir: geodata_dir,
@@ -639,11 +740,12 @@ function load_settings() {
 		routing_mark: valid_mark(opt(global, "routing_mark", "9011"), "9011"),
 		tproxy_mark: valid_mark(opt(proxy, "tproxy_mark", "0x2334"), "0x2334"),
 		tproxy_table: "" + parse_uint(opt(proxy, "tproxy_table", "233"), 233, 1, 252),
-		cgroups: collect_cgroups(proxy),
+		cgroups: collect_cgroups(proxy, run_dir),
 		bypass_users: collect_ids(proxy, "bypass_user"),
 		bypass_groups: collect_ids(proxy, "bypass_group"),
 		acl: collect_acl(cursor, proxy),
-		lan_ifaces: collect_lan_ifaces(proxy),
+		lan_ifaces: lan_ifaces,
+		lan_l2_ifaces: lan_l2_ifaces,
 		china_v4: china_v4,
 		china_v6: china_v6,
 		dns_access: dns_access,
@@ -670,12 +772,26 @@ function nft_elements(vals, quote) {
 	return out;
 }
 
-function emit_acl(lines, indent, acl) {
+function emit_acl(lines, indent, acl, s) {
+	let l2_count = (s != null && s.lan_l2_ifaces != null) ? length(s.lan_l2_ifaces) : 0;
+	let has_l2 = (l2_count > 0);
+	let has_l3 = true;
+	if (s != null && s.lan_ifaces != null)
+		has_l3 = (length(s.lan_ifaces) > l2_count);
+
 	if (acl.mode == "whitelist") {
-		lines[length(lines)] = indent + "meta nfproto ipv4 ether saddr != @acl_mac ip saddr != @acl_ip return";
-		lines[length(lines)] = indent + "meta nfproto ipv6 ether saddr != @acl_mac ip6 saddr != @acl_ip6 return";
+		if (has_l2) {
+			lines[length(lines)] = indent + "iifname @lan_l2_ifaces meta nfproto ipv4 ether saddr != @acl_mac ip saddr != @acl_ip return";
+			lines[length(lines)] = indent + "iifname @lan_l2_ifaces meta nfproto ipv6 ether saddr != @acl_mac ip6 saddr != @acl_ip6 return";
+		}
+		if (!has_l2 || has_l3) {
+			let l3_guard = has_l2 ? "iifname != @lan_l2_ifaces " : "";
+			lines[length(lines)] = indent + l3_guard + "meta nfproto ipv4 ip saddr != @acl_ip return";
+			lines[length(lines)] = indent + l3_guard + "meta nfproto ipv6 ip6 saddr != @acl_ip6 return";
+		}
 	} else if (acl.mode == "blacklist") {
-		lines[length(lines)] = indent + "ether saddr @acl_mac return";
+		if (has_l2)
+			lines[length(lines)] = indent + "iifname @lan_l2_ifaces ether saddr @acl_mac return";
 		lines[length(lines)] = indent + "meta nfproto ipv4 ip saddr @acl_ip return";
 		lines[length(lines)] = indent + "meta nfproto ipv6 ip6 saddr @acl_ip6 return";
 	}
@@ -712,7 +828,7 @@ function emit_common_bypass(lines, indent, is_output, s, include_acl) {
 	}
 
 	if (include_acl)
-		emit_acl(lines, indent, s.acl);
+		emit_acl(lines, indent, s.acl, s);
 }
 
 function emit_sets(lines, s) {
@@ -758,6 +874,13 @@ function emit_sets(lines, s) {
 	lines[length(lines)] = "    type ifname";
 	lines[length(lines)] = "    elements = { " + nft_elements(s.lan_ifaces, true) + " }";
 	lines[length(lines)] = "  }";
+
+	if (length(s.lan_l2_ifaces) > 0) {
+		lines[length(lines)] = "  set lan_l2_ifaces {";
+		lines[length(lines)] = "    type ifname";
+		lines[length(lines)] = "    elements = { " + nft_elements(s.lan_l2_ifaces, true) + " }";
+		lines[length(lines)] = "  }";
+	}
 }
 
 function emit_dns_nat_rules(lines, indent, s) {
@@ -774,9 +897,13 @@ function emit_dns_output_rules(lines, indent, s) {
 		return;
 	lines[length(lines)] = indent + "# router-local :53 -> loopback goes to tap :" + s.tap_port + ", non-loopback goes to 127.0.0.1-bound core :" + s.core_dns_port + " (keeps UDP conntrack src=127.0.0.1)";
 	lines[length(lines)] = indent + "meta nfproto ipv4 ip daddr 127.0.0.1 meta l4proto { tcp, udp } th dport 53 redirect to :" + s.tap_port;
-	lines[length(lines)] = indent + "meta nfproto ipv4 ip daddr != 127.0.0.1 meta l4proto { tcp, udp } th dport 53 redirect to :" + s.core_dns_port;
-	if (s.dns_ipv6)
+	if (s.exclusive_53)
+		lines[length(lines)] = indent + "meta nfproto ipv4 ip daddr != 127.0.0.1 meta l4proto { tcp, udp } th dport 53 redirect to :" + s.core_dns_port;
+	if (s.dns_ipv6) {
 		lines[length(lines)] = indent + "meta nfproto ipv6 ip6 daddr ::1 meta l4proto { tcp, udp } th dport 53 redirect to :" + s.tap_port;
+		if (s.exclusive_53)
+			lines[length(lines)] = indent + "meta nfproto ipv6 ip6 daddr != ::1 meta l4proto { tcp, udp } th dport 53 redirect to :" + s.core_dns_port;
+	}
 }
 
 function emit_cgroup_rules(lines, indent, s) {
@@ -808,7 +935,7 @@ function emit_tproxy_chains(lines, s, use_own_dns_chains) {
 		lines[length(lines)] = "    type nat hook prerouting priority dstnat + 1; policy accept;";
 		lines[length(lines)] = "    iifname \"lo\" return";
 		lines[length(lines)] = "    iifname != @lan_ifaces return";
-		emit_acl(lines, "    ", s.acl);
+		emit_acl(lines, "    ", s.acl, s);
 		emit_dns_nat_rules(lines, "    ", s);
 		lines[length(lines)] = "  }";
 	}
@@ -820,7 +947,7 @@ function emit_tproxy_chains(lines, s, use_own_dns_chains) {
 	lines[length(lines)] = "    type filter hook prerouting priority mangle; policy accept;";
 	lines[length(lines)] = "    iifname \"lo\" return";
 	lines[length(lines)] = "    iifname != @lan_ifaces return";
-	emit_acl(lines, "    ", s.acl);
+	emit_acl(lines, "    ", s.acl, s);
 	emit_common_bypass(lines, "    ", false, s, false);
 	lines[length(lines)] = "    meta l4proto { tcp, udp } th dport 53 return";
 	if (s.ipv4)
@@ -854,7 +981,7 @@ function emit_redirect_chains(lines, s, tcp_redirect) {
 		: "    # DNS-only NAT chain (TCP/UDP proxy disabled)";
 	lines[length(lines)] = "    type nat hook prerouting priority dstnat + 1; policy accept;";
 	lines[length(lines)] = "    iifname \"lo\" return";
-	emit_acl(lines, "    ", s.acl);
+	emit_acl(lines, "    ", s.acl, s);
 	emit_dns_nat_rules(lines, "    ", s);
 	lines[length(lines)] = "    iifname != @lan_ifaces return";
 	emit_common_bypass(lines, "    ", false, s, false);
@@ -907,10 +1034,12 @@ function build_ruleset(s) {
 	emit_sets(lines, s);
 	emit_proxy_chains(lines, s);
 	lines[length(lines)] = "}";
-	let dropins = collect_nft_dropins(NFT_DROPIN_DIR);
+	let base_ruleset = join("\n", lines) + "\n";
+	let dropins = collect_nft_dropins(NFT_DROPIN_DIR, s.run_dir, base_ruleset);
+	let out = base_ruleset;
 	for (let i = 0; i < length(dropins); i++)
-		lines[length(lines)] = "include \"" + escape_include_path(dropins[i]) + "\"";
-	return join("\n", lines) + "\n";
+		out += "include \"" + escape_include_path(dropins[i]) + "\"\n";
+	return out;
 }
 
 function apply_nft(ruleset, run_dir) {

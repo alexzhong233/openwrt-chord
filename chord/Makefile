@@ -10,7 +10,21 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=chord
 PKG_VERSION:=0.1.1.3
 PKG_RELEASE:=1
-PKG_UPSTREAM_TAG:=v0.1.1%2B3
+
+# Derive the upstream release tag and asset version from PKG_VERSION so
+# sync-upstream.yml can bump PKG_VERSION without leaving a stale tag behind.
+# Accepts both 4-part dot builds (X.Y.Z.N -> vX.Y.Z%2BN) and plus builds
+# (X.Y.Z+N -> vX.Y.Z%2BN), while asset names use dot-separated versions
+# (concord-vX.Y.Z.N-<triple>.tar.gz).
+CONCORD_ASSET_VER:=$(subst +,.,$(PKG_VERSION))
+CONCORD_VER_PARTS:=$(subst ., ,$(CONCORD_ASSET_VER))
+ifeq ($(words $(CONCORD_VER_PARTS)),4)
+  CONCORD_VER_BASE:=$(word 1,$(CONCORD_VER_PARTS)).$(word 2,$(CONCORD_VER_PARTS)).$(word 3,$(CONCORD_VER_PARTS))
+  CONCORD_VER_BUILD:=$(word 4,$(CONCORD_VER_PARTS))
+  PKG_UPSTREAM_TAG:=v$(CONCORD_VER_BASE)%2B$(CONCORD_VER_BUILD)
+else
+  PKG_UPSTREAM_TAG:=v$(CONCORD_ASSET_VER)
+endif
 
 # The upstream release publishes prebuilt Linux musl archives for x86_64 and
 # aarch64. File names use dot-separated build versions (v0.1.1+3 -> 0.1.1.3).
@@ -25,7 +39,7 @@ else
   CONCORD_SHA256:=skip
 endif
 
-PKG_SOURCE:=concord-v$(PKG_VERSION)-$(CONCORD_RUST_TRIPLE).tar.gz
+PKG_SOURCE:=concord-v$(CONCORD_ASSET_VER)-$(CONCORD_RUST_TRIPLE).tar.gz
 PKG_SOURCE_URL:=https://github.com/concord-net/concord/releases/download/$(PKG_UPSTREAM_TAG)
 PKG_HASH:=$(CONCORD_SHA256)
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
@@ -90,6 +104,8 @@ define Package/chord/install
 	$(INSTALL_CONF) ./files/chord.config $(1)/etc/config/chord
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/chord.init $(1)/etc/init.d/chord
+	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
+	$(INSTALL_BIN) ./files/chord.hotplug $(1)/etc/hotplug.d/iface/95-chord
 	$(INSTALL_DIR) $(1)/usr/lib/chord
 	$(INSTALL_DATA) ./files/lib/firewall.uc $(1)/usr/lib/chord/firewall.uc
 	$(INSTALL_DATA) ./files/lib/dns_mode.uc $(1)/usr/lib/chord/dns_mode.uc

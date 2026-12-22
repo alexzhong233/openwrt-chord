@@ -18,6 +18,7 @@ XBOX_ACTIVE_FILE=$XBOX_RUNTIME_DIR/active
 XBOX_ONLINE_GH_PATH="concord-net/openwrt-chord/main/chord-addon-xbox/files/default-candidates.tsv"
 XBOX_ONLINE_CANDIDATES_RAW="https://raw.githubusercontent.com/$XBOX_ONLINE_GH_PATH"
 XBOX_ONLINE_CANDIDATES_JSDELIVR="https://cdn.jsdelivr.net/gh/concord-net/openwrt-chord@main/chord-addon-xbox/files/default-candidates.tsv"
+xbox_tap_port=1053
 
 xbox_log() {
 	logger -t chord-xbox "$*" 2>/dev/null || true
@@ -184,6 +185,60 @@ xbox_is_ipv4() {
 		}'
 }
 
+xbox_is_ipv6() {
+	case "$1" in
+		''|*[!0-9A-Fa-f:.]*) return 1 ;;
+	esac
+	[ "${#1}" -le 45 ] || return 1
+	printf '%s\n' "$1" | awk '
+		function is_ipv4(s,   n, p, i) {
+			if (s !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) return 0
+			n = split(s, p, ".")
+			if (n != 4) return 0
+			for (i = 1; i <= 4; i++) {
+				if (length(p[i]) > 3) return 0
+				if (length(p[i]) > 1 && substr(p[i], 1, 1) == "0") return 0
+				if (p[i] + 0 > 255) return 0
+			}
+			return 1
+		}
+		function check_side(s, allow_v4,   n, a, i) {
+			if (s == "") return 0
+			n = split(s, a, ":")
+			for (i = 1; i <= n; i++) {
+				if (a[i] == "") return -1
+				if (a[i] ~ /\./) {
+					if (!allow_v4 || i != n) return -1
+					if (!is_ipv4(a[i])) return -1
+					return n + 1
+				}
+				if (a[i] !~ /^[0-9A-Fa-f][0-9A-Fa-f]?[0-9A-Fa-f]?[0-9A-Fa-f]?$/) return -1
+			}
+			return n
+		}
+		{
+			v = $0
+			if (v == "" || index(v, ":") == 0) exit 1
+			if (index(v, ":::") > 0) exit 1
+			dc = index(v, "::")
+			if (dc > 0) {
+				left = substr(v, 1, dc - 1)
+				right = substr(v, dc + 2)
+				if (index(right, "::") > 0) exit 1
+				lc = check_side(left, 0)
+				if (lc < 0) exit 1
+				rc = check_side(right, 1)
+				if (rc < 0) exit 1
+				if (lc == 0 && rc == 0) exit 0
+				if (lc + rc >= 8) exit 1
+				exit 0
+			}
+			if (check_side(v, 1) != 8) exit 1
+			exit 0
+		}
+	'
+}
+
 xbox_is_domain() {
 	case "$1" in
 		''|*[!A-Za-z0-9._-]*|.*|*..*|*.) return 1 ;;
@@ -221,6 +276,8 @@ _xbox_collect_client() {
 	local c
 	if xbox_is_ipv4 "$1"; then
 		c="$1"
+	elif xbox_is_ipv6 "$1"; then
+		c="$(printf '%s' "$1" | tr 'A-F' 'a-f')"
 	elif c=$(xbox_normalize_mac "$1"); then
 		:
 	else
@@ -253,12 +310,14 @@ _xbox_collect_custom_host() {
 }
 
 xbox_load_config() {
+	local tap_port=''
 	[ -r /lib/functions.sh ] && . /lib/functions.sh
 
 	xbox_loaded=1
 	xbox_enabled=0
 	xbox_mode=global
 	xbox_dns_port=15353
+	xbox_tap_port=1053
 	xbox_filter_aaaa=0
 	xbox_cn_cname_redirect=1
 	xbox_enable_main=0
@@ -323,6 +382,11 @@ xbox_load_config() {
 
 	config_list_foreach main clients _xbox_collect_client
 	config_list_foreach main custom_hosts _xbox_collect_custom_host
+
+	tap_port="$(uci -q get chord.dns.tap_port 2>/dev/null || true)"
+	if xbox_valid_port "$tap_port"; then
+		xbox_tap_port="$tap_port"
+	fi
 	return 0
 }
 
@@ -609,7 +673,7 @@ xbox_write_dnsmasq_conf() {
 		printf 'no-resolv\n'
 		printf 'no-hosts\n'
 		printf 'local-service\n'
-		printf 'server=127.0.0.1#1053\n'
+		printf 'server=127.0.0.1#%s\n' "$xbox_tap_port"
 		printf 'pid-file=%s\n' "$XBOX_DNSMASQ_PID"
 		if [ "$xbox_filter_aaaa" = "1" ]; then
 			printf 'filter-AAAA\n'
@@ -661,12 +725,14 @@ xbox_write_dnsmasq_conf() {
 
 xbox_write_nft() {
 	local out="$1"
-	local ips='' macs='' c
+	local ips='' ips6='' macs='' c
 	local tmp="${out}.tmp.$$"
 
 	for c in $xbox_clients; do
 		if xbox_is_ipv4 "$c"; then
 			ips="${ips:+$ips, }$c"
+		elif xbox_is_ipv6 "$c"; then
+			ips6="${ips6:+$ips6, }$c"
 		else
 			macs="${macs:+$macs, }$c"
 		fi
@@ -683,8 +749,12 @@ xbox_write_nft() {
 		if [ -n "$ips" ]; then
 			printf '\t\tmeta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 ip saddr { %s } redirect to :%s\n' "$ips" "$xbox_dns_port"
 		fi
+		if [ -n "$ips6" ]; then
+			printf '\t\tmeta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 ip6 saddr { %s } redirect to :%s\n' "$ips6" "$xbox_dns_port"
+		fi
 		if [ -n "$macs" ]; then
 			printf '\t\tmeta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 ether saddr { %s } redirect to :%s\n' "$macs" "$xbox_dns_port"
+			printf '\t\tmeta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 ether saddr { %s } redirect to :%s\n' "$macs" "$xbox_dns_port"
 		fi
 		printf '\t}\n'
 		printf '}\n'

@@ -23,13 +23,14 @@ pub struct DirectDnsDecision {
 pub fn parse_resolv_conf(content: &str, include_ipv6: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for raw_line in content.trim_start_matches('\u{FEFF}').lines() {
-        let line = raw_line
+        let no_hash = raw_line
             .split_once('#')
             .map(|(l, _)| l)
-            .unwrap_or(raw_line)
+            .unwrap_or(raw_line);
+        let line = no_hash
             .split_once(';')
             .map(|(l, _)| l)
-            .unwrap_or(raw_line)
+            .unwrap_or(no_hash)
             .trim();
         if line.is_empty() {
             continue;
@@ -194,6 +195,23 @@ nameserver fe80::1%eth0
         assert_eq!(list, vec!["192.168.1.1", "2408:8207::1", "8.8.8.8"]);
         let list_v4 = parse_resolv_conf(content, false);
         assert_eq!(list_v4, vec!["192.168.1.1", "8.8.8.8"]);
+    }
+
+    #[test]
+    fn comment_styles_are_stripped_in_any_order() {
+        let content = "\
+nameserver 192.0.2.1#hash-only-no-space
+nameserver 192.0.2.2;semi-only-no-space
+nameserver 192.0.2.3 # hash first ; semi second
+nameserver 192.0.2.4 ; semi first # hash second
+#nameserver 192.0.2.99
+;nameserver 192.0.2.98
+";
+        let list = parse_resolv_conf(content, false);
+        assert_eq!(
+            list,
+            vec!["192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"]
+        );
     }
 
     #[test]
