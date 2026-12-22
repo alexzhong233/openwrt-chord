@@ -14,7 +14,7 @@
 
 'use strict';
 
-import { readfile, writefile, popen, access, unlink, rename } from 'fs';
+import { readfile, writefile, popen, access, unlink, rename, mkdir } from 'fs';
 import * as uci from 'uci';
 
 const NFT_TABLE = "chord";
@@ -320,6 +320,11 @@ function collect_cgroups(proxy) {
 				norm += "/";
 			norm += parts[j];
 		}
+		let cg_fs = "/sys/fs/cgroup/" + norm;
+		if (norm == "services/chord" && !access(cg_fs) && access("/sys/fs/cgroup/services"))
+			mkdir(cg_fs, 448);
+		if (!access(cg_fs))
+			continue;
 		add_unique(out, { level: length(parts), path: norm });
 	}
 	return out;
@@ -446,6 +451,9 @@ function read_ip_list(path, ipv6, dest) {
 	let data = readfile(path);
 	if (data == null)
 		return;
+	let seen = {};
+	for (let i = 0; i < length(dest); i++)
+		seen[dest[i]] = true;
 	let lines = split(data, "\n");
 	for (let i = 0; i < length(lines); i++) {
 		let line = trim(lines[i]);
@@ -454,10 +462,12 @@ function read_ip_list(path, ipv6, dest) {
 		let hash = index(line, "#");
 		if (hash >= 0)
 			line = trim(substr(line, 0, hash));
-		if (line == "")
+		if (line == "" || seen[line])
 			continue;
-		if (ipv6 ? valid_ipv6(line) : valid_ipv4(line))
-			add_unique(dest, line);
+		if (ipv6 ? valid_ipv6(line) : valid_ipv4(line)) {
+			seen[line] = true;
+			dest[length(dest)] = line;
+		}
 		if (length(dest) >= 100000)
 			break;
 	}
@@ -499,6 +509,7 @@ function load_settings() {
 		ipv6: as_bool(opt(proxy, "ipv6_proxy", "1"), true),
 		china_bypass: as_bool(opt(proxy, "china_ip_bypass", "1"), true),
 		router_proxy: as_bool(opt(proxy, "router_proxy", "1"), true),
+		routing_mark: valid_mark(opt(global, "routing_mark", "9011"), "9011"),
 		tproxy_mark: valid_mark(opt(proxy, "tproxy_mark", "0x2334"), "0x2334"),
 		tproxy_table: "" + parse_uint(opt(proxy, "tproxy_table", "233"), 233, 1, 252),
 		cgroups: collect_cgroups(proxy),
@@ -542,14 +553,16 @@ function emit_acl(lines, indent, acl) {
 }
 
 function emit_common_bypass(lines, indent, is_output, s, include_acl) {
-	if (is_output)
+	if (is_output) {
 		lines[length(lines)] = indent + "oifname \"lo\" return";
-	else
+		if (s.routing_mark != "" && s.routing_mark != "0")
+			lines[length(lines)] = indent + "meta mark " + s.routing_mark + " return";
+		for (let i = 0; i < length(s.cgroups); i++) {
+			let cg = s.cgroups[i];
+			lines[length(lines)] = indent + "socket cgroupv2 level " + cg.level + " \"" + cg.path + "\" return";
+		}
+	} else {
 		lines[length(lines)] = indent + "iifname \"lo\" return";
-
-	for (let i = 0; i < length(s.cgroups); i++) {
-		let cg = s.cgroups[i];
-		lines[length(lines)] = indent + "socket cgroupv2 level " + cg.level + " \"" + cg.path + "\" return";
 	}
 
 	// Local/private/multicast destinations are never proxied. 198.18.0.0/15
@@ -617,22 +630,25 @@ function emit_sets(lines, s) {
 function emit_dns_nat_rules(lines, indent, s) {
 	if (s.dns_off)
 		return;
-	lines[length(lines)] = indent + "# dnat mode: LAN :53 -> :" + s.tap_port;
-	lines[length(lines)] = indent + "iifname @lan_ifaces meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 dnat ip to 127.0.0.1:" + s.tap_port;
+	lines[length(lines)] = indent + "# redirect LAN :53 -> :" + s.tap_port + " (preserves real client source IP, IPv4+IPv6)";
+	lines[length(lines)] = indent + "iifname @lan_ifaces meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 redirect to :" + s.tap_port;
 	if (s.dns_ipv6)
-		lines[length(lines)] = indent + "iifname @lan_ifaces meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 dnat ip6 to [::1]:" + s.tap_port;
+		lines[length(lines)] = indent + "iifname @lan_ifaces meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 redirect to :" + s.tap_port;
 }
 
 function emit_dns_output_rules(lines, indent, s) {
 	if (s.dns_off)
 		return;
-	lines[length(lines)] = indent + "# exclusive_53: router-local :53 queries also go to tap :" + s.tap_port;
-	lines[length(lines)] = indent + "meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 dnat ip to 127.0.0.1:" + s.tap_port;
+	lines[length(lines)] = indent + "# router-local :53 -> loopback goes to tap :" + s.tap_port + ", non-loopback goes to 127.0.0.1-bound core :" + s.core_dns_port + " (keeps UDP conntrack src=127.0.0.1)";
+	lines[length(lines)] = indent + "meta nfproto ipv4 ip daddr 127.0.0.1 meta l4proto { tcp, udp } th dport 53 redirect to :" + s.tap_port;
+	lines[length(lines)] = indent + "meta nfproto ipv4 ip daddr != 127.0.0.1 meta l4proto { tcp, udp } th dport 53 redirect to :" + s.core_dns_port;
 	if (s.dns_ipv6)
-		lines[length(lines)] = indent + "meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 dnat ip6 to [::1]:" + s.tap_port;
+		lines[length(lines)] = indent + "meta nfproto ipv6 ip6 daddr ::1 meta l4proto { tcp, udp } th dport 53 redirect to :" + s.tap_port;
 }
 
 function emit_cgroup_rules(lines, indent, s) {
+	if (s.routing_mark != "" && s.routing_mark != "0")
+		lines[length(lines)] = indent + "meta mark " + s.routing_mark + " return";
 	for (let i = 0; i < length(s.cgroups); i++) {
 		let cg = s.cgroups[i];
 		lines[length(lines)] = indent + "socket cgroupv2 level " + cg.level + " \"" + cg.path + "\" return";
@@ -642,10 +658,9 @@ function emit_cgroup_rules(lines, indent, s) {
 function emit_tproxy_chains(lines, s) {
 	if (!s.dns_off) {
 		lines[length(lines)] = "  chain dns_nat {";
-		lines[length(lines)] = "    type nat hook prerouting priority -110; policy accept;";
+		lines[length(lines)] = "    type nat hook prerouting priority dstnat + 1; policy accept;";
 		lines[length(lines)] = "    iifname \"lo\" return";
 		lines[length(lines)] = "    iifname != @lan_ifaces return";
-		emit_cgroup_rules(lines, "    ", s);
 		emit_acl(lines, "    ", s.acl);
 		emit_dns_nat_rules(lines, "    ", s);
 		lines[length(lines)] = "  }";
@@ -653,10 +668,9 @@ function emit_tproxy_chains(lines, s) {
 
 	lines[length(lines)] = "  chain prerouting {";
 	lines[length(lines)] = "    # tproxy mode";
-	lines[length(lines)] = "    type filter hook prerouting priority -150; policy accept;";
+	lines[length(lines)] = "    type filter hook prerouting priority mangle; policy accept;";
 	lines[length(lines)] = "    iifname \"lo\" return";
 	lines[length(lines)] = "    iifname != @lan_ifaces return";
-	emit_cgroup_rules(lines, "    ", s);
 	emit_acl(lines, "    ", s.acl);
 	emit_common_bypass(lines, "    ", false, s, false);
 	lines[length(lines)] = "    meta l4proto { tcp, udp } th dport 53 return";
@@ -668,16 +682,16 @@ function emit_tproxy_chains(lines, s) {
 
 	if (s.router_proxy) {
 		lines[length(lines)] = "  chain output_mark {";
-		lines[length(lines)] = "    type route hook output priority -150; policy accept;";
+		lines[length(lines)] = "    type route hook output priority mangle; policy accept;";
 		emit_common_bypass(lines, "    ", true, s, false);
 		lines[length(lines)] = "    meta l4proto { tcp, udp } th dport 53 return";
 		lines[length(lines)] = "    meta l4proto { tcp, udp } meta mark set " + s.tproxy_mark + " accept";
 		lines[length(lines)] = "  }";
 	}
 
-	if (s.exclusive_53 && !s.dns_off) {
+	if (!s.dns_off) {
 		lines[length(lines)] = "  chain dns_output {";
-		lines[length(lines)] = "    type nat hook output priority -110; policy accept;";
+		lines[length(lines)] = "    type nat hook output priority filter; policy accept;";
 		emit_cgroup_rules(lines, "    ", s);
 		emit_dns_output_rules(lines, "    ", s);
 		lines[length(lines)] = "  }";
@@ -687,9 +701,8 @@ function emit_tproxy_chains(lines, s) {
 function emit_redirect_chains(lines, s) {
 	lines[length(lines)] = "  chain prerouting {";
 	lines[length(lines)] = "    # redirect mode (default) combined DNS/proxy NAT chain";
-	lines[length(lines)] = "    type nat hook prerouting priority -110; policy accept;";
+	lines[length(lines)] = "    type nat hook prerouting priority dstnat + 1; policy accept;";
 	lines[length(lines)] = "    iifname \"lo\" return";
-	emit_cgroup_rules(lines, "    ", s);
 	emit_acl(lines, "    ", s.acl);
 	emit_dns_nat_rules(lines, "    ", s);
 	lines[length(lines)] = "    iifname != @lan_ifaces return";
@@ -701,11 +714,11 @@ function emit_redirect_chains(lines, s) {
 		lines[length(lines)] = "    meta nfproto ipv6 meta l4proto tcp redirect to :" + s.redir_port;
 	lines[length(lines)] = "  }";
 
-	if (s.router_proxy || (s.exclusive_53 && !s.dns_off)) {
+	if (s.router_proxy || !s.dns_off) {
 		lines[length(lines)] = "  chain output {";
-		lines[length(lines)] = "    type nat hook output priority -110; policy accept;";
+		lines[length(lines)] = "    type nat hook output priority filter; policy accept;";
 		emit_cgroup_rules(lines, "    ", s);
-		if (s.exclusive_53)
+		if (!s.dns_off)
 			emit_dns_output_rules(lines, "    ", s);
 		if (s.router_proxy) {
 			emit_common_bypass(lines, "    ", true, s, false);

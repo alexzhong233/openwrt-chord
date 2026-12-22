@@ -453,6 +453,12 @@ prepare_runtime_mounts() {
 	if [ -d "$CONFIG_DIR/ruleset" ]; then
 		bind_mount_path "$CONFIG_DIR/ruleset" "$home_dir/ruleset"
 	fi
+	if [ -d "$CONFIG_DIR/proxy_provider" ]; then
+		bind_mount_path "$CONFIG_DIR/proxy_provider" "$home_dir/proxy_provider"
+	fi
+	if [ -d "$CONFIG_DIR/providers" ]; then
+		bind_mount_path "$CONFIG_DIR/providers" "$home_dir/providers"
+	fi
 }
 
 unmount_runtime_mounts() {
@@ -460,6 +466,8 @@ unmount_runtime_mounts() {
 	safe_umount "$home_dir/ui"
 	safe_umount "$home_dir/geodata"
 	safe_umount "$home_dir/ruleset"
+	safe_umount "$home_dir/proxy_provider"
+	safe_umount "$home_dir/providers"
 	for f in GeoSite.dat geoip.metadb Country.mmdb ASN.mmdb; do
 		safe_umount "$home_dir/$f"
 	done
