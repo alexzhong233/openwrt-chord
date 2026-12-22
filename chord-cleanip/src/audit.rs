@@ -807,7 +807,8 @@ fn build_isolated_yaml(
         "ebpf",
         "iptables",
         "interface-name",
-        "routing-mark",
+        "authentication",
+        "skip-auth-prefixes",
         "tunnels",
         "listeners",
         "proxy-providers",
@@ -2128,6 +2129,10 @@ proxies:
             None
         );
         assert_eq!(map.get(YamlValue::String("dns".into())), None);
+        assert_eq!(
+            map.get(YamlValue::String("authentication".into())),
+            None
+        );
         assert_eq!(
             map.get(YamlValue::String("proxy-providers".into())),
             None
