@@ -153,7 +153,9 @@ rpc_test_cdn() {
 		json_init
 		json_load "$input" 2>/dev/null || true
 		json_get_var host host 2>/dev/null || true
-		if json_select targets 2>/dev/null; then
+		local ttype=''
+		json_get_type ttype targets 2>/dev/null || true
+		if [ "$ttype" = 'array' ] && json_select targets 2>/dev/null; then
 			local i=1 v
 			while [ "$i" -le 64 ]; do
 				v=''
@@ -162,6 +164,10 @@ rpc_test_cdn() {
 				i=$((i + 1))
 			done
 			json_select .. 2>/dev/null || true
+		elif [ "$ttype" = 'string' ]; then
+			local raw_t=''
+			json_get_var raw_t targets 2>/dev/null || true
+			targets=$(printf '%s' "$raw_t" | tr ',' ' ')
 		fi
 	fi
 
@@ -177,7 +183,7 @@ rpc_test_cdn() {
 		jobs=$(xbox_default_test_jobs)
 	fi
 
-	out='['
+	out='{"ok":true,"items":['
 	for job in $jobs; do
 		ip="${job%%|*}"
 		h="${job#*|}"
@@ -188,7 +194,7 @@ rpc_test_cdn() {
 		first=0
 		out="$out{\"ip\":\"$ip\",\"ok\":$RES_OK,\"latency_ms\":$RES_LAT,\"http_code\":$RES_CODE}"
 	done
-	out="$out]"
+	out="$out]}"
 	printf '%s\n' "$out"
 }
 
@@ -338,7 +344,7 @@ case "$1" in
 	"status": {},
 	"apply": {},
 	"test_cdn": {
-		"targets": "array",
+		"targets": [],
 		"host": "string"
 	},
 	"logs": {}
