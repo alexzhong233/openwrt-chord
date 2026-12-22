@@ -423,25 +423,69 @@ function collect_acl(cursor, proxy) {
 	return res;
 }
 
-function collect_lan_ifaces() {
-	let out = [];
-	let nc = uci.cursor();
-	if (nc) {
-		nc.load("network");
-		let lan = nc.get_all("network", "lan");
-		if (lan) {
-			let keys = ["device", "ifname"];
-			for (let k = 0; k < length(keys); k++) {
-				let vals = as_array(lan[keys[k]]);
-				for (let i = 0; i < length(vals); i++) {
-					let name = as_trim(vals[i]);
-					if (name == "" || !valid_token(name))
-						continue;
-					add_unique(out, name);
-				}
-			}
+function resolve_network_devices(nc, net_name, out) {
+	let name = as_trim(net_name);
+	if (name == "" || !valid_token(name))
+		return;
+	// If it already exists as a Linux netdev (e.g. br-lan, wg0), include directly.
+	if (access("/sys/class/net/" + name)) {
+		add_unique(out, name);
+	}
+	if (!nc)
+		return;
+	let sec = nc.get_all("network", name);
+	if (!sec)
+		return;
+	let proto = as_trim(sec.proto);
+	if (proto == "wireguard") {
+		add_unique(out, name);
+		return;
+	}
+	let keys = ["device", "ifname"];
+	for (let k = 0; k < length(keys); k++) {
+		let vals = as_array(sec[keys[k]]);
+		for (let i = 0; i < length(vals); i++) {
+			let dev = as_trim(vals[i]);
+			if (dev != "" && valid_token(dev))
+				add_unique(out, dev);
 		}
 	}
+}
+
+function collect_lan_ifaces(proxy) {
+	let out = [];
+	let nc = uci.cursor();
+	if (nc)
+		nc.load("network");
+
+	// 1. Honor explicit proxy.lan_inbound_interface if configured.
+	let explicit = opt_list(proxy, "lan_inbound_interface");
+	if (length(explicit) > 0) {
+		for (let i = 0; i < length(explicit); i++)
+			resolve_network_devices(nc, explicit[i], out);
+	} else {
+		// 2. Otherwise auto-discover all networks/devices in firewall 'lan' zone (includes br-lan + WireGuard wg0, etc.).
+		let fc = uci.cursor();
+		if (fc) {
+			fc.load("firewall");
+			fc.foreach("firewall", "zone", function(z) {
+				if (z == null || as_trim(z.name) != "lan")
+					return;
+				let nets = as_array(z.network);
+				for (let i = 0; i < length(nets); i++)
+					resolve_network_devices(nc, nets[i], out);
+				let devs = as_array(z.device);
+				for (let i = 0; i < length(devs); i++) {
+					let d = as_trim(devs[i]);
+					if (d != "" && valid_token(d))
+						add_unique(out, d);
+				}
+			});
+		}
+		if (length(out) == 0)
+			resolve_network_devices(nc, "lan", out);
+	}
+
 	if (length(out) == 0)
 		out[0] = "br-lan";
 	return out;
@@ -514,7 +558,7 @@ function load_settings() {
 		tproxy_table: "" + parse_uint(opt(proxy, "tproxy_table", "233"), 233, 1, 252),
 		cgroups: collect_cgroups(proxy),
 		acl: collect_acl(cursor, proxy),
-		lan_ifaces: collect_lan_ifaces(),
+		lan_ifaces: collect_lan_ifaces(proxy),
 		china_v4: china_v4,
 		china_v6: china_v6,
 		dns_access: dns_access,

@@ -1,5 +1,6 @@
 'use strict';
 
+'require baseclass';
 'require rpc';
 
 var callStatus = rpc.declare({
@@ -108,7 +109,7 @@ var callUpdateAdblock = rpc.declare({
 	expect: {}
 });
 
-return {
+return baseclass.extend({
 	callStatus: callStatus,
 	callServiceAction: callServiceAction,
 	callListProfiles: callListProfiles,
@@ -125,4 +126,4 @@ return {
 	callDnsDevices: callDnsDevices,
 	callInstallUi: callInstallUi,
 	callUpdateAdblock: callUpdateAdblock
-};
+});
