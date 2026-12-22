@@ -631,6 +631,7 @@ rpc_auto_select() {
 	local rows='' gname cip note best1_ip='' best1_lat='' best1_spd=0 best2_ip='' best2_lat='' best2_spd=0
 	local p_opt='' b_opt='' changed=0 oknum work idx running i
 	local r_ip r_note r_ok r_lat r_spd r_code better
+	local raw_f norm_f has_imported
 	local tab max_cands=18 batch_size=6
 
 	if [ -n "$input" ]; then
@@ -667,6 +668,18 @@ rpc_auto_select() {
 	tab=$(printf '\t')
 	for g in $targets; do
 		host=$(xbox_platform_host "$g")
+		has_imported=''
+		if [ -r "$XBOX_IMPORTED_CANDIDATES" ]; then
+			has_imported=$(xbox_candidates_from_file "$XBOX_IMPORTED_CANDIDATES" "$g")
+		fi
+		if [ -z "$has_imported" ]; then
+			raw_f="$XBOX_RUNTIME_DIR/.auto-raw.$$.$g"
+			norm_f="$XBOX_RUNTIME_DIR/.auto-norm.$$.$g"
+			if xbox_fetch_online_candidates "github" "$g" "$raw_f" "$norm_f" >/dev/null 2>&1 && [ -s "$norm_f" ]; then
+				xbox_save_imported_candidates "$norm_f" "$g"
+			fi
+			rm -f "$raw_f" "$norm_f"
+		fi
 		rows=$(xbox_print_candidates "$g")
 		best1_ip=''
 		best1_lat=''

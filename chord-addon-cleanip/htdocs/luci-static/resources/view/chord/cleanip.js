@@ -782,18 +782,20 @@ return view.extend({
 			});
 		}
 
-		node.appendChild(E('table', { 'class': 'table cbi-section-table' }, [
-			E('thead', {}, E('tr', {}, [
-				E('th', {}, _('Node')),
-				E('th', {}, _('Provider')),
-				E('th', {}, _('Exit IP & Region')),
-				E('th', {}, _('IP Type')),
-				E('th', {}, _('Grade')),
-				E('th', {}, _('AI / Streaming')),
-				E('th', {}, _('Latency')),
-				E('th', {}, _('Stability'))
-			])),
-			E('tbody', {}, tbody)
+		node.appendChild(E('div', { 'style': 'overflow-x:auto;' }, [
+			E('table', { 'class': 'table cbi-section-table', 'style': 'width:100%;min-width:980px;' }, [
+				E('thead', {}, E('tr', {}, [
+					E('th', { 'style': 'min-width:140px;max-width:210px;' }, _('Node')),
+					E('th', { 'style': 'white-space:nowrap;' }, _('Provider')),
+					E('th', { 'style': 'min-width:210px;' }, _('Exit IP & Region')),
+					E('th', { 'style': 'white-space:nowrap;' }, _('IP Type')),
+					E('th', { 'style': 'white-space:nowrap;' }, _('Grade')),
+					E('th', { 'style': 'min-width:240px;white-space:nowrap;' }, _('AI / Streaming')),
+					E('th', { 'style': 'white-space:nowrap;' }, _('Latency')),
+					E('th', { 'style': 'white-space:nowrap;' }, _('Stability'))
+				])),
+				E('tbody', {}, tbody)
+			])
 		]));
 
 		node.appendChild(chordUi.pager({
@@ -814,20 +816,32 @@ return view.extend({
 	},
 
 	buildNodeRow: function(node) {
-		var nameCell = E('td', {}, [
-			E('strong', {}, node.name || _('Unknown')),
-			(node.error && !node.online) ? E('div', { 'class': 'chord-muted' }, String(node.error)) : E('span', {})
-		]);
+		var errStr = (node.error && !node.online) ? String(node.error) : '';
+		var nameChildren = [
+			E('div', { 'style': 'font-weight:600;word-break:break-word;line-height:1.35;' }, node.name || _('Unknown'))
+		];
+		if (errStr) {
+			nameChildren.push(E('div', {
+				'class': 'chord-muted',
+				'title': errStr,
+				'style': 'max-width:195px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:85%;margin-top:2px;'
+			}, errStr));
+		}
+		var nameCell = E('td', { 'style': 'max-width:210px;vertical-align:middle;' }, nameChildren);
 
-		var providerCell = E('td', {}, node.provider || _('default'));
+		var providerCell = E('td', { 'style': 'white-space:nowrap;vertical-align:middle;' }, node.provider || _('default'));
 
 		var exitChildren = [];
 		var ipv4 = node.exit_ipv4 || '';
 		var ipv6 = node.exit_ipv6 || '';
 		if (ipv4)
-			exitChildren.push(E('div', { 'style': 'font-family:monospace;' }, ipv4));
+			exitChildren.push(E('div', { 'style': 'font-family:monospace;white-space:nowrap;line-height:1.35;' }, ipv4));
 		if (ipv6)
-			exitChildren.push(E('div', { 'style': 'font-family:monospace;font-size:88%;word-break:break-all;' }, ipv6));
+			exitChildren.push(E('div', {
+				'class': 'chord-muted',
+				'title': ipv6,
+				'style': 'font-family:monospace;font-size:82%;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.3;'
+			}, ipv6));
 		if (!ipv4 && !ipv6)
 			exitChildren.push(E('div', { 'class': 'chord-muted' }, _('None')));
 		var geo = node.geo || null;
@@ -838,15 +852,17 @@ return view.extend({
 			var regionText = region;
 			if (geo.city && region.indexOf(geo.city) < 0)
 				regionText += ', ' + geo.city;
-			exitChildren.push(E('div', {}, regionText));
 			var isp = geo.isp || geo.org || geo.asn || '';
-			if (isp)
-				exitChildren.push(E('div', { 'class': 'chord-muted' }, isp));
+			exitChildren.push(E('div', { 'style': 'font-size:90%;line-height:1.35;margin-top:2px;' }, [
+				E('span', {}, regionText),
+				isp ? E('span', { 'class': 'chord-muted' }, ' · ' + isp) : E('span', {})
+			]));
 		} else {
-			exitChildren.push(E('div', { 'class': 'chord-muted' }, _('Unknown')));
+			exitChildren.push(E('div', { 'class': 'chord-muted', 'style': 'font-size:90%;' }, _('Unknown')));
 		}
-		var exitCell = E('td', {}, exitChildren);
+		var exitCell = E('td', { 'style': 'min-width:210px;max-width:280px;vertical-align:middle;' }, exitChildren);
 
+		var ipTypeNorm = trim(node.ip_type).toLowerCase();
 		var typeChips = [
 			chordUi.badge(ipTypeLabel(node.ip_type), ipTypeTone(node.ip_type))
 		];
@@ -855,40 +871,40 @@ return view.extend({
 			typeChips.push(chordUi.badge(_('Proxy Flag'), 'amber'));
 		if (flags.vpn)
 			typeChips.push(chordUi.badge(_('VPN Flag'), 'amber'));
-		if (flags.hosting)
+		if (flags.hosting && ipTypeNorm !== 'datacenter')
 			typeChips.push(chordUi.badge(_('Hosting'), 'red'));
-		var typeCell = E('td', {}, [
+		var typeCell = E('td', { 'style': 'white-space:nowrap;vertical-align:middle;' }, [
 			E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;' }, typeChips)
 		]);
 
 		var grade = node.purity && node.purity.grade ? node.purity.grade : 'D';
 		var score = node.purity && node.purity.score != null ? node.purity.score : 0;
-		var gradeCell = E('td', { 'style': 'white-space:nowrap;' }, [
+		var gradeCell = E('td', { 'style': 'white-space:nowrap;vertical-align:middle;' }, [
 			chordUi.badge(grade, gradeTone(grade)),
 			E('span', { 'class': 'chord-muted' }, ' ' + _('Score') + ' ' + String(score))
 		]);
 
-		var probeCell = E('td', {}, this.buildProbeCell(node));
+		var probeCell = E('td', { 'style': 'min-width:240px;white-space:nowrap;vertical-align:middle;' }, this.buildProbeCell(node));
 
 		var latency = node.online && node.latency_ms != null
 			? fmtNumber(node.latency_ms) + ' ' + _('ms')
 			: (node.online ? _('N/A') : _('Offline'));
-		var latencyCell = E('td', { 'style': 'white-space:nowrap;' }, latency);
+		var latencyCell = E('td', { 'style': 'white-space:nowrap;vertical-align:middle;' }, latency);
 
 		var stabilityChildren = [];
 		if (node.ip_changed) {
 			stabilityChildren.push(chordUi.badge(_('IP Changed'), 'amber'));
 			if (node.previous_ip)
-				stabilityChildren.push(E('div', { 'class': 'chord-muted' }, String(node.previous_ip)));
+				stabilityChildren.push(E('div', { 'class': 'chord-muted', 'style': 'font-size:85%;' }, String(node.previous_ip)));
 		} else if (node.online) {
 			stabilityChildren.push(chordUi.badge(_('Stable'), 'green'));
 		} else {
 			stabilityChildren.push(chordUi.badge(_('Offline'), 'red'));
 		}
 		if (node.ip_changes)
-			stabilityChildren.push(E('div', { 'class': 'chord-muted' },
+			stabilityChildren.push(E('div', { 'class': 'chord-muted', 'style': 'font-size:85%;' },
 				_('Changes') + ': ' + fmtNumber(node.ip_changes)));
-		var stabilityCell = E('td', {}, stabilityChildren);
+		var stabilityCell = E('td', { 'style': 'white-space:nowrap;vertical-align:middle;' }, stabilityChildren);
 
 		return E('tr', {}, [
 			nameCell, providerCell, exitCell, typeCell, gradeCell, probeCell, latencyCell, stabilityCell
@@ -900,18 +916,24 @@ return view.extend({
 			return E('span', { 'class': 'chord-muted' }, _('Disabled'));
 		var children = [];
 		if (node.ai) {
-			var aiChips = [E('span', { 'class': 'chord-muted' }, _('AI'))];
+			var aiChips = [E('span', {
+				'class': 'chord-muted',
+				'style': 'display:inline-block;min-width:36px;font-size:85%;'
+			}, _('AI'))];
 			Object.keys(node.ai).forEach(function(key) {
 				aiChips.push(chordUi.badge(serviceLabel(key), node.ai[key] ? 'green' : 'gray'));
 			});
-			children.push(E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;' }, aiChips));
+			children.push(E('div', { 'style': 'display:flex;flex-wrap:nowrap;gap:4px;align-items:center;margin-bottom:4px;' }, aiChips));
 		}
 		if (node.streaming) {
-			var streamChips = [E('span', { 'class': 'chord-muted' }, _('Streaming'))];
+			var streamChips = [E('span', {
+				'class': 'chord-muted',
+				'style': 'display:inline-block;min-width:36px;font-size:85%;'
+			}, _('Streaming'))];
 			Object.keys(node.streaming).forEach(function(key) {
 				streamChips.push(chordUi.badge(serviceLabel(key), node.streaming[key] ? 'green' : 'gray'));
 			});
-			children.push(E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;' }, streamChips));
+			children.push(E('div', { 'style': 'display:flex;flex-wrap:nowrap;gap:4px;align-items:center;' }, streamChips));
 		}
 		return children.length ? E('div', {}, children) : E('span', { 'class': 'chord-muted' }, _('Disabled'));
 	},

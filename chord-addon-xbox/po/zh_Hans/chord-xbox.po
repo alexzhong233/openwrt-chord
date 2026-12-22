@@ -558,3 +558,12 @@ msgstr "正在自动优选最快 CDN"
 
 msgid "No reachable CDN candidate IP was found for the enabled empty platforms."
 msgstr "已启用的留空平台未测出可用候选 IP。"
+
+msgid "Please enable at least one platform first."
+msgstr "请先启用至少一个游戏平台。"
+
+msgid "Fetching online candidates"
+msgstr "正在拉取在线候选"
+
+msgid "Toggle platforms below, then click \"Auto-Select Fastest for Enabled\" to fetch online candidates, benchmark, and lock the fastest primary/backup IPs."
+msgstr "勾选下方要加速的平台，点击「为已启用平台自动选择最快 IP」即可自动拉取在线候选列表、并发测速并锁定最快的主/备 IP。"

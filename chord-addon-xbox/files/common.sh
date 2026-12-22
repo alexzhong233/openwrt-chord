@@ -472,7 +472,8 @@ xbox_candidates_from_file() {
 }
 
 # Parse an XboxDownload IP.<Keyword>.txt list into "group<TAB>ip<TAB>note"
-# rows, keeping the first N unique valid IPv4 entries.
+# rows, evenly sampling up to N unique valid IPv4 entries across the full list
+# so multiple provinces and ISPs are represented.
 xbox_candidates_from_xboxdownload() {
 	local file="$1" group="$2" limit="${3:-30}"
 	[ -r "$file" ] || return 0
@@ -496,7 +497,7 @@ xbox_candidates_from_xboxdownload() {
 			}
 			return 1
 		}
-		BEGIN { OFS = "\t"; count = 0 }
+		BEGIN { OFS = "\t"; total = 0 }
 		{
 			line = trim($0)
 			if (line == "" || substr(line, 1, 1) == "#") next
@@ -510,9 +511,24 @@ xbox_candidates_from_xboxdownload() {
 				note = note (note == "" ? "" : " ") f[i]
 			}
 			seen[ip] = 1
-			count++
-			print group, ip, note
-			if (count >= limit) exit
+			total++
+			ips[total] = ip
+			notes[total] = note
+		}
+		END {
+			if (total <= 0) exit
+			if (limit <= 0 || total <= limit) {
+				for (i = 1; i <= total; i++)
+					print group, ips[i], notes[i]
+				exit
+			}
+			for (k = 0; k < limit; k++) {
+				idx = int(k * total / limit) + 1
+				if (idx > total) idx = total
+				if (idx in picked) continue
+				picked[idx] = 1
+				print group, ips[idx], notes[idx]
+			}
 		}
 	' "$file"
 }
@@ -520,10 +536,10 @@ xbox_candidates_from_xboxdownload() {
 xbox_print_candidates() {
 	local group="${1:-all}"
 	{
-		xbox_candidates_from_file "$XBOX_DEFAULT_CANDIDATES" "$group"
 		if [ -r "$XBOX_IMPORTED_CANDIDATES" ]; then
 			xbox_candidates_from_file "$XBOX_IMPORTED_CANDIDATES" "$group"
 		fi
+		xbox_candidates_from_file "$XBOX_DEFAULT_CANDIDATES" "$group"
 	} | awk -F '\t' 'NF >= 2 && !seen[$1 SUBSEP $2]++ { print $1 "\t" $2 "\t" $3 }'
 }
 

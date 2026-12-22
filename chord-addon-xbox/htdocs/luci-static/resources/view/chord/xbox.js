@@ -655,6 +655,11 @@ return view.extend({
 		}, chordUi.WIDTH.LONG, 4);
 
 		this.applyBtn = null;
+		this.autoSelectBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-positive',
+			'click': function() { return self.handleAutoSelectAll(); }
+		}, _('Auto-Select Fastest for Enabled'));
 
 		var advancedCard = E('div', {
 			'style': 'margin-top:16px;padding:14px 16px;border:1px solid rgba(128,128,128,0.3);border-radius:8px;'
@@ -694,9 +699,14 @@ return view.extend({
 
 		return E('div', {}, [
 			E('div', { 'class': 'cbi-section' }, [
-				E('h3', { 'style': 'margin-top:0;' }, _('Platform Rule Status')),
+				E('div', {
+					'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;'
+				}, [
+					E('h3', { 'style': 'margin:0;' }, _('Platform Rule Status')),
+					this.autoSelectBtn
+				]),
 				E('div', { 'class': 'cbi-value-description', 'style': 'margin-bottom:12px;' },
-					_('Each card shows whether a platform rule is active, its primary and backup CDN IPs, and a quick enable toggle.')),
+					_('Toggle platforms below, then click "Auto-Select Fastest for Enabled" to fetch online candidates, benchmark, and lock the fastest primary/backup IPs.')),
 				this.cardsNode
 			]),
 			modeCard
@@ -855,13 +865,8 @@ return view.extend({
 			'class': 'btn cbi-button cbi-button-action',
 			'click': function() { return self.runSpeedTest(group); }
 		}, _('Run Speed Test'));
-		var autoBtn = E('button', {
-			'type': 'button',
-			'class': 'btn cbi-button cbi-button-positive',
-			'click': function() { return self.handleAutoSelectAll(); }
-		}, _('Auto-Select Fastest for Enabled'));
 
-		this.speedButtons = [loadDefaultBtn, importOnlineBtn, testBtn, autoBtn];
+		this.speedButtons = [loadDefaultBtn, importOnlineBtn, testBtn];
 		this.speedResultsNode = E('div', { 'style': 'margin-top:12px;overflow-x:auto;' });
 
 		dom.content(this.speedDetailNode, [
@@ -880,7 +885,7 @@ return view.extend({
 			]),
 			E('div', {
 				'style': 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0;'
-			}, [testBtn, autoBtn]),
+			}, [testBtn]),
 			this.speedResultsNode
 		]);
 
@@ -1002,6 +1007,8 @@ return view.extend({
 			if (btn)
 				btn.disabled = !!busy;
 		});
+		if (this.autoSelectBtn)
+			this.autoSelectBtn.disabled = !!busy;
 	},
 
 	runSpeedTest: function(group) {
@@ -1171,16 +1178,20 @@ return view.extend({
 		if (this.applying || this._autoSelecting)
 			return Promise.resolve();
 
-		var emptyGroups = PLATFORM_GROUPS.filter(function(g) {
-			var primarySlot = g.slots && g.slots[0];
-			var primaryVal = primarySlot ? trim(self.data[primarySlot.key]) : '';
-			return self.data[g.enableKey] === '1' && !primaryVal;
+		var enabledGroups = PLATFORM_GROUPS.filter(function(g) {
+			return self.isPlatformEnabled(g);
 		});
-
-		if (!emptyGroups.length) {
-			notify('warning', _('No enabled platform has an empty IP to auto-select.'));
+		if (!enabledGroups.length) {
+			notify('warning', _('Please enable at least one platform first.'));
 			return Promise.resolve();
 		}
+
+		var emptyGroups = enabledGroups.filter(function(g) {
+			var primarySlot = g.slots && g.slots[0];
+			var primaryVal = primarySlot ? trim(self.data[primarySlot.key]) : '';
+			return !primaryVal;
+		});
+		var targetGroups = emptyGroups.length ? emptyGroups : enabledGroups;
 
 		this._autoSelecting = true;
 		this.setSpeedBusy(true);
@@ -1190,10 +1201,16 @@ return view.extend({
 			return self.saveConfig();
 		}).then(function() {
 			var chain = Promise.resolve();
-			emptyGroups.forEach(function(group, idx) {
+			targetGroups.forEach(function(group, idx) {
 				chain = chain.then(function() {
-					notify('info', _('Auto-selecting fastest CDN') + ' (' + (idx + 1) + '/' + emptyGroups.length + '): ' + group.title + '...', { id: 'xbox-auto-select' });
-					return callAutoSelect(group.id).then(function(raw) {
+					var prefix = '(' + (idx + 1) + '/' + targetGroups.length + ') ' + group.title;
+					notify('info', _('Fetching online candidates') + ' ' + prefix + '...', { id: 'xbox-auto-select' });
+					return callImportCandidates(group.id, 'online').catch(function() {
+						return null;
+					}).then(function() {
+						notify('info', _('Auto-selecting fastest CDN') + ' ' + prefix + '...', { id: 'xbox-auto-select' });
+						return callAutoSelect(group.id);
+					}).then(function(raw) {
 						var res = unwrapResult(raw) || {};
 						if (res.ok === false)
 							throw new Error(res.error || _('Auto-select failed'));
