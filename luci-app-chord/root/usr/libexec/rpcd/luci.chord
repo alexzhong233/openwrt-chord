@@ -7,7 +7,8 @@
 //   status, service_action, list_profiles, get_profile, save_profile,
 //   delete_profile, update_subscription, list_groups, preview_dns,
 //   import_auto_dns, quick_override, dns_logs, dns_stats, dns_devices,
-//   install_ui, update_adblock
+//   install_ui, update_adblock, get_identifiers, check_core_update,
+//   update_core
 //
 // Safety notes:
 //   - Profile names are validated against ^[A-Za-z0-9._-]+\.yaml$ and any
@@ -207,7 +208,9 @@ function find_section(sections, name) {
 }
 
 function is_list_key(key) {
-	if (key == "bypass_cgroup" || key == "direct_dns" || key == "proxy_dns" || key == "preset")
+	if (key == "bypass_cgroup" || key == "bypass_user" || key == "bypass_group" ||
+	    key == "direct_dns" || key == "proxy_dns" || key == "preset" ||
+	    key == "custom_mrs" || key == "lan_inbound_interface")
 		return true;
 	let suffixes = ["_list", "_lists", "_domains", "_cgroups", "_macs", "_ips", "_presets"];
 	let n = length(key);
@@ -875,6 +878,103 @@ function method_service_action(req) {
 /* -------------------------------------------------------------------------
  * ubus methods: profile management
  * ------------------------------------------------------------------------- */
+
+function add_sorted_unique(arr, val) {
+	let s = as_trim(val);
+	if (s == "")
+		return;
+	for (let i = 0; i < length(arr); i++) {
+		if (arr[i] == s)
+			return;
+	}
+	arr[length(arr)] = s;
+}
+
+function sort_strings(arr) {
+	for (let i = 1; i < length(arr); i++) {
+		let cur = arr[i];
+		let j = i - 1;
+		while (j >= 0 && arr[j] > cur) {
+			arr[j + 1] = arr[j];
+			j--;
+		}
+		arr[j + 1] = cur;
+	}
+	return arr;
+}
+
+function scan_cgroup_services() {
+	let out = [];
+	let root = "/sys/fs/cgroup/services";
+	if (!fs.access(root))
+		return out;
+	let r = run("find " + shquote(root) + " -maxdepth 2 -type d 2>/dev/null");
+	let lines = split(as_str(r.output), "\n");
+	let prefix = root + "/";
+	for (let i = 0; i < length(lines); i++) {
+		let p = trim(lines[i]);
+		if (p == "" || p == root)
+			continue;
+		if (substr(p, 0, length(prefix)) != prefix)
+			continue;
+		let rel = substr(p, length(prefix));
+		if (rel == "" || index(rel, "..") >= 0)
+			continue;
+		let segs = split(rel, "/");
+		if (length(segs) < 1 || length(segs) > 2)
+			continue;
+		let ok = true;
+		for (let j = 0; j < length(segs); j++) {
+			if (segs[j] == "" || substr(segs[j], 0, 1) == ".") {
+				ok = false;
+				break;
+			}
+		}
+		if (!ok)
+			continue;
+		add_sorted_unique(out, "services/" + rel);
+	}
+	return sort_strings(out);
+}
+
+function parse_identity_file(path) {
+	let out = [];
+	let content = fs.readfile(path);
+	if (content == null)
+		return out;
+	let lines = split(content, "\n");
+	for (let i = 0; i < length(lines); i++) {
+		let line = trim(lines[i]);
+		if (line == "" || substr(line, 0, 1) == "#")
+			continue;
+		let colon = index(line, ":");
+		let name = colon >= 0 ? substr(line, 0, colon) : line;
+		name = trim(name);
+		if (name == "")
+			continue;
+		let ok = true;
+		for (let j = 0; j < length(name); j++) {
+			let c = substr(name, j, 1);
+			if (c == " " || c == "\t" || c == "\r" || c == "\n") {
+				ok = false;
+				break;
+			}
+		}
+		if (!ok)
+			continue;
+		add_sorted_unique(out, name);
+	}
+	return sort_strings(out);
+}
+
+function method_get_identifiers(req) {
+	return {
+		ok: true,
+		cgroups: scan_cgroup_services(),
+		users: parse_identity_file("/etc/passwd"),
+		groups: parse_identity_file("/etc/group")
+	};
+}
 
 function method_list_profiles(req) {
 	let sections = read_uci_sections();
@@ -1603,6 +1703,100 @@ function download_large_file(url, dest, max_bytes) {
 	return { ok: true, size: st.size };
 }
 
+function url_host(url) {
+	let s = as_str(url);
+	let idx = index(s, "://");
+	if (idx < 0)
+		return "";
+	let rest = substr(s, idx + 3);
+	let slash = index(rest, "/");
+	let authority = slash >= 0 ? substr(rest, 0, slash) : rest;
+	let at = rindex(authority, "@");
+	if (at >= 0)
+		authority = substr(authority, at + 1);
+	let colon = index(authority, ":");
+	if (colon >= 0 && substr(authority, 0, 1) != "[")
+		authority = substr(authority, 0, colon);
+	return lower_ascii(authority);
+}
+
+function apply_github_mirror(url, mirror) {
+	let raw = as_str(url);
+	let u = trim(raw);
+	let m = trim(as_str(mirror));
+	if (u == "" || m == "")
+		return raw;
+	if (!valid_url(u))
+		return raw;
+	if (!valid_url(m))
+		return raw;
+	let host = url_host(u);
+	if (host != "github.com" && host != "www.github.com" &&
+	    host != "raw.githubusercontent.com")
+		return raw;
+	if (index(m, "{url}") >= 0)
+		return replace(m, "{url}", u);
+	if (substr(m, length(m) - 1) != "/")
+		m += "/";
+	return m + u;
+}
+
+function fetch_redirect_url(url) {
+	if (!valid_url(url))
+		return { ok: false, error: "invalid URL" };
+	if (run("command -v curl").code != 0)
+		return { ok: false, error: "curl is not installed" };
+	let cmd = "curl -sL -o /dev/null --connect-timeout 10 --max-time 25 -w '%{http_code} %{url_effective}' " + shquote(url);
+	let r = run(cmd);
+	if (r.code != 0)
+		return { ok: false, error: "redirect probe failed", output: truncate(r.output, 500) };
+	let lines = split(as_str(r.output), "\n");
+	let last = "";
+	for (let i = 0; i < length(lines); i++) {
+		let line = trim(lines[i]);
+		if (line != "")
+			last = line;
+	}
+	let sp = index(last, " ");
+	let code = 0;
+	let eff = "";
+	if (sp > 0 && match(substr(last, 0, sp), /^[0-9]+$/) != null) {
+		code = parse_uint(substr(last, 0, sp), 0);
+		eff = trim(substr(last, sp + 1));
+	} else if (substr(last, 0, 7) == "http://" || substr(last, 0, 8) == "https://") {
+		code = 200;
+		eff = last;
+	} else {
+		// Tolerate wrapper output that only contains a URL on one of the lines.
+		let lines2 = split(as_str(r.output), "\n");
+		for (let i = 0; i < length(lines2); i++) {
+			let candidate = trim(lines2[i]);
+			let pos = index(candidate, "http://");
+			if (pos < 0)
+				pos = index(candidate, "https://");
+			if (pos >= 0) {
+				code = 200;
+				eff = substr(candidate, pos);
+				break;
+			}
+		}
+	}
+	if (code < 200 || code >= 400 || eff == "")
+		return { ok: false, error: "redirect probe failed (HTTP " + code + ")", output: truncate(last, 500) };
+	return { ok: true, url: eff };
+}
+
+function extract_release_tag(url) {
+	let s = as_str(url);
+	let m = match(s, /\/releases\/tag\/([^\/?#]+)/);
+	if (m != null && length(m) > 1)
+		return trim(m[1]);
+	m = match(s, /\/tag\/([^\/?#]+)/);
+	if (m != null && length(m) > 1)
+		return trim(m[1]);
+	return "";
+}
+
 function norm_ver_token(v) {
 	let s = lower_ascii(trim(as_str(v)));
 	let m = match(s, /v?([0-9]+\.[0-9]+\.[0-9]+([.+][0-9a-z-]+)?)/);
@@ -1612,6 +1806,9 @@ function norm_ver_token(v) {
 }
 
 function method_check_core_update(req) {
+	let sections = read_uci_sections();
+	let global = find_section(sections, "global");
+	let mirror = trim(as_str(opt(global, "github_mirror", "")));
 	let triple = detect_concord_triple();
 	if (triple == "")
 		return { ok: false, error: "unable to detect system architecture" };
@@ -1620,55 +1817,99 @@ function method_check_core_update(req) {
 	if (api_url == "")
 		api_url = "https://api.github.com/repos/concord-net/concord/releases/latest";
 
+	let api_error = "";
 	let resp = fetch_text_url(api_url, 20);
-	if (!resp.ok)
-		return { ok: false, current_version: current, arch: triple, error: resp.error, output: resp.output ?? "" };
-
-	let rel = parse_json_output(resp.body);
-	if (rel == null || type(rel) != "object")
-		return { ok: false, current_version: current, arch: triple, error: "invalid GitHub release JSON" };
-
-	let tag = trim(as_str(rel.tag_name));
-	let assets = (type(rel.assets) == "array") ? rel.assets : [];
-	let asset_name = "";
-	let download_url = "";
-	let suffix = "-" + triple + ".tar.gz";
-
-	for (let i = 0; i < length(assets); i++) {
-		let a = assets[i];
-		if (type(a) != "object")
-			continue;
-		let name = as_str(a.name);
-		let url = as_str(a.browser_download_url);
-		if (substr(name, 0, 8) == "concord-" && length(name) > length(suffix) &&
-		    substr(name, length(name) - length(suffix)) == suffix && url != "") {
-			asset_name = name;
-			download_url = url;
-			break;
-		}
+	let rel = null;
+	if (!resp.ok) {
+		api_error = resp.error;
+	} else {
+		rel = parse_json_output(resp.body);
+		if (rel == null || type(rel) != "object")
+			api_error = "invalid GitHub release JSON";
 	}
 
-	if (download_url == "")
-		return { ok: false, current_version: current, latest_tag: tag, arch: triple, error: "no release asset found for " + triple };
+	if (api_error == "" && rel != null) {
+		let tag = trim(as_str(rel.tag_name));
+		let assets = (type(rel.assets) == "array") ? rel.assets : [];
+		let asset_name = "";
+		let download_url = "";
+		let suffix = "-" + triple + ".tar.gz";
 
+		for (let i = 0; i < length(assets); i++) {
+			let a = assets[i];
+			if (type(a) != "object")
+				continue;
+			let name = as_str(a.name);
+			let url = as_str(a.browser_download_url);
+			if (substr(name, 0, 8) == "concord-" && length(name) > length(suffix) &&
+			    substr(name, length(name) - length(suffix)) == suffix && url != "") {
+				asset_name = name;
+				download_url = url;
+				break;
+			}
+		}
+
+		if (download_url != "") {
+			let cur_norm = norm_ver_token(current);
+			let tag_norm = norm_ver_token(tag);
+			let update_available = (cur_norm == "" || tag_norm == "") ? true : (cur_norm != tag_norm);
+
+			return {
+				ok: true,
+				arch: triple,
+				current_version: current,
+				latest_tag: tag,
+				asset_name: asset_name,
+				download_url: apply_github_mirror(download_url, mirror),
+				release_url: as_str(rel.html_url),
+				update_available: update_available
+			};
+		}
+		api_error = "no release asset found for " + triple;
+	}
+
+	// Fallback: probe the GitHub release redirect (optionally through a mirror)
+	// and derive the asset name from the final redirected tag URL.
+	let probe_url = apply_github_mirror("https://github.com/concord-net/concord/releases/latest", mirror);
+	let probe = fetch_redirect_url(probe_url);
+	let tag = probe.ok ? extract_release_tag(probe.url) : "";
+	if (tag == "") {
+		let err = api_error != "" ? api_error : "failed to determine latest Concord release tag";
+		if (!probe.ok && probe.error)
+			err += "; fallback probe failed: " + probe.error;
+		let res = { ok: false, current_version: current, arch: triple, error: err };
+		if (!probe.ok && probe.output)
+			res.output = probe.output;
+		return res;
+	}
+
+	let asset_name = "concord-" + tag + "-" + triple + ".tar.gz";
+	let direct_url = "https://github.com/concord-net/concord/releases/download/" + tag + "/" + asset_name;
+	let download_url = apply_github_mirror(direct_url, mirror);
 	let cur_norm = norm_ver_token(current);
 	let tag_norm = norm_ver_token(tag);
 	let update_available = (cur_norm == "" || tag_norm == "") ? true : (cur_norm != tag_norm);
 
-	return {
+	let out = {
 		ok: true,
 		arch: triple,
 		current_version: current,
 		latest_tag: tag,
 		asset_name: asset_name,
 		download_url: download_url,
-		release_url: as_str(rel.html_url),
-		update_available: update_available
+		release_url: "https://github.com/concord-net/concord/releases/tag/" + tag,
+		update_available: update_available,
+		fallback: true
 	};
+	if (api_error != "")
+		out.api_error = api_error;
+	return out;
 }
 
 function method_update_core(req) {
 	let sections = read_uci_sections();
+	let global = find_section(sections, "global");
+	let mirror = trim(as_str(opt(global, "github_mirror", "")));
 	let run_dir = get_run_dir(sections);
 	let prev_ver = concord_version();
 	let url = trim(as_str(req.url));
@@ -1683,6 +1924,9 @@ function method_update_core(req) {
 	} else if (!valid_url(url)) {
 		return { ok: false, error: "invalid download URL" };
 	}
+	url = apply_github_mirror(url, mirror);
+	if (!valid_url(url))
+		return { ok: false, error: "invalid download URL" };
 
 	let work_dir = "/tmp/chord/core-update";
 	run("rm -rf " + shquote(work_dir));
@@ -1789,6 +2033,7 @@ function methods_spec() {
 		dns_devices: {},
 		install_ui: {},
 		update_adblock: {},
+		get_identifiers: {},
 		check_core_update: { api_url: "string" },
 		update_core: { url: "string", api_url: "string" }
 	};
@@ -1861,6 +2106,8 @@ else if (method == "install_ui")
 	result = method_install_ui(req);
 else if (method == "update_adblock")
 	result = method_update_adblock(req);
+else if (method == "get_identifiers")
+	result = method_get_identifiers(req);
 else if (method == "check_core_update")
 	result = method_check_core_update(req);
 else if (method == "update_core")

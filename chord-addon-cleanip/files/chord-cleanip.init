@@ -29,7 +29,7 @@ audit_minute=0
 audit_workers=4
 audit_timeout_sec=8
 audit_min_grade=B
-audit_update_pure_group=1
+audit_update_pure_group=0
 audit_pure_min_nodes=5
 audit_skip_providers=''
 audit_probe_streaming=1
@@ -74,7 +74,7 @@ load_settings() {
 	config_get audit_workers audit workers '4'
 	config_get audit_timeout_sec audit timeout_sec '8'
 	config_get audit_min_grade audit min_grade 'B'
-	config_get_bool audit_update_pure_group audit update_pure_group 1
+	config_get_bool audit_update_pure_group audit update_pure_group 0
 	config_get audit_pure_min_nodes audit pure_min_nodes '5'
 	config_get audit_skip_providers audit skip_providers ''
 	config_get_bool audit_probe_streaming audit probe_streaming 1

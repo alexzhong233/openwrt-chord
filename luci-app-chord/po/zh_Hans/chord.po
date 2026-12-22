@@ -1440,3 +1440,651 @@ msgstr "最新版本"
 
 msgid "total"
 msgstr "条"
+
+msgid "  This is the active profile. After deleting it, switch to another profile in Overview and apply again."
+msgstr "  这是当前激活的配置。删除后请前往概览页切换其他配置并保存应用。"
+
+msgid " manual rules"
+msgstr " 条手动规则"
+
+msgid " of "
+msgstr " / "
+
+msgid "\"Preview DNS Compile\" calls chord-helper preview-dns and shows a collapsible, paged preview of generated filter rules, nameserver-policy, and DNS YAML. \"Import Auto-Derived Results\" writes derived results into UCI manual fields."
+msgstr "“预览 DNS 编译结果”会调用 chord-helper preview-dns 展示可折叠分页的过滤规则、nameserver-policy 与 DNS YAML；“导入自动派生结果”会把自动生成结果写入 UCI 手动规则。"
+
+msgid "#"
+msgstr "#"
+
+msgid "0x2334"
+msgstr "0x2334"
+
+msgid "192.168.1.100"
+msgstr "192.168.1.100"
+
+msgid "233"
+msgstr "233"
+
+msgid "7890"
+msgstr "7890"
+
+msgid "7891"
+msgstr "7891"
+
+msgid "7892"
+msgstr "7892"
+
+msgid "Access Mode & Ports"
+msgstr "接入模式与端口"
+
+msgid "Active in Manual mode. One \"key = value\" per line. Explicit domain keys take precedence over rule-set keys and are useful for Allow exceptions."
+msgstr "仅在手动模式生效，每行一条“键 = 值”。显式域名键优先于 rule-set 键，适合配置放行例外。"
+
+msgid "Active in Manual mode. One fake-ip-filter rule per line in priority order: Allow, Direct, Proxy, Block/Adblock, local and direct rules, then MATCH,fake-ip."
+msgstr "仅在手动模式生效，每行一条 fake-ip-filter 规则，按优先级排列：放行、直连、代理、拦截/去广告、本地与直连规则，最后为 MATCH,fake-ip。"
+
+msgid "Add Custom .mrs"
+msgstr "添加自定义 .mrs"
+
+msgid "Add HTTPS .mrs URLs (automatically downloaded through the global GitHub mirror during Update) or absolute local router paths such as /etc/chord/geodata/custom.mrs."
+msgstr "填写 HTTPS .mrs 规则链接（更新时自动经全局 GitHub 镜像站下载）或路由器本地绝对路径（如 /etc/chord/geodata/custom.mrs）。"
+
+msgid "Address range used for synthetic Fake-IP answers, for example 198.18.0.1/16."
+msgstr "分配虚拟 Fake-IP 使用的网段，例如 198.18.0.1/16。"
+
+msgid "Allow IPv6 upstream DNS resolution."
+msgstr "允许解析并返回上游 IPv6（AAAA）记录。"
+
+msgid "Allowed range: 1-8760 hours."
+msgstr "允许范围：1-8760 小时。"
+
+msgid "Append proxy group suffix (group_suffix)"
+msgstr "按默认代理组走（追加 #策略组 后缀）"
+
+msgid "Applies globally to Zashboard, Concord core, .mrs rules, and addon node imports."
+msgstr "全局生效：自动覆盖 Zashboard 面板、Concord 内核、.mrs 广告规则及插件在线节点导入。"
+
+msgid "Auto (first available profile)"
+msgstr "自动（使用首个可用配置）"
+
+msgid "Auto generates DNS rules from the profile, overrides, and adblock on every compile. Manual locks and uses the Fake-IP filter and nameserver-policy fields below."
+msgstr "自动模式每次编译时根据订阅、置顶复写和去广告动态生成解析规则；手动模式则锁定并使用下方手写的 Fake-IP 过滤与 nameserver-policy。"
+
+msgid "Auto-read ISP DNS from the router"
+msgstr "自动读取路由器运营商 DNS"
+
+msgid "Automatically pull this subscription on schedule."
+msgstr "按计划定时自动拉取此订阅。"
+
+msgid "Built-in .mrs Presets"
+msgstr "内置 .mrs 广告预设"
+
+msgid "Bypass Local Groups"
+msgstr "排除本机用户组"
+
+msgid "Bypass Local Service cgroups (cgroupv2)"
+msgstr "排除本机服务（cgroupv2）"
+
+msgid "Bypass Local Users"
+msgstr "排除本机用户"
+
+msgid "Cached / Allowed"
+msgstr "缓存 / 放行"
+
+msgid "Cannot delete this manual rule because its section name is missing."
+msgstr "无法删除此手动规则：缺少 UCI 节名。"
+
+msgid "Cannot delete this subscription because its section name is missing."
+msgstr "无法删除此订阅：缺少 UCI 节名。"
+
+msgid "Cannot update this subscription because its section name is missing."
+msgstr "无法更新此订阅：缺少 UCI 节名。"
+
+msgid "Check Update"
+msgstr "检查更新"
+
+msgid "Choose how LAN DNS traffic reaches Chord. DNAT works alongside dnsmasq on port 53; Exclusive :53 lets Chord listen on port 53 directly."
+msgstr "选择局域网 DNS 请求如何进入 Chord。DNAT 模式与 dnsmasq 共存；独占 :53 模式由 Chord 直接监听 53 端口。"
+
+msgid "Click \"Preview DNS Compile\" to load the paged resolution preview."
+msgstr "点击“预览 DNS 编译结果”加载分页解析预览。"
+
+msgid "Concord Core"
+msgstr "Concord 内核"
+
+msgid "Configure nftables transparent proxy mode (TCP/UDP Redirect or TPROXY), IPv4/IPv6 dual stack, LAN / WireGuard inbound interfaces, @china_ip bypass, local service exclusions, and device access control."
+msgstr "配置 nftables 透明代理模式（TCP/UDP 独立选择 Redirect 或 TPROXY）、IPv4/IPv6 双栈、LAN / WireGuard 入站接口、@china_ip 绕过、本机服务排除与按设备访问控制。"
+
+msgid "Configure plain-language Dual-Axis DNS, upstream servers, DNS access mode and ports, then manage Auto or Manual resolution rules and preview the resolved result. Save & Apply recompiles and validates the configuration."
+msgstr "配置直连/代理双轴 DNS、上游服务器、接入模式与端口，以及自动或手动解析规则并预览编译结果。保存并应用后会自动重新编译并校验配置。"
+
+msgid "Core DNS Port (both modes)"
+msgstr "核心 DNS 端口（两种模式均生效）"
+
+msgid "Core Settings"
+msgstr "核心设置"
+
+msgid "Currently in Auto mode (manual_dirty=0): DNS rules are generated from the profile, top overrides, and adblock rules at compile time."
+msgstr "当前为自动模式（manual_dirty=0）：编译时根据订阅、置顶复写和去广告规则自动生成 DNS 解析规则。"
+
+msgid "Custom .mrs Rules"
+msgstr "自定义 .mrs 规则"
+
+msgid "Custom .mrs URL or Local Path"
+msgstr "自定义 .mrs 链接或本地路径"
+
+msgid "Custom .mrs URL or path cannot be empty."
+msgstr "自定义 .mrs 链接或路径不能为空。"
+
+msgid "Custom .mrs URL or path cannot contain whitespace."
+msgstr "自定义 .mrs 链接或路径不能包含空格。"
+
+msgid "Custom .mrs URL or path is too long."
+msgstr "自定义 .mrs 链接或路径过长。"
+
+msgid "Custom..."
+msgstr "自定义镜像地址..."
+
+msgid "DNAT Mode (recommended, dnsmasq keeps port 53)"
+msgstr "DNAT 模式（推荐，dnsmasq 保留 53 端口）"
+
+msgid "DNAT Mode: dnsmasq keeps port 53, and the firewall redirects LAN DNS queries to the Chord DNS Tap port."
+msgstr "DNAT 模式：dnsmasq 继续监听 53 端口，防火墙将局域网 DNS 请求转发给 Chord DNS Tap 端口（保留真实客户端 IP）。"
+
+msgid "DNS Configuration"
+msgstr "DNS 配置"
+
+msgid "DNS Helper"
+msgstr "DNS 助手"
+
+msgid "DNS Resolution Preview"
+msgstr "DNS 解析预览"
+
+msgid "DNS Resolution Preview and Auto-Derivation"
+msgstr "DNS 解析预览与自动派生"
+
+msgid "DNS Tap Port (DNAT mode only)"
+msgstr "DNS Tap 端口（仅 DNAT 模式生效）"
+
+msgid "DNS port listened on by the Concord core in both DNAT and Exclusive :53 modes."
+msgstr "Concord 内核实际监听的 DNS 端口，DNAT 与独占 :53 两种模式均生效。"
+
+msgid "Degraded"
+msgstr "异常"
+
+msgid "Delete Subscription"
+msgstr "删除订阅"
+
+msgid "Delete subscription: "
+msgstr "删除订阅："
+
+msgid "Direct (No Mirror)"
+msgstr "直连 GitHub（不使用镜像）"
+
+msgid "Direct Upstream DNS (domestic & LAN)"
+msgstr "直连上游 DNS（国内与内网域名）"
+
+msgid "Disable"
+msgstr "禁用"
+
+msgid "Disable (recommended for NSS / Redirect)"
+msgstr "禁用（高通 NSS / Redirect 模式推荐）"
+
+msgid "Disabled is recommended for NSS / Redirect setups. TPROXY enables UDP transparent proxy and requires policy routing."
+msgstr "使用高通 NSS 硬件加速或 Redirect 模式时建议禁用；选 TPROXY 可开启 UDP 透明代理（需策略路由）。"
+
+msgid "Disabled: no TCP transparent proxy. Redirect NAT (recommended): natively compatible with Qualcomm NSS hardware acceleration, UU accelerator, and WireGuard. TPROXY: supports TCP transparent proxy and requires policy routing."
+msgstr "禁用：不转发 TCP；Redirect NAT（推荐）：原生兼容高通 NSS 硬件加速、UU 加速器与 WireGuard；TPROXY：支持 TCP 透明代理并需策略路由。"
+
+msgid "Domain, e.g. ads.example.com"
+msgstr "域名，例如 ads.example.com"
+
+msgid "Downloads & Updates"
+msgstr "下载与更新"
+
+msgid "Edit Subscription"
+msgstr "编辑订阅"
+
+msgid "Effective Kernel Routing Rules"
+msgstr "内核生效路由规则"
+
+msgid "Enable Service"
+msgstr "启用服务"
+
+msgid "Enable at least one .mrs preset or custom .mrs rule, or turn off the adblock master switch."
+msgstr "请至少启用一个 .mrs 预设或自定义 .mrs 规则，或关闭去广告总开关。"
+
+msgid "Enable scheduled auto update"
+msgstr "启用定时自动更新"
+
+msgid "Enable the Chord service on boot"
+msgstr "启用 Chord 服务并开机自启"
+
+msgid "Enter a valid domain (letters, digits, dots, hyphens, and matching keywords only)."
+msgstr "请输入有效的域名（仅允许字母、数字、点、连字符及匹配关键字）。"
+
+msgid "Enter an HTTPS .mrs URL or an absolute local path ending with .mrs."
+msgstr "请输入 HTTPS .mrs 链接或以 .mrs 结尾的本地绝对路径。"
+
+msgid "Every"
+msgstr "每"
+
+msgid "Every domain explicitly blocked or allowed from Query Logs or added below is stored as a chord @override rule. Changes are committed immediately and hot-reloaded."
+msgstr "在实时日志中点击拉黑/放行或在下方添加的域名均存为 Chord 复写规则，修改会立即提交并热重载生效。"
+
+msgid "Exclusive :53 Mode (Chord listens on port 53 directly)"
+msgstr "独占 :53 模式（Chord 直接监听 53 端口）"
+
+msgid "Exclusive :53 Mode: Chord listens on port 53 directly and dnsmasq moves to the backup port. Make sure DHCP advertises this router as DNS."
+msgstr "独占 :53 模式：Chord 直接接管 53 端口，dnsmasq 自动让位到备用端口。请确保 DHCP 下发本路由器为 DNS。"
+
+msgid "Failed to add manual rule: "
+msgstr "添加手动规则失败："
+
+msgid "Failed to apply service settings: "
+msgstr "应用服务设置失败："
+
+msgid "Failed to create a subscription section."
+msgstr "创建订阅配置节失败。"
+
+msgid "Failed to delete manual rule: "
+msgstr "删除手动规则失败："
+
+msgid "Failed to refresh manual rules: "
+msgstr "刷新手动规则失败："
+
+msgid "Failed to save GitHub mirror: "
+msgstr "保存 GitHub 镜像站失败："
+
+msgid "Failed to save subscription: "
+msgstr "保存订阅失败："
+
+msgid "Fake-IP (synthetic address for proxied domains)"
+msgstr "Fake-IP（代理域名返回虚拟 IP，推荐）"
+
+msgid "Fake-IP Filter"
+msgstr "Fake-IP 过滤"
+
+msgid "Fake-IP returns synthetic addresses for proxied domains except filter matches. Real-IP returns real addresses and lets routing rules choose where traffic goes."
+msgstr "Fake-IP 为境外代理域名返回虚拟地址，国内/白名单走真实 IP（响应更快）；Real-IP 全部返回真实 IP 再由路由规则分流。"
+
+msgid "Fallback Group: "
+msgstr "兜底策略组："
+
+msgid "Fetch Limit"
+msgstr "拉取上限"
+
+msgid "Follow routing rules (respect_rules)"
+msgstr "跟随路由规则（respect-rules）"
+
+msgid "GitHub mirror must start with http:// or https://"
+msgstr "GitHub 镜像地址必须以 http:// 或 https:// 开头"
+
+msgid "GitHub mirror saved."
+msgstr "GitHub 镜像站已保存。"
+
+msgid "Global GitHub Mirror"
+msgstr "全局 GitHub 镜像站"
+
+msgid "HTTPS URL"
+msgstr "HTTPS 链接"
+
+msgid "HTTPS rule-set URL must point to a .mrs file."
+msgstr "HTTPS 规则集链接必须指向 .mrs 文件。"
+
+msgid "Hot Reload"
+msgstr "热重载"
+
+msgid "IP Address"
+msgstr "IP 地址"
+
+msgid "ISP DNS Detection"
+msgstr "运营商 DNS 自动探测"
+
+msgid "In Real-IP mode, \"Append proxy group suffix\" adds #<default proxy group> to proxy DNS upstreams. \"Follow routing rules\" enables respect-rules so DNS queries use the routing rules."
+msgstr "在 Real-IP 模式下，“按默认代理组走”会为境外 DNS 自动追加 #<默认代理组> 走代理查询；“跟随路由规则”则开启 respect-rules 按分流规则决定查询出口。"
+
+msgid "Inactive"
+msgstr "未激活"
+
+msgid "Inbound Interfaces"
+msgstr "入站接口"
+
+msgid "Interception Statistics"
+msgstr "拦截统计"
+
+msgid "Live DNS-layer statistics from the chord-helper in-memory ring buffer, refreshed every 5 seconds."
+msgstr "来自 chord-helper 内存环形缓冲的实时 DNS 层统计，每 5 秒刷新一次。"
+
+msgid "Loading DNS preview..."
+msgstr "正在加载 DNS 预览..."
+
+msgid "Local Path"
+msgstr "本地路径"
+
+msgid "Local Profiles"
+msgstr "本地配置文件"
+
+msgid "Local and LAN domains are always resolved by the direct DNS axis."
+msgstr "本机与局域网域名始终由直连 DNS 解析。"
+
+msgid "Local custom rule path must end with .mrs."
+msgstr "本地自定义规则路径必须以 .mrs 结尾。"
+
+msgid "Local path cannot contain relative segments."
+msgstr "本地路径不能包含相对路径段（..）。"
+
+msgid "Local path may contain only letters, digits, dots, underscores, hyphens, and slashes."
+msgstr "本地路径仅允许包含字母、数字、点、下划线、连字符与斜杠。"
+
+msgid "Logs come from the DNS Tap in-memory ring buffer and keep the real client source IP. Add a direct, proxy, block, or allow top override for any domain in one click; block and allow overrides also appear in the Manual Block & Allow List tab. The backend compiles, validates, and hot-reloads."
+msgstr "日志来自 DNS Tap 内存环形缓冲并保留真实客户端 IP。可一键为任意域名添加直连、代理、拉黑或放行规则；拉黑与放行记录会同步显示在“去广告设置与统计”的手动清单中，后端校验后立即热重载。"
+
+msgid "Manage local YAML profiles and scheduled remote subscriptions from a single page."
+msgstr "在同一页面直观管理本地 YAML 配置文件与定时拉取的远程订阅。"
+
+msgid "Manage single-core DNS-level adblock .mrs presets, custom .mrs rules, manual block and allow rules, blocking statistics, and live query logs from the DNS Tap."
+msgstr "管理单核 DNS 层去广告 .mrs 预设、自定义 .mrs 规则、手动拉黑/放行域名、拦截统计与实时 DNS 查询日志。"
+
+msgid "Managed Smart DNS (recommended)"
+msgstr "智能双轴托管（推荐，自动分国内外）"
+
+msgid "Managed Smart DNS automatically splits domestic and overseas DNS, applies Fake-IP rules, and respects overrides. Passthrough leaves the profile DNS section unchanged."
+msgstr "智能双轴托管会自动拆分国内直连与海外代理 DNS 并应用复写/去广告（不改动原订阅）；透传模式则原样保留订阅自带的 dns 段。"
+
+msgid "Manual (custom rules)"
+msgstr "手动模式（自定义解析规则）"
+
+msgid "Manual Block & Allow List"
+msgstr "手动拉黑 / 放行域名清单"
+
+msgid "Manual Fake-IP Filter (fake-ip-filter)"
+msgstr "手动 Fake-IP 过滤规则（fake-ip-filter）"
+
+msgid "Manual nameserver-policy"
+msgstr "手动域名上游策略（nameserver-policy）"
+
+msgid "Manual rule added: "
+msgstr "已添加手动规则："
+
+msgid "Manual rule deleted: "
+msgstr "已删除手动规则："
+
+msgid "Manual rule removed, but service reload failed: "
+msgstr "手动规则已删除，但服务重载失败："
+
+msgid "Nikki-style local service exclusions. Router services under these cgroupv2 paths bypass the transparent proxy and DNS hijacking (e.g. services/chord, services/tailscale)."
+msgstr "按 cgroupv2 路径排除路由器本机服务，命中服务跳过透明代理与 DNS 劫持（如 services/chord、services/tailscale）。"
+
+msgid "Nikki-style local service exclusions. Traffic from these local groups bypasses the transparent proxy and DNS hijacking."
+msgstr "按系统用户组排除路由器本机流量，命中用户组的流量跳过透明代理与 DNS 劫持。"
+
+msgid "Nikki-style local service exclusions. Traffic from these local users bypasses the transparent proxy and DNS hijacking."
+msgstr "按系统用户排除路由器本机流量，命中用户的流量跳过透明代理与 DNS 劫持。"
+
+msgid "No DNS resolution rules."
+msgstr "暂无 DNS 解析规则。"
+
+msgid "No custom .mrs rules configured."
+msgstr "暂未配置自定义 .mrs 规则。"
+
+msgid "No manual block or allow rules yet."
+msgstr "暂无手动拉黑或放行域名。"
+
+msgid "No matching manual rules."
+msgstr "没有匹配的手动规则。"
+
+msgid "No matching routing rules."
+msgstr "没有匹配的路由规则。"
+
+msgid "No routing rules preview available."
+msgstr "暂无可用的路由规则预览。"
+
+msgid "No routing rules preview is available from chord-helper."
+msgstr "当前 chord-helper 未返回内核路由规则预览。"
+
+msgid "No subscriptions yet. Add a subscription URL to get started."
+msgstr "暂无远程订阅，点击下方按钮添加订阅链接。"
+
+msgid "One upstream per line. Used for domestic sites, LAN names, and direct rules. System ISP DNS takes precedence when automatic ISP DNS detection is enabled."
+msgstr "每行一个上游 DNS，用于国内网站、局域网与直连域名；开启自动读取运营商 DNS 时优先使用 WAN 口下发的 DNS。"
+
+msgid "One upstream per line. Used for overseas and proxied domains to avoid DNS leaks."
+msgstr "每行一个上游 DNS（推荐 DoH/DoT），用于境外与代理域名以防止 DNS 污染。"
+
+msgid "Open Zashboard Panel"
+msgstr "打开 Zashboard 面板"
+
+msgid "Overall Status"
+msgstr "总体状态"
+
+msgid "Overseas Real-IP DNS routing mode"
+msgstr "境外查真实 IP 时的 DNS 走法"
+
+msgid "Passthrough (keep profile DNS unchanged)"
+msgstr "透传模式（保留原订阅 DNS 配置）"
+
+msgid "Pattern"
+msgstr "匹配内容"
+
+msgid "Policy Groups"
+msgstr "个策略组"
+
+msgid "Port dnsmasq moves to when Chord takes over port 53."
+msgstr "当 Chord 独占 53 端口时，dnsmasq 自动迁移到的备用端口。"
+
+msgid "Presets are stored as .mrs rule-sets in /etc/chord/geodata/ and atomically replaced after downloading to a temp file. Clicking \"Update Now\" saves the current settings first, then triggers the backend update."
+msgstr "预设规则以 .mrs 形式保存在 /etc/chord/geodata/，下载到临时文件后原子替换。点击“立即更新”会先保存设置再触发更新。"
+
+msgid "Preview routing_rules_preview from preview_dns in the actual compiled YAML rules order. User overrides, addon rules, and profile built-in rules are color-coded and can be filtered, searched, and paged."
+msgstr "按最终编译给内核的 YAML rules: 实际执行顺序展示路由规则，分色区分用户置顶、插件注入与原订阅自带规则，支持按来源筛选、搜索与分页。"
+
+msgid "Profile Built-in"
+msgstr "订阅自带"
+
+msgid "Profile used when compiling the runtime configuration."
+msgstr "编译运行态配置时使用的订阅或本地配置（原始文件只读不改写）。"
+
+msgid "Profiles are stored in /etc/chord/profiles/*.yaml and parsed read-only during compile, never rewritten in place."
+msgstr "配置文件存放在 /etc/chord/profiles/*.yaml，编译时仅只读解析，绝不原地修改。"
+
+msgid "Proxy Upstream DNS (overseas)"
+msgstr "代理上游 DNS（境外与代理域名）"
+
+msgid "Real-IP (real address, route by rules)"
+msgstr "Real-IP（返回真实 IP，按规则分流）"
+
+msgid "Receives redirected LAN DNS requests in DNAT mode."
+msgstr "在 DNAT 模式下接收防火墙重定向的局域网 DNS 请求。"
+
+msgid "Redirect NAT (recommended)"
+msgstr "Redirect NAT（推荐，兼容 NSS 加速）"
+
+msgid "Reload rules via SIGHUP without dropping active connections"
+msgstr "通过 SIGHUP 刷新编译后的规则配置，不杀进程、不中断已有连接"
+
+msgid "Remote Subscriptions"
+msgstr "远程订阅管理"
+
+msgid "Resolution Rules"
+msgstr "解析规则配置"
+
+msgid "Restart Service"
+msgstr "重启服务"
+
+msgid "Ring Buffer Capacity (entries)"
+msgstr "内存日志环容量（条）"
+
+msgid "Router & Bypass"
+msgstr "本机与绕过"
+
+msgid "Routing table number used by TPROXY policy routing."
+msgstr "TPROXY 策略路由使用的路由表编号。"
+
+msgid "Rule Axis and Manual Rules"
+msgstr "解析规则模式与手动规则"
+
+msgid "Rule Type"
+msgstr "规则类型"
+
+msgid "Rule-set Update"
+msgstr "规则集更新"
+
+msgid "Save Mirror"
+msgstr "保存镜像设置"
+
+msgid "Save-to-apply: changes are written to UCI and then the service is started, stopped, or restarted as needed."
+msgstr "保存生效：将开关与激活配置写入 UCI，并自动按需启动、停止或重启服务。"
+
+msgid "Saves the current settings first, then downloads built-in presets and HTTPS custom .mrs rules through the global GitHub mirror. Local custom paths are used as-is."
+msgstr "先保存当前设置，再通过全局 GitHub 镜像站下载内置预设与 HTTPS 自定义 .mrs 规则；本地路径规则直接加载。"
+
+msgid "Search domain or action"
+msgstr "搜索域名或动作"
+
+msgid "Search rule type, pattern, or target"
+msgstr "搜索规则类型、匹配内容或目标"
+
+msgid "Select a detected LAN host by IPv4/IPv6 address."
+msgstr "从自动探测的局域网主机中选择 IPv4/IPv6 地址。"
+
+msgid "Select a detected LAN host by MAC address."
+msgstr "从自动探测的局域网主机中选择 MAC 地址。"
+
+msgid "Select devices from detected LAN hosts. MAC and IP choices are populated from network host hints."
+msgstr "可从自动识别的局域网在线主机列表中直接选择 MAC 或 IP 地址。"
+
+msgid "Select this tab or click Refresh Preview to compile and load the effective routing rules."
+msgstr "切换到此标签页或点击“刷新预览”以编译并加载内核生效路由规则。"
+
+msgid "Service Status"
+msgstr "服务状态"
+
+msgid "Service settings applied: "
+msgstr "服务设置已应用："
+
+msgid "Settings & Statistics"
+msgstr "去广告设置与统计"
+
+msgid "Showing "
+msgstr "显示 "
+
+msgid "Static dashboard served by the Concord core API."
+msgstr "由 Concord 内核 API 提供的 Web 控制面板静态资源。"
+
+msgid "Subscription added: "
+msgstr "已添加订阅："
+
+msgid "Subscription deleted: "
+msgstr "已删除订阅："
+
+msgid "Subscription saved: "
+msgstr "已保存订阅："
+
+msgid "Switch active profile in Overview"
+msgstr "请在概览页切换激活配置"
+
+msgid "TCP Forwarding Mode"
+msgstr "TCP 转发模式"
+
+msgid "TPROXY"
+msgstr "TPROXY"
+
+msgid "Target"
+msgstr "目标动作"
+
+msgid "Target profile file name in /etc/chord/profiles/; must end with .yaml."
+msgstr "保存在 /etc/chord/profiles/ 中的目标文件名，须以 .yaml 结尾。"
+
+msgid "The backend downloads subscriptions to a temp file, validates with concord, then atomically replaces the target profile; on failure the original profile is kept."
+msgstr "后端先下载订阅到临时文件并经 concord 校验，通过后才原子替换目标文件；失败时保留原有配置。"
+
+msgid "This custom .mrs rule already exists."
+msgstr "该自定义 .mrs 规则已存在。"
+
+msgid "Top Override Rules"
+msgstr "置顶复写规则"
+
+msgid "UDP Forwarding Mode"
+msgstr "UDP 转发模式"
+
+msgid "URL"
+msgstr "订阅地址"
+
+msgid "Unnamed Subscription"
+msgstr "未命名订阅"
+
+msgid "Update Core"
+msgstr "更新内核"
+
+msgid "Update Now"
+msgstr "立即更新"
+
+msgid "Updates validate the current runtime configuration and roll back automatically if startup fails."
+msgstr "更新前会用新内核校验当前运行配置，若重启失败则自动回滚至旧版内核。"
+
+msgid "Upload"
+msgstr "上传"
+
+msgid "Upload .yaml"
+msgstr "上传 .yaml"
+
+msgid "Upload YAML Profile"
+msgstr "上传 YAML 配置"
+
+msgid "Upstream DNS"
+msgstr "上游 DNS"
+
+msgid "Used for Real-IP DNS binding and proxy override fallback. Leave empty to fall back to the profile MATCH target group."
+msgstr "用于境外真实 IP 查询与未指定策略组的代理复写；留空则自动使用订阅末尾 MATCH 兜底策略组。"
+
+msgid "Validate"
+msgstr "校验"
+
+msgid "When enabled, the direct DNS axis reads the router upstream DNS from /tmp/resolv.conf.d/resolv.conf.auto first and falls back to the Direct Upstream DNS below."
+msgstr "开启后，直连 DNS 优先读取路由器 /tmp/resolv.conf.d/resolv.conf.auto 中的运营商 DNS，不可用时回退到下方直连上游。"
+
+msgid "You can still edit overrides, but target policy groups cannot be verified; missing groups fall back to the fallback group at compile time."
+msgstr "仍可编辑置顶复写，但当前无法校验策略组是否存在；缺失的策略组会在编译时自动回退到兜底策略组。"
+
+msgid "Zashboard UI"
+msgstr "Zashboard 面板"
+
+msgid "aa:bb:cc:dd:ee:ff"
+msgstr "aa:bb:cc:dd:ee:ff"
+
+msgid "dnsmasq Backup Port (Exclusive :53 only)"
+msgstr "dnsmasq 备用端口（仅独占 :53 模式生效）"
+
+msgid "example.yaml"
+msgstr "example.yaml"
+
+msgid "hours"
+msgstr "小时"
+
+msgid "https://example.com/custom.mrs or /etc/chord/geodata/custom.mrs"
+msgstr "https://example.com/custom.mrs 或 /etc/chord/geodata/custom.mrs"
+
+msgid "https://gh-proxy.org/"
+msgstr "https://gh-proxy.org/"
+
+msgid "https://ghfast.top/"
+msgstr "https://ghfast.top/"
+
+msgid "https://mirror.example.com/"
+msgstr "https://mirror.example.com/"
+
+msgid "https://mirror.ghproxy.com/"
+msgstr "https://mirror.ghproxy.com/"
+
+msgid "lan / wg0"
+msgstr "lan / wg0"
+
+msgid "root"
+msgstr "root"
+
+msgid "routing_rules_preview is not provided by chord-helper; showing the legacy rule preview as a fallback."
+msgstr "当前 chord-helper 未提供内核路由规则预览，已回退显示旧版 DNS 规则预览。"
+
+msgid "services/chord"
+msgstr "services/chord"

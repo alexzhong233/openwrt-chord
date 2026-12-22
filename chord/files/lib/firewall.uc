@@ -143,6 +143,36 @@ function opt_list(section, key) {
 	return as_array(section[key]);
 }
 
+function lower_ascii(v) {
+	let s = "" + v;
+	let out = "";
+	for (let i = 0; i < length(s); i++) {
+		let c = substr(s, i, 1);
+		let code = ord(c);
+		if (code >= 65 && code <= 90)
+			c = chr(code + 32);
+		out += c;
+	}
+	return out;
+}
+
+function collect_ids(proxy, key) {
+	let out = [];
+	let values = opt_list(proxy, key);
+	for (let i = 0; i < length(values); i++) {
+		let s = as_trim(values[i]);
+		if (s == "")
+			continue;
+		let n = parse_uint(s, -1, 0, 4294967294);
+		if (n < 0) {
+			log_warn("skipping invalid " + key + " entry: " + s);
+			continue;
+		}
+		add_unique(out, "" + n);
+	}
+	return out;
+}
+
 function add_unique(arr, value) {
 	for (let i = 0; i < length(arr); i++) {
 		if (arr[i] == value)
@@ -559,9 +589,30 @@ function load_settings() {
 	let run_dir = get_run_dir(cursor);
 	let geodata_dir = "/etc/chord/geodata";
 
-	let mode = as_trim(opt(proxy, "mode", "redirect"));
-	if (mode != "tproxy")
-		mode = "redirect";
+	let legacy_mode = lower_ascii(as_trim(opt(proxy, "mode", "redirect")));
+	let legacy_tproxy = (legacy_mode == "tproxy");
+
+	let tcp_raw = lower_ascii(as_trim(opt(proxy, "tcp_mode", "")));
+	let tcp_mode;
+	if (tcp_raw == "")
+		tcp_mode = legacy_tproxy ? "tproxy" : "redirect";
+	else if (tcp_raw == "tproxy" || tcp_raw == "redirect" || tcp_raw == "disabled")
+		tcp_mode = tcp_raw;
+	else
+		tcp_mode = legacy_tproxy ? "tproxy" : "redirect";
+
+	let udp_raw = lower_ascii(as_trim(opt(proxy, "udp_mode", "")));
+	let udp_mode;
+	if (udp_raw == "")
+		udp_mode = legacy_tproxy ? "tproxy" : "disabled";
+	else if (udp_raw == "tproxy")
+		udp_mode = "tproxy";
+	else if (udp_raw == "disabled")
+		udp_mode = "disabled";
+	else
+		udp_mode = legacy_tproxy ? "tproxy" : "disabled";
+
+	let tproxy_active = (tcp_mode == "tproxy" || udp_mode == "tproxy");
 
 	let dns_access = as_trim(opt(dns, "access_mode", "dnat"));
 	let dns_off = (dns_access == "disabled" || dns_access == "none" || dns_access == "off");
@@ -575,7 +626,10 @@ function load_settings() {
 	return {
 		run_dir: run_dir,
 		geodata_dir: geodata_dir,
-		mode: mode,
+		mode: legacy_mode,
+		tcp_mode: tcp_mode,
+		udp_mode: udp_mode,
+		tproxy_active: tproxy_active,
 		redir_port: parse_uint(opt(proxy, "redir_port", "7891"), 7891, 1, 65535),
 		tproxy_port: parse_uint(opt(proxy, "tproxy_port", "7892"), 7892, 1, 65535),
 		ipv4: as_bool(opt(proxy, "ipv4_proxy", "1"), true),
@@ -586,6 +640,8 @@ function load_settings() {
 		tproxy_mark: valid_mark(opt(proxy, "tproxy_mark", "0x2334"), "0x2334"),
 		tproxy_table: "" + parse_uint(opt(proxy, "tproxy_table", "233"), 233, 1, 252),
 		cgroups: collect_cgroups(proxy),
+		bypass_users: collect_ids(proxy, "bypass_user"),
+		bypass_groups: collect_ids(proxy, "bypass_group"),
 		acl: collect_acl(cursor, proxy),
 		lan_ifaces: collect_lan_ifaces(proxy),
 		china_v4: china_v4,
@@ -634,6 +690,10 @@ function emit_common_bypass(lines, indent, is_output, s, include_acl) {
 			let cg = s.cgroups[i];
 			lines[length(lines)] = indent + "socket cgroupv2 level " + cg.level + " \"" + cg.path + "\" return";
 		}
+		for (let i = 0; i < length(s.bypass_users); i++)
+			lines[length(lines)] = indent + "meta skuid " + s.bypass_users[i] + " return";
+		for (let i = 0; i < length(s.bypass_groups); i++)
+			lines[length(lines)] = indent + "meta skgid " + s.bypass_groups[i] + " return";
 	} else {
 		lines[length(lines)] = indent + "iifname \"lo\" return";
 	}
@@ -726,10 +786,24 @@ function emit_cgroup_rules(lines, indent, s) {
 		let cg = s.cgroups[i];
 		lines[length(lines)] = indent + "socket cgroupv2 level " + cg.level + " \"" + cg.path + "\" return";
 	}
+	for (let i = 0; i < length(s.bypass_users); i++)
+		lines[length(lines)] = indent + "meta skuid " + s.bypass_users[i] + " return";
+	for (let i = 0; i < length(s.bypass_groups); i++)
+		lines[length(lines)] = indent + "meta skgid " + s.bypass_groups[i] + " return";
 }
 
-function emit_tproxy_chains(lines, s) {
-	if (!s.dns_off) {
+function tproxy_l4protos(s) {
+	let tcp = (s.tcp_mode == "tproxy");
+	let udp = (s.udp_mode == "tproxy");
+	if (tcp && udp)
+		return "{ tcp, udp }";
+	if (udp)
+		return "udp";
+	return "tcp";
+}
+
+function emit_tproxy_chains(lines, s, use_own_dns_chains) {
+	if (use_own_dns_chains && !s.dns_off) {
 		lines[length(lines)] = "  chain dns_nat {";
 		lines[length(lines)] = "    type nat hook prerouting priority dstnat + 1; policy accept;";
 		lines[length(lines)] = "    iifname \"lo\" return";
@@ -739,8 +813,10 @@ function emit_tproxy_chains(lines, s) {
 		lines[length(lines)] = "  }";
 	}
 
-	lines[length(lines)] = "  chain prerouting {";
-	lines[length(lines)] = "    # tproxy mode";
+	let prerouting_name = use_own_dns_chains ? "prerouting" : "tproxy_prerouting";
+	let l4 = tproxy_l4protos(s);
+	lines[length(lines)] = "  chain " + prerouting_name + " {";
+	lines[length(lines)] = "    # tproxy mode (" + l4 + ")";
 	lines[length(lines)] = "    type filter hook prerouting priority mangle; policy accept;";
 	lines[length(lines)] = "    iifname \"lo\" return";
 	lines[length(lines)] = "    iifname != @lan_ifaces return";
@@ -748,9 +824,9 @@ function emit_tproxy_chains(lines, s) {
 	emit_common_bypass(lines, "    ", false, s, false);
 	lines[length(lines)] = "    meta l4proto { tcp, udp } th dport 53 return";
 	if (s.ipv4)
-		lines[length(lines)] = "    meta nfproto ipv4 meta l4proto { tcp, udp } meta mark set " + s.tproxy_mark + " tproxy ip to :" + s.tproxy_port + " accept";
+		lines[length(lines)] = "    meta nfproto ipv4 meta l4proto " + l4 + " meta mark set " + s.tproxy_mark + " tproxy ip to :" + s.tproxy_port + " accept";
 	if (s.ipv6)
-		lines[length(lines)] = "    meta nfproto ipv6 meta l4proto { tcp, udp } meta mark set " + s.tproxy_mark + " tproxy ip6 to :" + s.tproxy_port + " accept";
+		lines[length(lines)] = "    meta nfproto ipv6 meta l4proto " + l4 + " meta mark set " + s.tproxy_mark + " tproxy ip6 to :" + s.tproxy_port + " accept";
 	lines[length(lines)] = "  }";
 
 	if (s.router_proxy) {
@@ -758,11 +834,11 @@ function emit_tproxy_chains(lines, s) {
 		lines[length(lines)] = "    type route hook output priority mangle; policy accept;";
 		emit_common_bypass(lines, "    ", true, s, false);
 		lines[length(lines)] = "    meta l4proto { tcp, udp } th dport 53 return";
-		lines[length(lines)] = "    meta l4proto { tcp, udp } meta mark set " + s.tproxy_mark + " accept";
+		lines[length(lines)] = "    meta l4proto " + l4 + " meta mark set " + s.tproxy_mark + " accept";
 		lines[length(lines)] = "  }";
 	}
 
-	if (!s.dns_off) {
+	if (use_own_dns_chains && !s.dns_off) {
 		lines[length(lines)] = "  chain dns_output {";
 		lines[length(lines)] = "    type nat hook output priority filter; policy accept;";
 		emit_cgroup_rules(lines, "    ", s);
@@ -771,9 +847,11 @@ function emit_tproxy_chains(lines, s) {
 	}
 }
 
-function emit_redirect_chains(lines, s) {
+function emit_redirect_chains(lines, s, tcp_redirect) {
 	lines[length(lines)] = "  chain prerouting {";
-	lines[length(lines)] = "    # redirect mode (default) combined DNS/proxy NAT chain";
+	lines[length(lines)] = tcp_redirect
+		? "    # redirect mode combined DNS/proxy NAT chain"
+		: "    # DNS-only NAT chain (TCP/UDP proxy disabled)";
 	lines[length(lines)] = "    type nat hook prerouting priority dstnat + 1; policy accept;";
 	lines[length(lines)] = "    iifname \"lo\" return";
 	emit_acl(lines, "    ", s.acl);
@@ -781,10 +859,12 @@ function emit_redirect_chains(lines, s) {
 	lines[length(lines)] = "    iifname != @lan_ifaces return";
 	emit_common_bypass(lines, "    ", false, s, false);
 	lines[length(lines)] = "    meta l4proto { tcp, udp } th dport 53 return";
-	if (s.ipv4)
-		lines[length(lines)] = "    meta nfproto ipv4 meta l4proto tcp redirect to :" + s.redir_port;
-	if (s.ipv6)
-		lines[length(lines)] = "    meta nfproto ipv6 meta l4proto tcp redirect to :" + s.redir_port;
+	if (tcp_redirect) {
+		if (s.ipv4)
+			lines[length(lines)] = "    meta nfproto ipv4 meta l4proto tcp redirect to :" + s.redir_port;
+		if (s.ipv6)
+			lines[length(lines)] = "    meta nfproto ipv6 meta l4proto tcp redirect to :" + s.redir_port;
+	}
 	lines[length(lines)] = "  }";
 
 	if (s.router_proxy || !s.dns_off) {
@@ -796,10 +876,12 @@ function emit_redirect_chains(lines, s) {
 		if (s.router_proxy) {
 			emit_common_bypass(lines, "    ", true, s, false);
 			lines[length(lines)] = "    meta l4proto { tcp, udp } th dport 53 return";
-			if (s.ipv4)
-				lines[length(lines)] = "    meta nfproto ipv4 meta l4proto tcp redirect to :" + s.redir_port;
-			if (s.ipv6)
-				lines[length(lines)] = "    meta nfproto ipv6 meta l4proto tcp redirect to :" + s.redir_port;
+			if (tcp_redirect) {
+				if (s.ipv4)
+					lines[length(lines)] = "    meta nfproto ipv4 meta l4proto tcp redirect to :" + s.redir_port;
+				if (s.ipv6)
+					lines[length(lines)] = "    meta nfproto ipv6 meta l4proto tcp redirect to :" + s.redir_port;
+			}
 		} else {
 			lines[length(lines)] = "    oifname \"lo\" return";
 		}
@@ -808,10 +890,12 @@ function emit_redirect_chains(lines, s) {
 }
 
 function emit_proxy_chains(lines, s) {
-	if (s.mode == "tproxy")
-		emit_tproxy_chains(lines, s);
-	else
-		emit_redirect_chains(lines, s);
+	let tcp_redirect = (s.tcp_mode == "redirect");
+	let has_tproxy = s.tproxy_active;
+	if (tcp_redirect || !has_tproxy)
+		emit_redirect_chains(lines, s, tcp_redirect);
+	if (has_tproxy)
+		emit_tproxy_chains(lines, s, !tcp_redirect);
 }
 
 function build_ruleset(s) {
@@ -914,7 +998,7 @@ function apply_firewall(s) {
 	let ruleset = build_ruleset(s);
 	if (!apply_nft(ruleset, s.run_dir))
 		return false;
-	if (s.mode == "tproxy")
+	if (s.tproxy_active)
 		apply_tproxy_policy(s);
 	else
 		cleanup_tproxy(s.run_dir);

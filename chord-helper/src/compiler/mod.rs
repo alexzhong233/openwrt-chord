@@ -5,6 +5,7 @@ pub mod isp_dns;
 use crate::config::{AddonHost, ChordConfig, RuleSource};
 use dns_auto::{
     compile_dns, preview_from_dns_section, resolve_default_proxy_group, DnsPreview,
+    RoutingRulePreviewEntry, RoutingRulesSummary,
 };
 use graph::GraphInfo;
 use serde_json::{json, Map as JsonMap, Value as JsonValue};
@@ -251,6 +252,185 @@ fn append_hosts_rule_preview(
     }
 }
 
+fn json_to_yaml(v: &JsonValue) -> Value {
+    match v {
+        JsonValue::Null => Value::Null,
+        JsonValue::Bool(b) => Value::Bool(*b),
+        JsonValue::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Value::Number(i.into())
+            } else if let Some(u) = n.as_u64() {
+                Value::Number(u.into())
+            } else if let Some(f) = n.as_f64() {
+                Value::Number(serde_yaml::Number::from(f))
+            } else {
+                Value::Null
+            }
+        }
+        JsonValue::String(s) => Value::String(s.clone()),
+        JsonValue::Array(arr) => {
+            Value::Sequence(arr.iter().map(json_to_yaml).collect())
+        }
+        JsonValue::Object(obj) => {
+            let mut map = Mapping::new();
+            for (k, val) in obj {
+                map.insert(Value::String(k.clone()), json_to_yaml(val));
+            }
+            Value::Mapping(map)
+        }
+    }
+}
+
+/// Merge addon `proxy_providers` and `proxy_groups_append` into the compiled
+/// root. The original profile is never touched; `proxy-groups` entries with a
+/// matching `name` are replaced in place, others are appended.
+fn merge_addon_proxy_objects(root: &mut Mapping, cfg: &ChordConfig) {
+    if !cfg.addons.proxy_providers.is_empty() {
+        let mut providers = yaml_map_get(root, "proxy-providers")
+            .and_then(Value::as_mapping)
+            .cloned()
+            .unwrap_or_default();
+        for (name, provider) in &cfg.addons.proxy_providers {
+            yaml_map_set(&mut providers, name, json_to_yaml(provider));
+        }
+        yaml_map_set(root, "proxy-providers", Value::Mapping(providers));
+    }
+
+    if !cfg.addons.proxy_groups_append.is_empty() {
+        let mut groups = yaml_map_get(root, "proxy-groups")
+            .and_then(Value::as_sequence)
+            .cloned()
+            .unwrap_or_default();
+        for item in &cfg.addons.proxy_groups_append {
+            let value = json_to_yaml(item);
+            let Some(name) = value
+                .as_mapping()
+                .and_then(|m| yaml_map_get(m, "name"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            let mut replaced = false;
+            for existing in groups.iter_mut() {
+                let matches = existing
+                    .as_mapping()
+                    .and_then(|m| yaml_map_get(m, "name"))
+                    .and_then(Value::as_str)
+                    .map(|s| s.trim() == name)
+                    .unwrap_or(false);
+                if matches {
+                    *existing = value.clone();
+                    replaced = true;
+                    break;
+                }
+            }
+            if !replaced {
+                groups.push(value);
+            }
+        }
+        yaml_map_set(root, "proxy-groups", Value::Sequence(groups));
+    }
+}
+
+/// Inject enabled custom `.mrs` rule-providers into `rule-providers:`.
+fn merge_custom_mrs_providers(root: &mut Mapping, cfg: &ChordConfig) {
+    let entries = cfg.custom_mrs_entries();
+    if entries.is_empty() {
+        return;
+    }
+    let mut providers = yaml_map_get(root, "rule-providers")
+        .and_then(Value::as_mapping)
+        .cloned()
+        .unwrap_or_default();
+    for entry in entries {
+        let mut provider = Mapping::new();
+        yaml_map_set(&mut provider, "type", Value::String("file".into()));
+        yaml_map_set(&mut provider, "behavior", Value::String("domain".into()));
+        yaml_map_set(&mut provider, "format", Value::String("mrs".into()));
+        yaml_map_set(&mut provider, "path", Value::String(entry.path));
+        yaml_map_set(
+            &mut providers,
+            &entry.provider_name,
+            Value::Mapping(provider),
+        );
+    }
+    yaml_map_set(root, "rule-providers", Value::Mapping(providers));
+}
+
+fn parse_rule_preview_parts(raw: &str) -> (String, String, String) {
+    let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
+    if parts.is_empty() {
+        return (String::new(), String::new(), String::new());
+    }
+    let rule_type = parts[0].to_string();
+    if parts.len() == 1 {
+        return (rule_type, String::new(), String::new());
+    }
+    if rule_type.eq_ignore_ascii_case("MATCH") {
+        return (rule_type, String::new(), parts[1].to_string());
+    }
+    let last_idx = parts.len() - 1;
+    let target_idx = if parts.len() >= 4
+        && (parts[last_idx].eq_ignore_ascii_case("no-resolve")
+            || parts[last_idx].eq_ignore_ascii_case("src"))
+    {
+        last_idx - 1
+    } else {
+        last_idx
+    };
+    let pattern = if target_idx > 1 {
+        parts[1..target_idx].join(",")
+    } else {
+        String::new()
+    };
+    (rule_type, pattern, parts[target_idx].to_string())
+}
+
+fn build_routing_rules_preview(
+    root: &Mapping,
+    added: &[(String, RuleSource)],
+) -> (Vec<RoutingRulePreviewEntry>, RoutingRulesSummary) {
+    let mut entries = Vec::new();
+    let mut summary = RoutingRulesSummary::default();
+    let Some(Value::Sequence(rules)) = yaml_map_get(root, "rules") else {
+        return (entries, summary);
+    };
+    for (i, value) in rules.iter().enumerate() {
+        let Some(raw) = value.as_str() else {
+            continue;
+        };
+        let source = if let Some((added_rule, added_source)) = added.get(i) {
+            if added_rule == raw {
+                *added_source
+            } else {
+                RuleSource::ProfileBuiltin
+            }
+        } else {
+            RuleSource::ProfileBuiltin
+        };
+        let (rule_type, pattern, target) = parse_rule_preview_parts(raw);
+        let source_str = source.as_str().to_string();
+        match source {
+            RuleSource::Addon => summary.addon += 1,
+            RuleSource::UserOverride => summary.user_override += 1,
+            _ => summary.profile_builtin += 1,
+        }
+        summary.total += 1;
+        entries.push(RoutingRulePreviewEntry {
+            order: entries.len() + 1,
+            source: source_str,
+            rule_type,
+            pattern,
+            target,
+            raw: raw.to_string(),
+        });
+    }
+    (entries, summary)
+}
+
 pub fn compile_yaml(
     profile_yaml: &str,
     cfg: &ChordConfig,
@@ -261,7 +441,17 @@ pub fn compile_yaml(
     if !profile.is_mapping() {
         return Err(CompileError::RootNotMapping);
     }
-    let graph = graph::analyze(&profile);
+
+    // Clone the parsed AST; the original profile Value is never mutated.
+    let mut compiled = profile.clone();
+    {
+        let root = compiled
+            .as_mapping_mut()
+            .ok_or(CompileError::RootNotMapping)?;
+        merge_addon_proxy_objects(root, cfg);
+        merge_custom_mrs_providers(root, cfg);
+    }
+    let graph = graph::analyze(&compiled);
     if graph.has_cycles() {
         return Err(CompileError::ProxyGroupCycle(graph.cycles.clone()));
     }
@@ -269,8 +459,6 @@ pub fn compile_yaml(
     let mut warnings: Vec<String> = cfg.addons.warnings.clone();
     let default_group = resolve_default_proxy_group(cfg, &graph, &mut warnings);
 
-    // Clone the parsed AST; the original profile Value is never mutated.
-    let mut compiled = profile.clone();
     let root = compiled
         .as_mapping_mut()
         .ok_or(CompileError::RootNotMapping)?;
@@ -306,14 +494,18 @@ pub fn compile_yaml(
     if let Ok(mp) = cfg.proxy.mixed_port.trim().parse::<u64>() {
         yaml_map_set(root, "mixed-port", Value::Number(mp.into()));
     }
-    let proxy_mode = cfg.proxy.mode.trim().to_ascii_lowercase();
-    if proxy_mode == "tproxy" {
+    let tcp_mode = cfg.proxy.tcp_mode.trim().to_ascii_lowercase();
+    let udp_mode = cfg.proxy.udp_mode.trim().to_ascii_lowercase();
+    if tcp_mode == "redirect" {
+        let rp = cfg.proxy.redir_port.trim().parse::<u64>().unwrap_or(7891);
+        yaml_map_set(root, "redir-port", Value::Number(rp.into()));
+    } else {
         yaml_map_set(root, "redir-port", Value::Number(0u64.into()));
+    }
+    if tcp_mode == "tproxy" || udp_mode == "tproxy" {
         let tp = cfg.proxy.tproxy_port.trim().parse::<u64>().unwrap_or(7892);
         yaml_map_set(root, "tproxy-port", Value::Number(tp.into()));
     } else {
-        let rp = cfg.proxy.redir_port.trim().parse::<u64>().unwrap_or(7891);
-        yaml_map_set(root, "redir-port", Value::Number(rp.into()));
         yaml_map_set(root, "tproxy-port", Value::Number(0u64.into()));
     }
     if cfg.proxy.sniffer {
@@ -342,24 +534,27 @@ pub fn compile_yaml(
     let sourced_overrides = cfg.merged_overrides(&cfg.overrides);
     let grouped = dns_auto::group_sourced_overrides(&sourced_overrides);
     let mut counts = OverrideCounts::default();
-    let mut added_rules: Vec<String> = Vec::new();
+    let mut added: Vec<(String, RuleSource)> = Vec::new();
     let mut seen_rules = std::collections::HashSet::new();
 
-    let mut push_rule = |rule: String| {
+    let mut push_rule = |rule: String, source: RuleSource| {
         if seen_rules.insert(rule.clone()) {
-            added_rules.push(rule);
+            added.push((rule, source));
         }
     };
 
     // Addon hosts bypass the proxy so static CDN IPs resolve and route directly.
     for host in &cfg.addons.hosts {
-        push_rule(format!("DOMAIN,{},DIRECT", host.domain));
+        push_rule(format!("DOMAIN,{},DIRECT", host.domain), RuleSource::Addon);
     }
 
     for o in &grouped.direct {
         counts.direct += 1;
         if let Some(m) = dns_auto::parse_domain_spec(&o.rule.domain) {
-            push_rule(dns_auto::rule_for_matcher(&m, "DIRECT"));
+            push_rule(
+                dns_auto::rule_for_matcher(&m, "DIRECT"),
+                o.source,
+            );
         }
     }
     for o in &grouped.proxy {
@@ -371,13 +566,13 @@ pub fn compile_yaml(
                 default_group.as_deref(),
                 &mut warnings,
             );
-            push_rule(dns_auto::rule_for_matcher(&m, &target));
+            push_rule(dns_auto::rule_for_matcher(&m, &target), o.source);
         }
     }
     for o in &grouped.block {
         counts.block += 1;
         if let Some(m) = dns_auto::parse_domain_spec(&o.rule.domain) {
-            push_rule(dns_auto::rule_for_matcher(&m, "REJECT"));
+            push_rule(dns_auto::rule_for_matcher(&m, "REJECT"), o.source);
         }
     }
     for o in &grouped.allow {
@@ -387,6 +582,7 @@ pub fn compile_yaml(
         let _ = dns_auto::parse_domain_spec(&o.rule.domain);
     }
 
+    let added_rules: Vec<String> = added.iter().map(|(r, _)| r.clone()).collect();
     if !added_rules.is_empty() {
         let mut rules: Vec<Value> = added_rules
             .iter()
@@ -438,6 +634,10 @@ pub fn compile_yaml(
         apply_addon_hosts_to_passthrough_dns(root, &mut preview, &cfg.addons.hosts);
     }
     append_hosts_rule_preview(root, &cfg.addons.hosts, &mut preview);
+    let (routing_preview, routing_summary) =
+        build_routing_rules_preview(root, &added);
+    preview.routing_rules_preview = routing_preview;
+    preview.routing_rules_summary = routing_summary;
 
     let mut warnings_final = warnings;
     for w in &preview.warnings {
@@ -881,6 +1081,269 @@ dns:
         assert!(has("fake_ip_filter", "system_default", "MATCH"));
         assert!(has("hosts", "addon", "cdn-addon.test"));
         assert!(has("hosts", "profile_builtin", "keep-host.test"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tcp_udp_modes_control_redir_and_tproxy_ports() {
+        let mut c = cfg();
+        c.proxy.tcp_mode = "redirect".into();
+        c.proxy.udp_mode = "disabled".into();
+        let out = compile_yaml(SAMPLE_PROFILE, &c, None).unwrap();
+        let root = out.compiled.as_mapping().unwrap();
+        assert_eq!(
+            yaml_map_get(root, "redir-port").and_then(Value::as_u64),
+            Some(7891)
+        );
+        assert_eq!(
+            yaml_map_get(root, "tproxy-port").and_then(Value::as_u64),
+            Some(0)
+        );
+
+        c.proxy.tcp_mode = "disabled".into();
+        c.proxy.udp_mode = "tproxy".into();
+        let out = compile_yaml(SAMPLE_PROFILE, &c, None).unwrap();
+        let root = out.compiled.as_mapping().unwrap();
+        assert_eq!(
+            yaml_map_get(root, "redir-port").and_then(Value::as_u64),
+            Some(0)
+        );
+        assert_eq!(
+            yaml_map_get(root, "tproxy-port").and_then(Value::as_u64),
+            Some(7892)
+        );
+
+        c.proxy.tcp_mode = "redirect".into();
+        c.proxy.udp_mode = "tproxy".into();
+        let out = compile_yaml(SAMPLE_PROFILE, &c, None).unwrap();
+        let root = out.compiled.as_mapping().unwrap();
+        assert_eq!(
+            yaml_map_get(root, "redir-port").and_then(Value::as_u64),
+            Some(7891)
+        );
+        assert_eq!(
+            yaml_map_get(root, "tproxy-port").and_then(Value::as_u64),
+            Some(7892)
+        );
+
+        c.proxy.tcp_mode = "tproxy".into();
+        c.proxy.udp_mode = "disabled".into();
+        let out = compile_yaml(SAMPLE_PROFILE, &c, None).unwrap();
+        let root = out.compiled.as_mapping().unwrap();
+        assert_eq!(
+            yaml_map_get(root, "redir-port").and_then(Value::as_u64),
+            Some(0)
+        );
+        assert_eq!(
+            yaml_map_get(root, "tproxy-port").and_then(Value::as_u64),
+            Some(7892)
+        );
+    }
+
+    #[test]
+    fn custom_mrs_injects_provider_fake_ip_filter_and_policy() {
+        let mut c = cfg();
+        c.adblock.custom_mrs = vec![
+            "My Rules|https://github.com/example/rules.mrs".into(),
+            "/etc/chord/geodata/local.mrs".into(),
+        ];
+        let outcome = compile_yaml(SAMPLE_PROFILE, &c, None).unwrap();
+        let root = outcome.compiled.as_mapping().unwrap();
+        let providers = yaml_map_get(root, "rule-providers")
+            .and_then(Value::as_mapping)
+            .unwrap();
+        let custom = yaml_map_get(providers, "custom_my_rules")
+            .and_then(Value::as_mapping)
+            .unwrap();
+        assert_eq!(
+            yaml_map_get(custom, "type").and_then(Value::as_str),
+            Some("file")
+        );
+        assert_eq!(
+            yaml_map_get(custom, "behavior").and_then(Value::as_str),
+            Some("domain")
+        );
+        assert_eq!(
+            yaml_map_get(custom, "format").and_then(Value::as_str),
+            Some("mrs")
+        );
+        assert_eq!(
+            yaml_map_get(custom, "path").and_then(Value::as_str),
+            Some("/etc/chord/geodata/custom_my_rules.mrs")
+        );
+        let local = yaml_map_get(providers, "custom_local")
+            .and_then(Value::as_mapping)
+            .unwrap();
+        assert_eq!(
+            yaml_map_get(local, "path").and_then(Value::as_str),
+            Some("/etc/chord/geodata/local.mrs")
+        );
+
+        assert!(outcome
+            .preview
+            .fake_ip_filter
+            .contains(&"RULE-SET,custom_my_rules,real-ip".to_string()));
+        assert!(outcome
+            .preview
+            .fake_ip_filter
+            .contains(&"RULE-SET,custom_local,real-ip".to_string()));
+        assert_eq!(
+            outcome
+                .preview
+                .nameserver_policy
+                .get("rule-set:custom_my_rules")
+                .and_then(|v| v.as_str()),
+            Some("rcode://name_error")
+        );
+        assert_eq!(
+            outcome
+                .preview
+                .nameserver_policy
+                .get("rule-set:custom_local")
+                .and_then(|v| v.as_str()),
+            Some("rcode://name_error")
+        );
+
+        let json = outcome.preview.to_json();
+        assert!(json["routing_rules_preview"].is_array());
+        assert!(json["routing_rules_summary"].is_object());
+    }
+
+    #[test]
+    fn routing_rules_preview_reports_final_order_and_sources() {
+        let mut c = cfg();
+        c.overrides.push(OverrideRule {
+            action: OverrideAction::Direct,
+            domain: "top.example".into(),
+            target_group: None,
+        });
+        c.addons.overrides.push(OverrideRule {
+            action: OverrideAction::Proxy,
+            domain: "addon.example".into(),
+            target_group: Some("Auto".into()),
+        });
+        let outcome = compile_yaml(SAMPLE_PROFILE, &c, None).unwrap();
+        let json = outcome.preview.to_json();
+        let preview = json["routing_rules_preview"].as_array().unwrap();
+        assert_eq!(preview.len(), 4);
+
+        assert_eq!(preview[0]["order"], 1);
+        assert_eq!(preview[0]["source"], "user_override");
+        assert_eq!(preview[0]["rule_type"], "DOMAIN-SUFFIX");
+        assert_eq!(preview[0]["pattern"], "top.example");
+        assert_eq!(preview[0]["target"], "DIRECT");
+        assert_eq!(preview[0]["raw"], "DOMAIN-SUFFIX,top.example,DIRECT");
+
+        assert_eq!(preview[1]["order"], 2);
+        assert_eq!(preview[1]["source"], "addon");
+        assert_eq!(preview[1]["rule_type"], "DOMAIN-SUFFIX");
+        assert_eq!(preview[1]["pattern"], "addon.example");
+        assert_eq!(preview[1]["target"], "Auto");
+        assert_eq!(preview[1]["raw"], "DOMAIN-SUFFIX,addon.example,Auto");
+
+        assert_eq!(preview[2]["order"], 3);
+        assert_eq!(preview[2]["source"], "profile_builtin");
+        assert_eq!(preview[2]["pattern"], "keep.example");
+        assert_eq!(preview[2]["target"], "DIRECT");
+
+        assert_eq!(preview[3]["order"], 4);
+        assert_eq!(preview[3]["source"], "profile_builtin");
+        assert_eq!(preview[3]["rule_type"], "MATCH");
+        assert_eq!(preview[3]["pattern"], "");
+        assert_eq!(preview[3]["target"], "Proxy");
+        assert_eq!(preview[3]["raw"], "MATCH,Proxy");
+
+        let summary = &json["routing_rules_summary"];
+        assert_eq!(summary["total"], 4);
+        assert_eq!(summary["addon"], 1);
+        assert_eq!(summary["user_override"], 1);
+        assert_eq!(summary["profile_builtin"], 2);
+
+        // preview-dns entry point preserves the same fields.
+        let p = preview_dns_yaml(SAMPLE_PROFILE, &c, None).unwrap();
+        let pj = p.to_json();
+        assert_eq!(pj["routing_rules_preview"], json["routing_rules_preview"]);
+        assert_eq!(pj["routing_rules_summary"], json["routing_rules_summary"]);
+    }
+
+    #[test]
+    fn addon_proxy_providers_and_group_appends_merge_without_touching_profile() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-tmp")
+            .join(format!("proxy-addons-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let profile_path = dir.join("profile.yaml");
+        std::fs::write(&profile_path, SAMPLE_PROFILE).unwrap();
+        std::fs::write(
+            dir.join("20-provider.json"),
+            r#"{
+              "proxy_providers": {
+                "addon-sub": {
+                  "type": "http",
+                  "url": "https://example.test/sub.yaml",
+                  "path": "./proxy_provider/addon-sub.yaml",
+                  "interval": 300
+                }
+              },
+              "proxy_groups_append": [
+                {"name": "Auto", "type": "select", "proxies": ["hk", "addon-sub"]},
+                {"name": "AddonGroup", "type": "select", "proxies": ["Auto", "DIRECT"]}
+              ]
+            }"#,
+        )
+        .unwrap();
+
+        let mut c = cfg();
+        c.load_addons(&dir);
+        assert!(c.addons.warnings.is_empty(), "{:?}", c.addons.warnings);
+        assert_eq!(c.addons.proxy_providers.len(), 1);
+        assert_eq!(c.addons.proxy_groups_append.len(), 2);
+
+        let profile_text = std::fs::read_to_string(&profile_path).unwrap();
+        let outcome = compile_yaml(&profile_text, &c, None).unwrap();
+        assert_eq!(std::fs::read_to_string(&profile_path).unwrap(), SAMPLE_PROFILE);
+
+        let root = outcome.compiled.as_mapping().unwrap();
+        let providers = yaml_map_get(root, "proxy-providers")
+            .and_then(Value::as_mapping)
+            .unwrap();
+        let addon_sub = yaml_map_get(providers, "addon-sub")
+            .and_then(Value::as_mapping)
+            .unwrap();
+        assert_eq!(
+            yaml_map_get(addon_sub, "type").and_then(Value::as_str),
+            Some("http")
+        );
+        assert_eq!(
+            yaml_map_get(addon_sub, "path").and_then(Value::as_str),
+            Some("./proxy_provider/addon-sub.yaml")
+        );
+
+        let groups = yaml_map_get(root, "proxy-groups")
+            .and_then(Value::as_sequence)
+            .unwrap();
+        assert_eq!(groups.len(), 3);
+        let auto = groups[0].as_mapping().unwrap();
+        assert_eq!(
+            yaml_map_get(auto, "type").and_then(Value::as_str),
+            Some("select")
+        );
+        let auto_proxies: Vec<&str> = yaml_map_get(auto, "proxies")
+            .and_then(Value::as_sequence)
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(auto_proxies, vec!["hk", "addon-sub"]);
+        let added = groups[2].as_mapping().unwrap();
+        assert_eq!(
+            yaml_map_get(added, "name").and_then(Value::as_str),
+            Some("AddonGroup")
+        );
+        assert!(outcome.graph.groups.contains(&"AddonGroup".to_string()));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

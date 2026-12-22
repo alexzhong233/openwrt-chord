@@ -12,6 +12,7 @@
 					"dns_logs",
 					"dns_stats",
 					"dns_devices",
+					"get_identifiers",
 					"check_core_update"
 				]
 			},

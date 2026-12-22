@@ -6,16 +6,166 @@
 
 XBOX_CATALOG=/usr/share/chord-xbox/cdn-hosts.tsv
 XBOX_DOMAINS=/usr/share/chord-xbox/domains.tsv
+XBOX_DEFAULT_CANDIDATES=/usr/share/chord-xbox/default-candidates.tsv
 XBOX_CONFIG_DIR=/etc/chord
 XBOX_OVERRIDE_JSON=$XBOX_CONFIG_DIR/overrides.d/20-xbox.json
 XBOX_NFT_FILE=$XBOX_CONFIG_DIR/nft.d/10-xbox.nft
 XBOX_RUNTIME_DIR=/tmp/chord-xbox
+XBOX_IMPORTED_CANDIDATES=$XBOX_RUNTIME_DIR/candidates.tsv
 XBOX_DNSMASQ_CONF=$XBOX_RUNTIME_DIR/dnsmasq.conf
 XBOX_DNSMASQ_PID=$XBOX_RUNTIME_DIR/dnsmasq.pid
 XBOX_ACTIVE_FILE=$XBOX_RUNTIME_DIR/active
+XBOX_ONLINE_GH_PATH="concord-net/openwrt-chord/main/chord-addon-xbox/files/default-candidates.tsv"
+XBOX_ONLINE_CANDIDATES_RAW="https://raw.githubusercontent.com/$XBOX_ONLINE_GH_PATH"
+XBOX_ONLINE_CANDIDATES_JSDELIVR="https://cdn.jsdelivr.net/gh/concord-net/openwrt-chord@main/chord-addon-xbox/files/default-candidates.tsv"
 
 xbox_log() {
 	logger -t chord-xbox "$*" 2>/dev/null || true
+}
+
+xbox_bool() {
+	case "$(printf '%s' "$1" | tr 'A-Z' 'a-z')" in
+		1|true|yes|on|enabled) printf '1' ;;
+		*) printf '0' ;;
+	esac
+}
+
+xbox_json_bool() {
+	[ "$1" = "1" ] && printf 'true' || printf 'false'
+}
+
+xbox_norm_ip() {
+	local v
+	v=$(printf '%s' "$1" | tr -d ' \t\r\n')
+	case "$(printf '%s' "$v" | tr 'A-Z' 'a-z')" in
+		''|auto|auto-fastest) return 0 ;;
+	esac
+	xbox_is_ipv4 "$v" || return 0
+	printf '%s' "$v"
+}
+
+xbox_platform_ids() {
+	printf '%s\n' xbox_main xbox_legacy ms_store playstation nintendo ea battlenet
+}
+
+xbox_is_platform() {
+	case "$1" in
+		xbox_main|xbox_legacy|ms_store|playstation|nintendo|ea|battlenet) return 0 ;;
+	esac
+	return 1
+}
+
+xbox_platform_name() {
+	case "$1" in
+		xbox_main) printf '%s' 'Xbox Main' ;;
+		xbox_legacy) printf '%s' 'Xbox Legacy' ;;
+		ms_store) printf '%s' 'MS Store' ;;
+		playstation) printf '%s' 'PlayStation' ;;
+		nintendo) printf '%s' 'Nintendo Switch' ;;
+		ea) printf '%s' 'EA' ;;
+		battlenet) printf '%s' 'Battle.net' ;;
+	esac
+}
+
+xbox_platform_host() {
+	case "$1" in
+		xbox_main) printf '%s' 'assets2.xboxlive.cn' ;;
+		xbox_legacy) printf '%s' 'dlassets2.xboxlive.cn' ;;
+		ms_store) printf '%s' 'tlu.dl.delivery.mp.microsoft.com' ;;
+		playstation) printf '%s' 'gst.prod.dl.playstation.net' ;;
+		nintendo) printf '%s' 'atum.hac.lp1.d4c.nintendo.net' ;;
+		ea) printf '%s' 'origin-a.akamaihd.net' ;;
+		battlenet) printf '%s' 'downloader.battle.net' ;;
+	esac
+}
+
+xbox_platform_enable_option() {
+	case "$1" in
+		xbox_main) printf '%s' enable_main ;;
+		xbox_legacy) printf '%s' enable_legacy ;;
+		ms_store) printf '%s' enable_ms_store ;;
+		playstation) printf '%s' enable_ps ;;
+		nintendo) printf '%s' enable_ns ;;
+		ea) printf '%s' enable_ea ;;
+		battlenet) printf '%s' enable_battle ;;
+	esac
+}
+
+xbox_platform_enabled() {
+	local flag ip
+	case "$1" in
+		xbox_main)
+			flag="${xbox_enable_main:-${xbox_enable_xbox_main:-0}}"
+			ip="$xbox_main_ip"
+			;;
+		xbox_legacy)
+			flag="${xbox_enable_legacy:-${xbox_enable_xbox_legacy:-0}}"
+			ip="$xbox_legacy_ip"
+			;;
+		ms_store)
+			flag="${xbox_enable_ms_store:-0}"
+			ip="$xbox_app_ip"
+			;;
+		playstation)
+			flag="${xbox_enable_ps:-${xbox_enable_playstation:-0}}"
+			ip="$xbox_ps_ip"
+			;;
+		nintendo)
+			flag="${xbox_enable_ns:-${xbox_enable_nintendo:-0}}"
+			ip="$xbox_ns_ip"
+			;;
+		ea)
+			flag="${xbox_enable_ea:-0}"
+			ip="$xbox_ea_ip"
+			;;
+		battlenet)
+			flag="${xbox_enable_battle:-0}"
+			ip="$xbox_battle_ip"
+			;;
+		*) printf '0'; return 0 ;;
+	esac
+	# A configured IP also enables the platform for backward compatibility.
+	if [ "$(xbox_bool "$flag")" = "1" ] || [ -n "$(xbox_norm_ip "$ip")" ]; then
+		printf '1'
+	else
+		printf '0'
+	fi
+}
+
+xbox_platform_primary() {
+	case "$1" in
+		xbox_main) printf '%s' "$xbox_main_ip" ;;
+		xbox_legacy) printf '%s' "$xbox_legacy_ip" ;;
+		ms_store) printf '%s' "$xbox_app_ip" ;;
+		playstation) printf '%s' "$xbox_ps_ip" ;;
+		nintendo) printf '%s' "$xbox_ns_ip" ;;
+		ea) printf '%s' "$xbox_ea_ip" ;;
+		battlenet) printf '%s' "$xbox_battle_ip" ;;
+	esac
+}
+
+xbox_platform_backup() {
+	case "$1" in
+		xbox_main) printf '%s' "$xbox_main2_ip" ;;
+		xbox_legacy) printf '%s' "$xbox_legacy2_ip" ;;
+		ms_store) printf '%s' "$xbox_app2_ip" ;;
+		playstation) printf '%s' "$xbox_ps2_ip" ;;
+		nintendo) printf '%s' "$xbox_ns2_ip" ;;
+		ea) printf '%s' "$xbox_ea2_ip" ;;
+		battlenet) printf '%s' "$xbox_battle2_ip" ;;
+	esac
+}
+
+xbox_platform_option_names() {
+	case "$1" in
+		xbox_main) printf '%s\n%s\n' main_ip main_ip2 ;;
+		xbox_legacy) printf '%s\n%s\n' legacy_ip legacy_ip2 ;;
+		ms_store) printf '%s\n%s\n' app_ip app2_ip ;;
+		playstation) printf '%s\n%s\n' ps_ip ps_ip2 ;;
+		nintendo) printf '%s\n%s\n' ns_ip ns_ip2 ;;
+		ea) printf '%s\n%s\n' ea_ip ea_ip2 ;;
+		battlenet) printf '%s\n%s\n' battle_ip battle_ip2 ;;
+	esac
 }
 
 xbox_is_ipv4() {
@@ -111,15 +261,27 @@ xbox_load_config() {
 	xbox_dns_port=15353
 	xbox_filter_aaaa=0
 	xbox_cn_cname_redirect=1
+	xbox_enable_main=0
+	xbox_enable_legacy=0
+	xbox_enable_ms_store=0
+	xbox_enable_ps=0
+	xbox_enable_ns=0
+	xbox_enable_ea=0
+	xbox_enable_battle=0
 	xbox_main_ip=''
 	xbox_main2_ip=''
 	xbox_legacy_ip=''
 	xbox_legacy2_ip=''
 	xbox_app_ip=''
+	xbox_app2_ip=''
 	xbox_ps_ip=''
+	xbox_ps2_ip=''
 	xbox_ns_ip=''
+	xbox_ns2_ip=''
 	xbox_ea_ip=''
+	xbox_ea2_ip=''
 	xbox_battle_ip=''
+	xbox_battle2_ip=''
 	xbox_clients=''
 	xbox_custom_hosts=''
 
@@ -136,15 +298,28 @@ xbox_load_config() {
 	config_get_bool xbox_filter_aaaa main filter_aaaa 0
 	config_get_bool xbox_cn_cname_redirect main cn_cname_redirect 1
 
+	config_get_bool xbox_enable_main main enable_main 0
+	config_get_bool xbox_enable_legacy main enable_legacy 0
+	config_get_bool xbox_enable_ms_store main enable_ms_store 0
+	config_get_bool xbox_enable_ps main enable_ps 0
+	config_get_bool xbox_enable_ns main enable_ns 0
+	config_get_bool xbox_enable_ea main enable_ea 0
+	config_get_bool xbox_enable_battle main enable_battle 0
+
 	config_get xbox_main_ip main main_ip ''
 	config_get xbox_main2_ip main main2_ip ''
 	config_get xbox_legacy_ip main legacy_ip ''
 	config_get xbox_legacy2_ip main legacy2_ip ''
 	config_get xbox_app_ip main app_ip ''
+	config_get xbox_app2_ip main app2_ip ''
 	config_get xbox_ps_ip main ps_ip ''
+	config_get xbox_ps2_ip main ps2_ip ''
 	config_get xbox_ns_ip main ns_ip ''
+	config_get xbox_ns2_ip main ns2_ip ''
 	config_get xbox_ea_ip main ea_ip ''
+	config_get xbox_ea2_ip main ea2_ip ''
 	config_get xbox_battle_ip main battle_ip ''
+	config_get xbox_battle2_ip main battle2_ip ''
 
 	config_list_foreach main clients _xbox_collect_client
 	config_list_foreach main custom_hosts _xbox_collect_custom_host
@@ -159,15 +334,78 @@ xbox_get_slot_ip() {
 		legacy_ip) v="$xbox_legacy_ip" ;;
 		legacy2_ip) v="${xbox_legacy2_ip:-$xbox_legacy_ip}" ;;
 		app_ip) v="$xbox_app_ip" ;;
+		app2_ip) v="${xbox_app2_ip:-$xbox_app_ip}" ;;
 		ps_ip) v="$xbox_ps_ip" ;;
+		ps2_ip) v="${xbox_ps2_ip:-$xbox_ps_ip}" ;;
 		ns_ip) v="$xbox_ns_ip" ;;
+		ns2_ip) v="${xbox_ns2_ip:-$xbox_ns_ip}" ;;
 		ea_ip) v="$xbox_ea_ip" ;;
+		ea2_ip) v="${xbox_ea2_ip:-$xbox_ea_ip}" ;;
 		battle_ip) v="$xbox_battle_ip" ;;
+		battle2_ip) v="${xbox_battle2_ip:-$xbox_battle_ip}" ;;
 		*) return 1 ;;
 	esac
 	[ -n "$v" ] || return 1
 	xbox_is_ipv4 "$v" || return 1
 	printf '%s' "$v"
+}
+
+# Validate and normalize candidate rows from a TSV file to "group<TAB>ip<TAB>note".
+# Accepts "group<TAB>ip<TAB>note", "group<TAB>ip", or bare IP lines.
+xbox_candidates_from_file() {
+	local file="$1" want="${2:-all}"
+	[ -r "$file" ] || return 0
+	awk -F '\t' -v want="$want" '
+		function trim(s) {
+			sub(/\r$/, "", s)
+			sub(/^[ \t]+/, "", s)
+			sub(/[ \t]+$/, "", s)
+			return s
+		}
+		function valid_ip(ip,   n, p, i) {
+			ip = trim(ip)
+			if (ip !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) return 0
+			n = split(ip, p, ".")
+			if (n != 4) return 0
+			for (i = 1; i <= 4; i++) {
+				if (p[i] == "" || length(p[i]) > 3) return 0
+				if (p[i] !~ /^[0-9]+$/) return 0
+				if ((p[i] + 0) > 255) return 0
+				if (length(p[i]) > 1 && substr(p[i], 1, 1) == "0") return 0
+			}
+			return 1
+		}
+		BEGIN { OFS = "\t" }
+		{
+			line = trim($0)
+			if (line == "" || line ~ /^#/) next
+			n = split($0, f, "\t")
+			if (n >= 2) {
+				g = trim(f[1])
+				ip = trim(f[2])
+				note = trim(f[3])
+			} else {
+				g = "default"
+				ip = line
+				note = ""
+			}
+			if (!valid_ip(ip)) next
+			if (g == "" || g == "all") g = "default"
+			if (g !~ /^[A-Za-z0-9_-]+$/) next
+			if (want != "" && want != "all" && g != want) next
+			print g, ip, note
+		}
+	' "$file"
+}
+
+xbox_print_candidates() {
+	local group="${1:-all}"
+	{
+		xbox_candidates_from_file "$XBOX_DEFAULT_CANDIDATES" "$group"
+		if [ -r "$XBOX_IMPORTED_CANDIDATES" ]; then
+			xbox_candidates_from_file "$XBOX_IMPORTED_CANDIDATES" "$group"
+		fi
+	} | awk -F '\t' 'NF >= 2 && !seen[$1 SUBSEP $2]++ { print $1 "\t" $2 "\t" $3 }'
 }
 
 xbox_count_clients() {

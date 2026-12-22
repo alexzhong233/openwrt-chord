@@ -5,11 +5,6 @@
 var STYLE_ID = 'chord-ui-style';
 
 var STYLE_CSS = [
-	'ul.cbi-tabmenu { display: flex; flex-wrap: wrap; gap: 2px; margin: 0 0 10px 0; padding: 0; border-bottom: 1px solid rgba(128,128,128,0.3); }',
-	'ul.cbi-tabmenu li.cbi-tab, ul.cbi-tabmenu li.cbi-tab-disabled { list-style: none; padding: 6px 12px; margin: 0 2px -1px 0; font-size: 94%; cursor: pointer; border: 1px solid transparent; border-bottom: none; border-radius: 4px 4px 0 0; user-select: none; }',
-	'ul.cbi-tabmenu li.cbi-tab { font-weight: 600; background: rgba(128,128,128,0.10); border-color: rgba(128,128,128,0.3); color: inherit; }',
-	'ul.cbi-tabmenu li.cbi-tab-disabled { opacity: 0.72; color: inherit; }',
-	'ul.cbi-tabmenu li.cbi-tab-disabled:hover { opacity: 1; background: rgba(128,128,128,0.06); }',
 	'.chord-tab-panes { margin-top: 2px; }',
 	'.chord-tab-pane { min-width: 0; }',
 	'.chord-w-port, .chord-w-short, .chord-w-medium, .chord-w-long, .chord-w-textarea, .chord-w-260 { width: 100%; box-sizing: border-box; }',
@@ -26,19 +21,19 @@ var STYLE_CSS = [
 	'tr.chord-row-addon { background: rgba(0,105,92,0.09); }',
 	'tr.chord-row-builtin { background: rgba(128,128,128,0.07); color: inherit; opacity: 0.88; }',
 	'.chord-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 85%; font-weight: 600; line-height: 1.45; white-space: nowrap; border: 1px solid transparent; }',
-	'.chord-badge-allow, .chord-badge-ok, .chord-badge-green { background: rgba(46,125,50,0.14); color: #1b5e20; border-color: rgba(46,125,50,0.35); }',
+	'.chord-badge-allow, .chord-badge-ok, .chord-badge-green, .chord-badge-running { background: rgba(46,125,50,0.14); color: #1b5e20; border-color: rgba(46,125,50,0.35); }',
 	'.chord-badge-direct, .chord-badge-blue { background: rgba(21,101,192,0.13); color: #0d47a1; border-color: rgba(21,101,192,0.35); }',
 	'.chord-badge-proxy, .chord-badge-purple { background: rgba(106,27,154,0.12); color: #4a148c; border-color: rgba(106,27,154,0.32); }',
-	'.chord-badge-block, .chord-badge-error, .chord-badge-red { background: rgba(183,28,28,0.12); color: #8e0000; border-color: rgba(183,28,28,0.32); }',
+	'.chord-badge-block, .chord-badge-error, .chord-badge-red, .chord-badge-stopped { background: rgba(183,28,28,0.12); color: #8e0000; border-color: rgba(183,28,28,0.32); }',
 	'.chord-badge-addon, .chord-badge-teal { background: rgba(0,105,92,0.12); color: #004d40; border-color: rgba(0,105,92,0.32); }',
 	'.chord-badge-builtin, .chord-badge-neutral, .chord-badge-gray { background: rgba(128,128,128,0.14); color: #555; border-color: rgba(128,128,128,0.32); }',
 	'.chord-badge-warning, .chord-badge-amber { background: rgba(180,83,9,0.14); color: #92400e; border-color: rgba(180,83,9,0.35); }',
 	'.chord-muted { opacity: 0.72; font-size: 92%; }',
 	'@media (prefers-color-scheme: dark) {',
-	'  .chord-badge-allow, .chord-badge-ok, .chord-badge-green { color: #a5d6a7; }',
+	'  .chord-badge-allow, .chord-badge-ok, .chord-badge-green, .chord-badge-running { color: #a5d6a7; }',
 	'  .chord-badge-direct, .chord-badge-blue { color: #90caf9; }',
 	'  .chord-badge-proxy, .chord-badge-purple { color: #ce93d8; }',
-	'  .chord-badge-block, .chord-badge-error, .chord-badge-red { color: #ef9a9a; }',
+	'  .chord-badge-block, .chord-badge-error, .chord-badge-red, .chord-badge-stopped { color: #ef9a9a; }',
 	'  .chord-badge-addon, .chord-badge-teal { color: #80cbc4; }',
 	'  .chord-badge-builtin, .chord-badge-neutral, .chord-badge-gray { color: #bdbdbd; }',
 	'  .chord-badge-warning, .chord-badge-amber { color: #fcd34d; }',
@@ -57,7 +52,6 @@ var STYLE_CSS = [
 	'.chord-filter-buttons .btn { padding: 2px 9px; }',
 	'.chord-compact-table { width: 100%; border-collapse: collapse; font-size: 92%; }',
 	'.chord-compact-table th, .chord-compact-table td { text-align: left; padding: 5px 8px; }',
-	'.chord-proxy-view ul.cbi-tabmenu { margin-top: 2px; }',
 	'.chord-proxy-view input.cbi-input-text { max-width: 360px; width: 100%; box-sizing: border-box; }',
 	'.chord-proxy-view input[name$=".redir_port"], .chord-proxy-view input[name$=".tproxy_port"], .chord-proxy-view input[name$=".mixed_port"], .chord-proxy-view input[name$=".tproxy_mark"], .chord-proxy-view input[name$=".tproxy_table"] { max-width: 110px; }',
 	'.chord-proxy-view .table input.cbi-input-text { max-width: 240px; }',
@@ -112,7 +106,7 @@ return baseclass.extend({
 
 		var tabNodes = {};
 		var paneNodes = {};
-		var tabList = E('ul', { 'class': 'cbi-tabmenu chord-tabmenu', 'role': 'tablist' });
+		var tabList = E('ul', { 'class': 'cbi-tabmenu' });
 		var paneHost = hasPanes ? E('div', { 'class': 'chord-tab-panes' }) : null;
 
 		function activate(key) {
@@ -133,13 +127,10 @@ return baseclass.extend({
 			if (!item)
 				return;
 			var key = itemKey(item);
-			var li = E('li', {
-				'class': (key === current) ? 'cbi-tab' : 'cbi-tab-disabled',
-				'role': 'tab',
-				'data-tab': key,
-				'aria-selected': (key === current) ? 'true' : 'false',
-				'tabindex': (key === current) ? '0' : '-1',
-				'click': function() {
+			var anchor = E('a', {
+				'href': '#',
+				'click': function(ev) {
+					ev.preventDefault();
 					if (item.disabled)
 						return;
 					activate(key);
@@ -147,8 +138,13 @@ return baseclass.extend({
 						onChange(key, item);
 				}
 			}, itemLabel(item));
-			if (item.disabled)
-				li.className = 'cbi-tab-disabled';
+			var li = E('li', {
+				'class': (key === current && !item.disabled) ? 'cbi-tab' : 'cbi-tab-disabled',
+				'data-tab': key,
+				'role': 'tab',
+				'aria-selected': (key === current && !item.disabled) ? 'true' : 'false',
+				'tabindex': (key === current && !item.disabled) ? '0' : '-1'
+			}, anchor);
 			tabNodes[key] = li;
 			tabList.appendChild(li);
 

@@ -56,6 +56,13 @@ function notifyError(e) {
 	ui.addNotification(null, E('p', {}, _('Operation failed: ') + errText(e)), 'error');
 }
 
+function clearNode(node) {
+	if (!node)
+		return;
+	while (node.firstChild)
+		node.removeChild(node.firstChild);
+}
+
 function toBool(v, def) {
 	if (v == null || v === '')
 		return !!def;
@@ -214,11 +221,69 @@ function applyWidth(el, maxWidth) {
 	return el;
 }
 
+function policyValueText(v) {
+	if (Array.isArray(v))
+		return v.join(', ');
+	if (v && typeof v === 'object')
+		return JSON.stringify(v);
+	return String(v == null ? '' : v);
+}
+
+function buildPreviewRows(preview) {
+	var rows = [];
+	var fakeFilter = Array.isArray(preview.fake_ip_filter) ? preview.fake_ip_filter : [];
+	fakeFilter.forEach(function(rule) {
+		var text = String(rule == null ? '' : rule);
+		var idx = text.lastIndexOf(',');
+		var pattern = text;
+		var target = '—';
+		if (idx > 0) {
+			pattern = trim(text.substring(0, idx));
+			target = trim(text.substring(idx + 1)) || '—';
+		}
+		rows.push({
+			kind: _('Fake-IP Filter'),
+			pattern: pattern,
+			target: target
+		});
+	});
+	var policy = preview.nameserver_policy;
+	if (policy && typeof policy === 'object' && !Array.isArray(policy)) {
+		Object.keys(policy).forEach(function(key) {
+			rows.push({
+				kind: _('nameserver-policy'),
+				pattern: key,
+				target: policyValueText(policy[key])
+			});
+		});
+	}
+	return rows;
+}
+
 return view.extend({
 	load: function() {
 		return uci.load('chord').then(function() {
 			return readDnsState();
 		});
+	},
+
+	ensurePreviewState: function() {
+		if (!this.previewState) {
+			this.previewState = {
+				loaded: false,
+				loading: false,
+				error: null,
+				rows: [],
+				default_group: '',
+				isp_dns: [],
+				warnings: [],
+				yaml: '',
+				page: 1,
+				pageSize: 25,
+				open: false
+			};
+		}
+		return this.previewState;
 	},
 
 	buildSelect: function(key, options, onAfterChange, maxWidth) {
@@ -289,6 +354,7 @@ return view.extend({
 			uci.unload('chord');
 		return uci.load('chord').then(function() {
 			self.state = readDnsState();
+			self.previewState = null;
 			self.rerender();
 		});
 	},
@@ -298,8 +364,11 @@ return view.extend({
 		var s = this.state;
 		var unlock = !!opts.unlock;
 		var manual = unlock ? false : (s.rule_mode === 'manual' || s.manual_dirty === '1');
+		var isExclusive = (s.access_mode === 'exclusive_53');
 
-		if (!validPort(s.tap_port) || !validPort(s.core_dns_port) || !validPort(s.dnsmasq_backup_port))
+		if (!validPort(s.core_dns_port) ||
+		    (!isExclusive && !validPort(s.tap_port)) ||
+		    (isExclusive && !validPort(s.dnsmasq_backup_port)))
 			return Promise.reject(new Error(_('Ports must be integers between 1 and 65535.')));
 
 		if (s.mode === 'managed' && s.enhanced_mode === 'fake-ip' && !trim(s.fake_ip_range))
@@ -348,91 +417,150 @@ return view.extend({
 		});
 	},
 
+	renderPreviewPanel: function() {
+		var self = this;
+		var st = this.ensurePreviewState();
+		if (!this.previewContentHost)
+			return;
+
+		if (this.previewDetails)
+			this.previewDetails.open = !!st.open;
+
+		clearNode(this.previewContentHost);
+
+		if (st.loading) {
+			this.previewContentHost.appendChild(E('div', { 'style': 'margin:8px 0; opacity:0.75;' }, _('Loading DNS preview...')));
+			return;
+		}
+
+		if (st.error) {
+			this.previewContentHost.appendChild(E('div', {
+				'style': 'margin:8px 0; padding:8px 12px; border-left:4px solid #d9534f;'
+			}, [
+				E('span', {}, _('Preview failed: ') + st.error),
+				' ',
+				E('button', {
+					'class': 'btn cbi-button cbi-button-action',
+					'style': 'padding:2px 8px;',
+					'click': function() { self.showPreview(); }
+				}, _('Retry'))
+			]));
+			return;
+		}
+
+		if (!st.loaded) {
+			this.previewContentHost.appendChild(E('div', { 'style': 'margin:8px 0; opacity:0.75;' },
+				_('Click "Preview DNS Compile" to load the paged resolution preview.')));
+			return;
+		}
+
+		var meta = E('div', {
+			'style': 'display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0;'
+		}, [
+			E('span', {}, _('Default proxy group: ') + (st.default_group || _('Not determined'))),
+			E('span', {}, _('Auto-detected ISP DNS: ') + (st.isp_dns.length ? st.isp_dns.join(', ') : _('None')))
+		]);
+		this.previewContentHost.appendChild(meta);
+
+		if (st.warnings.length) {
+			this.previewContentHost.appendChild(E('div', {
+				'style': 'margin:8px 0; padding:8px 12px; border-left:4px solid #e6a23c;'
+			}, [
+				E('strong', {}, _('Compile warnings')),
+				E('ul', { 'style': 'margin:4px 0 0 1.2em; padding:0;' },
+					st.warnings.map(function(w) { return E('li', {}, String(w)); }))
+			]));
+		}
+
+		var pageSize = st.pageSize || 25;
+		var total = st.rows.length;
+		var pageCount = Math.max(1, Math.ceil(total / pageSize));
+		if (st.page > pageCount)
+			st.page = pageCount;
+		if (st.page < 1)
+			st.page = 1;
+
+		var start = (st.page - 1) * pageSize;
+		var pageRows = st.rows.slice(start, start + pageSize);
+		var tbody = E('tbody');
+		if (!pageRows.length) {
+			tbody.appendChild(E('tr', {}, [
+				E('td', { 'colspan': '3', 'style': 'text-align:center; opacity:0.7; padding:12px;' },
+					_('No DNS resolution rules.'))
+			]));
+		} else {
+			pageRows.forEach(function(row) {
+				tbody.appendChild(E('tr', {}, [
+					E('td', { 'style': 'white-space:nowrap;' }, row.kind),
+					E('td', { 'style': 'font-family:monospace; word-break:break-all;' }, row.pattern),
+					E('td', { 'style': 'font-family:monospace; word-break:break-all;' }, row.target)
+				]));
+			});
+		}
+
+		this.previewContentHost.appendChild(E('div', { 'style': 'overflow-x:auto; margin-top:6px;' },
+			E('table', { 'class': 'table chord-compact-table' }, [
+				E('thead', {}, E('tr', {}, [
+					E('th', {}, _('Type')),
+					E('th', {}, _('Pattern')),
+					E('th', {}, _('Target / Upstream'))
+				])),
+				tbody
+			])
+		));
+
+		this.previewContentHost.appendChild(chordUI.pager(
+			total, st.page, pageSize,
+			function(p) {
+				st.page = p;
+				self.renderPreviewPanel();
+			},
+			function(size) {
+				st.pageSize = size;
+				st.page = 1;
+				self.renderPreviewPanel();
+			}
+		));
+
+		this.previewContentHost.appendChild(E('details', { 'style': 'margin-top:10px;' }, [
+			E('summary', { 'style': 'cursor:pointer; font-weight:600;' }, _('Compiled DNS YAML')),
+			E('pre', {
+				'style': 'max-height:300px; overflow:auto; padding:8px; border:1px solid rgba(128,128,128,0.35); border-radius:4px; font-size:12px; white-space:pre;'
+			}, st.yaml || _('(empty)'))
+		]));
+	},
+
 	showPreview: function() {
-		callPreviewDns().then(function(raw) {
+		var self = this;
+		var st = this.ensurePreviewState();
+		if (st.loading)
+			return Promise.resolve();
+
+		st.loading = true;
+		st.error = null;
+		st.open = true;
+		this.renderPreviewPanel();
+
+		return callPreviewDns().then(function(raw) {
 			var res = unwrapResult(raw);
 			if (res && res.ok === false)
 				throw new Error(res.error || _('Preview failed'));
 
 			var preview = (res && res.preview && typeof res.preview === 'object') ? res.preview : (res || {});
-			var warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
-			var fakeFilter = Array.isArray(preview.fake_ip_filter) ? preview.fake_ip_filter : [];
-			var policy = preview.nameserver_policy;
-			var policyKeys = (policy && typeof policy === 'object') ? Object.keys(policy) : [];
-			var ispDns = Array.isArray(preview.isp_dns) ? preview.isp_dns : [];
-			var yaml = typeof preview.dns_yaml === 'string' ? preview.dns_yaml : '';
-
-			var nodes = [];
-
-			nodes.push(E('div', { 'class': 'cbi-value' }, [
-				E('div', {}, [
-					E('strong', {}, _('Default proxy group: ')),
-					' ',
-					E('code', {}, preview.default_proxy_group || _('Not determined'))
-				]),
-				E('div', {}, [
-					E('strong', {}, _('Auto-detected ISP DNS: ')),
-					' ',
-					E('code', {}, ispDns.length ? ispDns.join(', ') : _('None'))
-				])
-			]));
-
-			if (warnings.length) {
-				nodes.push(E('div', {
-					'style': 'margin: 8px 0; padding: 8px 12px; border-left: 4px solid #e6a23c;'
-				}, [
-					E('strong', {}, _('Compile warnings')),
-					E('ul', { 'style': 'margin: 4px 0 0 1.2em; padding: 0;' },
-						warnings.map(function(w) { return E('li', {}, String(w)); }))
-				]));
-			}
-
-			nodes.push(E('h4', {}, _('Fake-IP filter order (fake-ip-filter)')));
-			if (fakeFilter.length) {
-				nodes.push(E('ol', { 'style': 'margin: 0 0 8px 1.4em; padding: 0; font-family: monospace;' },
-					fakeFilter.map(function(rule) {
-						return E('li', { 'style': 'margin-bottom: 2px;' }, E('code', {}, String(rule)));
-					})));
-			} else {
-				nodes.push(E('p', {}, _('No filter rules.')));
-			}
-
-			nodes.push(E('h4', {}, _('nameserver-policy rules')));
-			if (policyKeys.length) {
-				nodes.push(E('table', { 'class': 'table', 'style': 'width: 100%; margin-bottom: 8px;' }, [
-					E('thead', {}, E('tr', {}, [
-						E('th', {}, _('Domain / Rule-set key')),
-						E('th', {}, _('Upstream or block action'))
-					])),
-					E('tbody', {}, policyKeys.map(function(k) {
-						var v = policy[k];
-						var text = Array.isArray(v) ? v.join(', ') : (typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v));
-						return E('tr', {}, [
-							E('td', {}, E('code', {}, k)),
-							E('td', { 'style': 'word-break: break-all;' }, E('code', {}, text))
-						]);
-					}))
-				]));
-			} else {
-				nodes.push(E('p', {}, _('No nameserver-policy rules.')));
-			}
-
-			nodes.push(E('h4', {}, _('Compiled DNS YAML')));
-			nodes.push(E('pre', {
-				'style': 'max-height: 300px; overflow: auto; padding: 8px; border: 1px solid rgba(128,128,128,0.35); border-radius: 4px; font-size: 12px; white-space: pre;'
-			}, yaml || _('(empty)')));
-
-			ui.showModal(_('DNS Compile Preview'), [
-				E('div', { 'style': 'max-height: 70vh; overflow: auto;' }, [
-					E('p', { 'class': 'cbi-value-description' }, _('Preview uses the saved UCI configuration and active profile; no files are modified.')),
-					E('div', {}, nodes)
-				]),
-				E('div', { 'class': 'right', 'style': 'margin-top: 1em;' }, [
-					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Close'))
-				])
-			]);
+			st.warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
+			st.default_group = trim(preview.default_proxy_group);
+			st.isp_dns = Array.isArray(preview.isp_dns) ? preview.isp_dns : [];
+			st.yaml = typeof preview.dns_yaml === 'string' ? preview.dns_yaml : '';
+			st.rows = buildPreviewRows(preview);
+			st.page = 1;
+			st.loaded = true;
+			st.loading = false;
+			self.renderPreviewPanel();
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, _('DNS preview failed: ') + errText(e)), 'error');
+			st.error = errText(e);
+			st.loading = false;
+			st.loaded = false;
+			self.renderPreviewPanel();
 		});
 	},
 
@@ -486,141 +614,133 @@ return view.extend({
 		}).catch(notifyError);
 	},
 
-	buildAccessModeSection: function() {
-		var self = this;
-
-		var compareTable = E('table', {
-			'class': 'table',
-			'style': 'width: 100%; margin-top: 8px; font-size: 92%; border-collapse: collapse;'
-		}, [
-			E('thead', {}, E('tr', {}, [
-				E('th', { 'style': 'text-align: left; padding: 4px 6px;' }, _('Aspect')),
-				E('th', { 'style': 'text-align: left; padding: 4px 6px;' }, _('DNAT Mode (default)')),
-				E('th', { 'style': 'text-align: left; padding: 4px 6px;' }, _('Exclusive :53 Mode'))
-			])),
-			E('tbody', {}, [
-				E('tr', {}, [
-					E('td', { 'style': 'padding: 4px 6px;' }, _('Listening Setup')),
-					E('td', { 'style': 'padding: 4px 6px;' }, _('dnsmasq keeps :53; Chord Tap listens on the Tap port and forwards to the core port')),
-					E('td', { 'style': 'padding: 4px 6px;' }, _('Chord listens on :53 directly; dnsmasq moves to the backup port'))
-				]),
-				E('tr', {}, [
-					E('td', { 'style': 'padding: 4px 6px;' }, _('Client Source IP')),
-					E('td', { 'style': 'padding: 4px 6px;' }, _('Passed through by the Tap, preserving the real client source IP')),
-					E('td', { 'style': 'padding: 4px 6px;' }, _('Received directly by Chord, preserving the source IP naturally'))
-				]),
-				E('tr', {}, [
-					E('td', { 'style': 'padding: 4px 6px;' }, _('Use Case')),
-					E('td', { 'style': 'padding: 4px 6px;' }, _('Works alongside DHCP, RA, and local resolution; suitable as the default mode')),
-					E('td', { 'style': 'padding: 4px 6px;' }, _('All DNS queries go to Chord; watch for conflicts with other services using :53'))
-				])
-			])
-		]);
-
-		var notice = this.state.access_mode === 'exclusive_53'
-			? E('div', {
-				'style': 'margin: 8px 0; padding: 8px 12px; border-left: 4px solid #e6a23c;'
-			}, _('Currently in Exclusive :53 Mode: after Save & Apply, dnsmasq moves to the backup port and Chord listens on :53 directly. Make sure LAN DHCP advertises this router as DNS.'))
-			: E('div', {
-				'style': 'margin: 8px 0; padding: 8px 12px; border-left: 4px solid #3b82f6;'
-			}, _('Currently in DNAT Mode: dnsmasq keeps listening on :53, and LAN queries are DNATed by the firewall to Chord DNS Tap.'));
-
+	buildWorkingModeSection: function() {
 		return E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('DNS Access Mode')),
+			E('h3', {}, _('DNS Working Mode')),
 			fieldRow(
-				_('Access Mode'),
-				_('Choose DNAT or Exclusive :53 mode; after switching, verify the DHCP DNS address and firewall rules.'),
-				this.buildSelect('access_mode', [
-					['dnat', _('DNAT Mode (default, dnsmasq on :53 + Chord DNS Tap)')],
-					['exclusive_53', _('Exclusive :53 Mode (Chord listens on :53, dnsmasq uses backup port)')]
-				], function() { this.rerender(); }, chordUI.WIDTH.MEDIUM)
-			),
-			notice,
-			compareTable,
-			fieldRow(_('DNS Tap Port'), _('Receives LAN DNS requests in DNAT mode.'), this.buildInput('tap_port', chordUI.WIDTH.PORT)),
-			fieldRow(_('Core DNS Port'), _('DNS port listened on by the concord core; forwarded by the Tap.'), this.buildInput('core_dns_port', chordUI.WIDTH.PORT)),
-			fieldRow(_('dnsmasq Backup Port'), _('Port dnsmasq moves to in Exclusive :53 mode.'), this.buildInput('dnsmasq_backup_port', chordUI.WIDTH.PORT))
-		]);
-	},
-
-	buildResolutionSection: function() {
-		var self = this;
-
-		return E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('Dual-Axis DNS and Resolution Mode')),
-			fieldRow(
-				_('DNS Working Mode'),
-				_('Managed: chord-helper compiles dual-axis DNS and Fake-IP filtering automatically. Passthrough: skip automatic DNS rewriting and keep the profile DNS section as-is.'),
+				_('DNS Mode'),
+				_('Managed Smart DNS automatically splits domestic and overseas DNS, applies Fake-IP rules, and respects overrides. Passthrough leaves the profile DNS section unchanged.'),
 				this.buildSelect('mode', [
-					['managed', _('Managed (automatic dual-axis DNS)')],
-					['passthrough', _('Passthrough (keep profile DNS as-is)')]
+					['managed', _('Managed Smart DNS (recommended)')],
+					['passthrough', _('Passthrough (keep profile DNS unchanged)')]
 				], null, chordUI.WIDTH.MEDIUM)
 			),
 			fieldRow(
 				_('Resolution Mode'),
-				_('Fake-IP routes by fake-ip-filter order. Real-IP (redir-host) returns real addresses and lets the proxy axis and rules choose the egress.'),
+				_('Fake-IP returns synthetic addresses for proxied domains except filter matches. Real-IP returns real addresses and lets routing rules choose where traffic goes.'),
 				this.buildSelect('enhanced_mode', [
-					['fake-ip', _('Fake-IP')],
-					['real-ip', _('Real-IP (redir-host)')]
+					['fake-ip', _('Fake-IP (synthetic address for proxied domains)')],
+					['real-ip', _('Real-IP (real address, route by rules)')]
 				], null, '260px')
 			),
 			fieldRow(
-				_('Rule Axis'),
-				_('Auto: generated from the profile, overrides, and adblock rules on every compile. Manual: lock and use the Fake-IP filter and nameserver-policy fields below.'),
-				this.buildSelect('rule_mode', [
-					['auto', _('Auto (recommended)')],
-					['manual', _('Manual (set manual_dirty=1)')]
-				], function() {
-					if (this.state.rule_mode === 'manual')
-						this.state.manual_dirty = '1';
-					else
-						this.state.manual_dirty = '0';
-					this.rerender();
-				}, '260px')
-			),
-			fieldRow(
-				_('Direct Axis'),
-				_('When enabled, read ISP DNS from the system resolv.conf.auto first; fall back to direct DNS below or public DoH if unavailable. No region-specific ISP DNS is hardcoded.'),
-				this.buildCheckbox('auto_isp_dns', _('Auto-read system upstream DNS (auto_isp_dns)'))
+				_('ISP DNS Detection'),
+				_('When enabled, the direct DNS axis reads the router upstream DNS from /tmp/resolv.conf.d/resolv.conf.auto first and falls back to the Direct Upstream DNS below.'),
+				this.buildCheckbox('auto_isp_dns', _('Auto-read ISP DNS from the router'))
 			),
 			fieldRow(
 				_('IPv6 DNS'),
-				_('Allow IPv6 upstream DNS resolution and use.'),
+				_('Allow IPv6 upstream DNS resolution.'),
 				this.buildCheckbox('ipv6_dns', _('Enable IPv6 DNS'))
 			),
 			fieldRow(
 				_('Fake-IP Range'),
-				_('Fake-IP address pool range, for example 198.18.0.1/16.'),
+				_('Address range used for synthetic Fake-IP answers, for example 198.18.0.1/16.'),
 				this.buildInput('fake_ip_range', '260px')
 			),
 			fieldRow(
 				_('Local Domain Suffix'),
-				_('LAN and local domains use direct DNS first.'),
+				_('Local and LAN domains are always resolved by the direct DNS axis.'),
 				this.buildInput('local_domain', '260px')
-			),
+			)
+		]);
+	},
+
+	buildUpstreamSection: function() {
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Upstream DNS')),
 			fieldRow(
-				_('Real-IP Proxy DNS Binding'),
-				_('group_suffix: append #<default proxy group> to proxy DNS upstreams. respect_rules: enable respect-rules so DNS queries follow routing rules.'),
-				this.buildSelect('real_ip_proxy_mode', [
-					['group_suffix', _('group_suffix (append proxy group suffix)')],
-					['respect_rules', _('respect_rules (follow routing rules)')]
-				], null, '260px')
-			),
-			fieldRow(
-				_('Default Proxy Group'),
-				_('Default proxy group for Real-IP mode and override fallback; leave empty to use the MATCH target group.'),
-				this.buildInput('default_proxy_group', '260px')
-			),
-			fieldRow(
-				_('Direct DNS Upstreams'),
-				_('One upstream per line. The direct axis handles CN and direct rules; when auto_isp_dns is available, system-detected DNS takes precedence.'),
+				_('Direct Upstream DNS (domestic & LAN)'),
+				_('One upstream per line. Used for domestic sites, LAN names, and direct rules. System ISP DNS takes precedence when automatic ISP DNS detection is enabled.'),
 				this.buildTextarea('direct_dns_text', 4, chordUI.WIDTH.TEXTAREA)
 			),
 			fieldRow(
-				_('Proxy DNS Upstreams'),
-				_('One upstream per line. The proxy axis resolves overseas and proxied domains to avoid DNS leaks.'),
+				_('Proxy Upstream DNS (overseas)'),
+				_('One upstream per line. Used for overseas and proxied domains to avoid DNS leaks.'),
 				this.buildTextarea('proxy_dns_text', 4, chordUI.WIDTH.TEXTAREA)
+			),
+			fieldRow(
+				_('Overseas Real-IP DNS routing mode'),
+				_('In Real-IP mode, "Append proxy group suffix" adds #<default proxy group> to proxy DNS upstreams. "Follow routing rules" enables respect-rules so DNS queries use the routing rules.'),
+				this.buildSelect('real_ip_proxy_mode', [
+					['group_suffix', _('Append proxy group suffix (group_suffix)')],
+					['respect_rules', _('Follow routing rules (respect_rules)')]
+				], null, '300px')
+			),
+			fieldRow(
+				_('Default Proxy Group'),
+				_('Used for Real-IP DNS binding and proxy override fallback. Leave empty to fall back to the profile MATCH target group.'),
+				this.buildInput('default_proxy_group', '260px')
 			)
+		]);
+	},
+
+	buildAccessModeSection: function() {
+		var self = this;
+		var isExclusive = (this.state.access_mode === 'exclusive_53');
+
+		var notice = isExclusive
+			? E('div', {
+				'style': 'margin: 8px 0; padding: 8px 12px; border-left: 4px solid #e6a23c;'
+			}, _('Exclusive :53 Mode: Chord listens on port 53 directly and dnsmasq moves to the backup port. Make sure DHCP advertises this router as DNS.'))
+			: E('div', {
+				'style': 'margin: 8px 0; padding: 8px 12px; border-left: 4px solid #3b82f6;'
+			}, _('DNAT Mode: dnsmasq keeps port 53, and the firewall redirects LAN DNS queries to the Chord DNS Tap port.'));
+
+		var rows = [
+			fieldRow(
+				_('Access Mode'),
+				_('Choose how LAN DNS traffic reaches Chord. DNAT works alongside dnsmasq on port 53; Exclusive :53 lets Chord listen on port 53 directly.'),
+				this.buildSelect('access_mode', [
+					['dnat', _('DNAT Mode (recommended, dnsmasq keeps port 53)')],
+					['exclusive_53', _('Exclusive :53 Mode (Chord listens on port 53 directly)')]
+				], function() { this.rerender(); }, chordUI.WIDTH.MEDIUM)
+			),
+			notice
+		];
+
+		if (!isExclusive) {
+			rows.push(fieldRow(
+				_('DNS Tap Port (DNAT mode only)'),
+				_('Receives redirected LAN DNS requests in DNAT mode.'),
+				this.buildInput('tap_port', chordUI.WIDTH.PORT)
+			));
+		}
+
+		rows.push(fieldRow(
+			_('Core DNS Port (both modes)'),
+			_('DNS port listened on by the Concord core in both DNAT and Exclusive :53 modes.'),
+			this.buildInput('core_dns_port', chordUI.WIDTH.PORT)
+		));
+
+		if (isExclusive) {
+			rows.push(fieldRow(
+				_('dnsmasq Backup Port (Exclusive :53 only)'),
+				_('Port dnsmasq moves to when Chord takes over port 53.'),
+				this.buildInput('dnsmasq_backup_port', chordUI.WIDTH.PORT)
+			));
+		}
+
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Access Mode & Ports'))
+		].concat(rows));
+	},
+
+	buildConfigTab: function() {
+		return E('div', {}, [
+			this.buildWorkingModeSection(),
+			this.buildUpstreamSection(),
+			this.buildAccessModeSection()
 		]);
 	},
 
@@ -645,38 +765,61 @@ return view.extend({
 		} else {
 			manualChildren.push(E('div', {
 				'style': 'margin: 8px 0; padding: 8px 12px; border-left: 4px solid #3b82f6;'
-			}, _('Currently in Auto mode (manual_dirty=0): DNS is generated from the profile, top overrides, and adblock rules at compile time.')));
+			}, _('Currently in Auto mode (manual_dirty=0): DNS rules are generated from the profile, top overrides, and adblock rules at compile time.')));
 		}
 
 		manualChildren.push(
 			fieldRow(
-				_('Fake-IP Filter Rules'),
-				_('Active in Manual mode. One fake-ip-filter rule per line in priority order. Order semantics: Allow → Direct → Proxy → Block/Adblock → local and direct rules → MATCH,fake-ip.'),
+				_('Rule Axis'),
+				_('Auto generates DNS rules from the profile, overrides, and adblock on every compile. Manual locks and uses the Fake-IP filter and nameserver-policy fields below.'),
+				this.buildSelect('rule_mode', [
+					['auto', _('Auto (recommended)')],
+					['manual', _('Manual (custom rules)')]
+				], function() {
+					if (this.state.rule_mode === 'manual')
+						this.state.manual_dirty = '1';
+					else
+						this.state.manual_dirty = '0';
+					this.rerender();
+				}, '260px')
+			),
+			fieldRow(
+				_('Manual Fake-IP Filter (fake-ip-filter)'),
+				_('Active in Manual mode. One fake-ip-filter rule per line in priority order: Allow, Direct, Proxy, Block/Adblock, local and direct rules, then MATCH,fake-ip.'),
 				this.buildTextarea('fake_ip_filter_text', 6, chordUI.WIDTH.TEXTAREA)
 			),
 			fieldRow(
-				_('nameserver-policy'),
-				_('Active in Manual mode. One "key = value" per line. Explicit domain keys take precedence over rule-set: keys, useful for Allow exceptions.'),
+				_('Manual nameserver-policy'),
+				_('Active in Manual mode. One "key = value" per line. Explicit domain keys take precedence over rule-set keys and are useful for Allow exceptions.'),
 				this.buildTextarea('nameserver_policy_text', 6, chordUI.WIDTH.TEXTAREA)
 			)
 		);
 
-		return E('div', {}, [
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('Manual Axis (Advanced)')),
-				E('div', {}, manualChildren)
-			]),
-			this.buildPreviewSection()
-		]);
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Rule Axis and Manual Rules'))
+		].concat(manualChildren));
 	},
 
 	buildPreviewSection: function() {
 		var self = this;
+		var st = this.ensurePreviewState();
 
-		return E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('DNS Compile Preview and Auto-Derivation')),
+		this.previewContentHost = E('div', {});
+		this.previewDetails = E('details', {
+			'style': 'margin-top: 10px;'
+		}, [
+			E('summary', { 'style': 'cursor:pointer; font-weight:600;' }, _('DNS Resolution Preview')),
+			this.previewContentHost
+		]);
+		this.previewDetails.addEventListener('toggle', function() {
+			st.open = !!self.previewDetails.open;
+		});
+		this.previewDetails.open = !!st.open;
+
+		var section = E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('DNS Resolution Preview and Auto-Derivation')),
 			E('p', { 'class': 'cbi-value-description' },
-				_('"Preview DNS Compile" calls chord-helper preview-dns to show generated filter rules, nameserver-policy, and full DNS YAML. "Import Auto-Derived Results" writes derived results into UCI manual fields.')),
+				_('"Preview DNS Compile" calls chord-helper preview-dns and shows a collapsible, paged preview of generated filter rules, nameserver-policy, and DNS YAML. "Import Auto-Derived Results" writes derived results into UCI manual fields.')),
 			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;' }, [
 				E('button', {
 					'class': 'btn cbi-button cbi-button-action',
@@ -690,7 +833,18 @@ return view.extend({
 					'class': 'btn cbi-button cbi-button-reset',
 					'click': function() { self.requestReset(); }
 				}, _('Reset to Auto'))
-			])
+			]),
+			this.previewDetails
+		]);
+
+		this.renderPreviewPanel();
+		return section;
+	},
+
+	buildRulesTab: function() {
+		return E('div', {}, [
+			this.buildManualSection(),
+			this.buildPreviewSection()
 		]);
 	},
 
@@ -699,12 +853,11 @@ return view.extend({
 
 		chordUI.ensureStyles();
 		if (!this.activeTab)
-			this.activeTab = 'resolution';
+			this.activeTab = 'config';
 
 		var tabsEl = chordUI.tabs([
-			{ key: 'resolution', label: _('Dual-Axis Resolution'), content: this.buildResolutionSection() },
-			{ key: 'access', label: _('Access & Ports'), content: this.buildAccessModeSection() },
-			{ key: 'manual', label: _('Manual Rules & Preview'), content: this.buildManualSection() }
+			{ key: 'config', label: _('DNS Configuration'), content: this.buildConfigTab() },
+			{ key: 'rules', label: _('Resolution Rules'), content: this.buildRulesTab() }
 		], this.activeTab, function(key) {
 			self.activeTab = key;
 		});
@@ -712,7 +865,7 @@ return view.extend({
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Chord DNS Settings')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('Configure DNS access mode, Fake-IP / Real-IP resolution axis, and Auto / Manual rule axis. Save & Apply recompiles and validates the configuration.')),
+				_('Configure plain-language Dual-Axis DNS, upstream servers, DNS access mode and ports, then manage Auto or Manual resolution rules and preview the resolved result. Save & Apply recompiles and validates the configuration.')),
 			tabsEl,
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px;' }, [
@@ -735,6 +888,7 @@ return view.extend({
 
 	render: function(data) {
 		this.state = data || readDnsState();
+		this.ensurePreviewState();
 		this.root = E('div', { 'class': 'chord-dns-view' });
 		this.root.appendChild(this.buildContent());
 		return this.root;

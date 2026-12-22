@@ -1369,6 +1369,79 @@ fn apply_history(
     (previous, changed, stable, entry.changes)
 }
 
+fn pure_overlay_value(cfg: &AuditConfig) -> JsonValue {
+    json!({
+        "proxy_providers": {
+            "chord_pure": {
+                "type": "file",
+                "path": cfg.pure_provider_file,
+                "health-check": {
+                    "enable": true,
+                    "url": "https://www.gstatic.com/generate_204",
+                    "interval": 300
+                }
+            }
+        },
+        "proxy_groups_append": [
+            {
+                "name": "Chord-Pure",
+                "type": "select",
+                "use": ["chord_pure"]
+            }
+        ]
+    })
+}
+
+fn write_pure_overlay(cfg: &AuditConfig) -> Result<bool, String> {
+    let path = Path::new(&cfg.pure_overlay_file);
+    let value = pure_overlay_value(cfg);
+    let mut bytes = serde_json::to_vec_pretty(&value)
+        .map_err(|e| format!("unable to serialize pure overlay: {e}"))?;
+    bytes.push(b'\n');
+    if let Ok(existing) = fs::read(path) {
+        if existing == bytes {
+            return Ok(false);
+        }
+    }
+    crate::store::atomic_write(path, &bytes)?;
+    log_line(format!(
+        "wrote pure overlay {} for provider {}",
+        cfg.pure_overlay_file, cfg.pure_provider_file
+    ));
+    Ok(true)
+}
+
+fn remove_pure_overlay(cfg: &AuditConfig) -> bool {
+    let path = Path::new(&cfg.pure_overlay_file);
+    if !path.exists() {
+        return false;
+    }
+    match fs::remove_file(path) {
+        Ok(()) => {
+            log_line(format!("removed pure overlay {}", cfg.pure_overlay_file));
+            true
+        }
+        Err(e) => {
+            log_line(format!(
+                "unable to remove pure overlay {}: {e}",
+                cfg.pure_overlay_file
+            ));
+            false
+        }
+    }
+}
+
+fn reload_chord_after_pure() {
+    if !Path::new("/etc/init.d/chord").exists() {
+        return;
+    }
+    match Command::new("/etc/init.d/chord").arg("reload").output() {
+        Ok(out) if out.status.success() => log_line("triggered chord reload"),
+        Ok(_) => log_line("chord reload returned non-zero (ignored)"),
+        Err(e) => log_line(format!("unable to trigger chord reload: {e}")),
+    }
+}
+
 fn write_pure_provider(
     cfg: &AuditConfig,
     results: &[NodeResult],
@@ -1443,13 +1516,6 @@ fn write_pure_provider(
         cfg.pure_provider_file,
         names.len()
     ));
-    if cfg.reload_after_pure && Path::new("/etc/init.d/chord").exists() {
-        match Command::new("/etc/init.d/chord").arg("reload").output() {
-            Ok(out) if out.status.success() => log_line("triggered chord reload"),
-            Ok(_) => log_line("chord reload returned non-zero (ignored)"),
-            Err(e) => log_line(format!("unable to trigger chord reload: {e}")),
-        }
-    }
     (
         true,
         format!("wrote {} pure nodes", names.len()),
@@ -1659,6 +1725,9 @@ pub fn run_audit(config_path: &str) -> Result<(), String> {
         crate::store::atomic_write_json(results_path, &results)?;
         let report = build_report(&cfg, timestamp, "none", &summary, &[]);
         atomic_write(Path::new(&cfg.report_file), report.as_bytes())?;
+        if !cfg.update_pure_group {
+            remove_pure_overlay(&cfg);
+        }
         log_line("no proxy nodes discovered; wrote empty results");
         return Ok(());
     }
@@ -1726,11 +1795,23 @@ pub fn run_audit(config_path: &str) -> Result<(), String> {
         }
     }
 
-    let (pure_updated, pure_message) = if cfg.update_pure_group {
-        write_pure_provider(&cfg, &results, &discovery)
+    let (pure_updated, pure_message, pure_overlay_changed) = if cfg.update_pure_group {
+        let (updated, message) = write_pure_provider(&cfg, &results, &discovery);
+        let overlay_changed = match write_pure_overlay(&cfg) {
+            Ok(changed) => changed,
+            Err(e) => {
+                log_line(format!("failed to write pure overlay: {e}"));
+                false
+            }
+        };
+        (updated, message, overlay_changed)
     } else {
-        (false, "disabled".to_string())
+        let removed = remove_pure_overlay(&cfg);
+        (false, "disabled".to_string(), removed)
     };
+    if (pure_updated || pure_overlay_changed) && cfg.reload_after_pure {
+        reload_chord_after_pure();
+    }
 
     let duration_ms = started.elapsed().as_millis() as u64;
     let grade_json = json!({
@@ -1995,6 +2076,80 @@ proxies:
         assert!(changed);
         assert!(!stable);
         assert_eq!(changes, 1);
+    }
+
+    #[test]
+    fn pure_group_defaults_off() {
+        let cfg = AuditConfig::from_root(&json!({})).unwrap();
+        assert!(!cfg.update_pure_group);
+        assert_eq!(
+            cfg.pure_overlay_file,
+            "/etc/chord/overrides.d/30-cleanip-pure.json"
+        );
+    }
+
+    #[test]
+    fn writes_and_removes_pure_overlay_atomically() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-tmp")
+            .join(format!("overlay-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let provider = dir.join("cleanip-pure.yaml");
+        let overlay = dir.join("overrides.d").join("30-cleanip-pure.json");
+        let cfg = AuditConfig::from_root(&json!({
+            "audit": {
+                "update_pure_group": false,
+                "pure_provider_file": provider.to_string_lossy(),
+                "pure_overlay_file": overlay.to_string_lossy()
+            }
+        }))
+        .unwrap();
+        assert!(!cfg.update_pure_group);
+
+        assert!(write_pure_overlay(&cfg).unwrap());
+        assert!(!write_pure_overlay(&cfg).unwrap());
+        let parsed: JsonValue =
+            serde_json::from_str(&fs::read_to_string(&overlay).unwrap()).unwrap();
+        assert_eq!(
+            parsed["proxy_providers"]["chord_pure"]["type"],
+            json!("file")
+        );
+        assert_eq!(
+            parsed["proxy_providers"]["chord_pure"]["path"],
+            json!(provider.to_string_lossy())
+        );
+        assert_eq!(
+            parsed["proxy_providers"]["chord_pure"]["health-check"]["enable"],
+            json!(true)
+        );
+        assert_eq!(
+            parsed["proxy_providers"]["chord_pure"]["health-check"]["url"],
+            json!("https://www.gstatic.com/generate_204")
+        );
+        assert_eq!(
+            parsed["proxy_providers"]["chord_pure"]["health-check"]["interval"],
+            json!(300)
+        );
+        assert_eq!(
+            parsed["proxy_groups_append"][0]["name"],
+            json!("Chord-Pure")
+        );
+        assert_eq!(parsed["proxy_groups_append"][0]["type"], json!("select"));
+        assert_eq!(
+            parsed["proxy_groups_append"][0]["use"],
+            json!(["chord_pure"])
+        );
+
+        assert!(remove_pure_overlay(&cfg));
+        assert!(!overlay.exists());
+        assert!(!remove_pure_overlay(&cfg));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

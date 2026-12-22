@@ -33,6 +33,7 @@ pub struct AuditConfig {
     pub results_file: String,
     pub report_file: String,
     pub pure_provider_file: String,
+    pub pure_overlay_file: String,
     pub reload_after_pure: bool,
     pub echo_v4: Vec<String>,
     pub echo_v6: Vec<String>,
@@ -330,6 +331,10 @@ impl AuditConfig {
             pure_provider_file: as_string(
                 lookup(sec, root, "pure_provider_file"),
                 "/etc/chord/proxy_provider/cleanip-pure.yaml",
+            ),
+            pure_overlay_file: as_string(
+                lookup(sec, root, "pure_overlay_file"),
+                "/etc/chord/overrides.d/30-cleanip-pure.json",
             ),
             reload_after_pure: as_bool(lookup(sec, root, "reload_after_pure"), true),
             echo_v4,

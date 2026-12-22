@@ -495,3 +495,150 @@ msgstr "去重"
 
 msgid "unknown"
 msgstr "未知"
+
+msgid "All Time"
+msgstr "全部时间"
+
+msgid "All Types"
+msgstr "全部类型"
+
+msgid "Also probe AI and streaming service reachability through each node."
+msgstr "同时通过各节点探测 AI 与流媒体服务的可达性。"
+
+msgid "Audit Log"
+msgstr "审计日志"
+
+msgid "Audit Running..."
+msgstr "审计运行中..."
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "Comma-separated provider names excluded from the audit."
+msgstr "以逗号分隔的订阅源名称，这些订阅源将被排除在审计之外。"
+
+msgid "Daily, weekly or hourly execution."
+msgstr "按每天、每周或每小时执行。"
+
+msgid "Directory used when persistence is enabled."
+msgstr "启用持久化时使用的目录。"
+
+msgid "Disabled by default. When enabled, Update Pure Provider Group uses an independent YAML overlay injection (30-cleanip-pure.json) to add the Chord-Pure provider and group. It never modifies original subscription files."
+msgstr "默认禁用。启用后，“更新纯净 Provider 组”会通过独立的 YAML 叠加注入（30-cleanip-pure.json）添加 Chord-Pure 订阅源和组，绝不会修改原始订阅文件。"
+
+msgid "Errors"
+msgstr "错误"
+
+msgid "Exit IP & Region"
+msgstr "出口 IP 与地区"
+
+msgid "High-Risk Operation"
+msgstr "高风险操作"
+
+msgid "High-Risk Operation Enabled"
+msgstr "已启用高风险操作"
+
+msgid "High-Risk Option"
+msgstr "高风险选项"
+
+msgid "Hour of day (0-23)."
+msgstr "一天中的小时（0-23）。"
+
+msgid "How often counters are flushed (5-86400 seconds)."
+msgstr "计数器刷新频率（5-86400 秒）。"
+
+msgid "Last 24 Hours"
+msgstr "最近 24 小时"
+
+msgid "Last 7 Days"
+msgstr "最近 7 天"
+
+msgid "Last Hour"
+msgstr "最近 1 小时"
+
+msgid "Local Concord controller API base URL."
+msgstr "本地 Concord 控制器 API 基础地址。"
+
+msgid "Local chord-helper API base URL."
+msgstr "本地 chord-helper API 基础地址。"
+
+msgid "Minimum grade used when counting pure nodes and building the pure provider."
+msgstr "统计纯净节点及构建纯净订阅源时使用的最低等级。"
+
+msgid "Minimum number of qualifying nodes required before updating the pure provider."
+msgstr "更新纯净订阅源前所需的最少合格节点数。"
+
+msgid "Minute of hour (0-59)."
+msgstr "小时中的分钟（0-59）。"
+
+msgid "Monitor"
+msgstr "监控"
+
+msgid "Monitor log verbosity."
+msgstr "监控日志详细程度。"
+
+msgid "No audit results yet. Click \"Run Audit Now\" to start."
+msgstr "暂无审计结果，点击“立即运行审计”开始。"
+
+msgid "Opt-in high-risk operation. Writes a qualified pure node provider and injects it only via an independent YAML overlay without touching original subscriptions."
+msgstr "需主动启用的高风险操作。写入符合条件的纯净节点订阅源，并仅通过独立的 YAML 叠加文件注入，不会改动原始订阅。"
+
+msgid "Optional proxy URL for Telegram requests."
+msgstr "Telegram 请求使用的可选代理地址。"
+
+msgid "Parallel probe workers (1-32)."
+msgstr "并发探测线程数（1-32）。"
+
+msgid "Per-probe timeout (1-120 seconds)."
+msgstr "单次探测超时（1-120 秒）。"
+
+msgid "Provider"
+msgstr "订阅源"
+
+msgid "Proxy Hits"
+msgstr "代理命中"
+
+msgid "Refreshed."
+msgstr "已刷新。"
+
+msgid "Run Audit Now"
+msgstr "立即运行审计"
+
+msgid "Run the long-lived aggregator daemon that collects rule, DNS and dial-error statistics."
+msgstr "运行长期运行的聚合守护进程，收集规则、DNS 与拨号错误统计。"
+
+msgid "Run the node purity audit automatically according to the schedule below."
+msgstr "按以下计划自动运行节点纯净度审计。"
+
+msgid "Search node, IP, ISP or country"
+msgstr "搜索节点、IP、ISP 或国家"
+
+msgid "Send audit summaries to a Telegram chat."
+msgstr "将审计摘要发送到 Telegram 会话。"
+
+msgid "Store aggregated counters on persistent storage."
+msgstr "将聚合计数器存储到持久化存储。"
+
+msgid "Target Telegram chat identifier."
+msgstr "目标 Telegram 会话标识。"
+
+msgid "Telegram bot API token."
+msgstr "Telegram 机器人 API 令牌。"
+
+msgid "Time window"
+msgstr "时间范围"
+
+msgid "Type"
+msgstr "类型"
+
+msgid "Update Pure Provider Group is a high-risk option. It injects pure nodes only through an independent YAML overlay (30-cleanip-pure.json) and never modifies original subscription profiles."
+msgstr "“更新纯净 Provider 组”是高风险选项。它仅通过独立的 YAML 叠加文件（30-cleanip-pure.json）注入纯净节点，绝不会修改原始订阅配置。"
+
+msgid "Used for weekly schedules."
+msgstr "用于每周计划。"
+
+msgid "View"
+msgstr "视图"
+
+msgid "View Audit Log"
+msgstr "查看审计日志"

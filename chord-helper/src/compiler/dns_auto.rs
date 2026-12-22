@@ -134,6 +134,48 @@ fn yaml_value_preview_string(v: &Value) -> String {
 }
 
 #[derive(Debug, Clone)]
+pub struct RoutingRulePreviewEntry {
+    pub order: usize,
+    pub source: String,
+    pub rule_type: String,
+    pub pattern: String,
+    pub target: String,
+    pub raw: String,
+}
+
+impl RoutingRulePreviewEntry {
+    pub fn to_json(&self) -> JsonValue {
+        json!({
+            "order": self.order,
+            "source": self.source,
+            "rule_type": self.rule_type,
+            "pattern": self.pattern,
+            "target": self.target,
+            "raw": self.raw,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RoutingRulesSummary {
+    pub total: usize,
+    pub addon: usize,
+    pub user_override: usize,
+    pub profile_builtin: usize,
+}
+
+impl RoutingRulesSummary {
+    pub fn to_json(&self) -> JsonValue {
+        json!({
+            "total": self.total,
+            "addon": self.addon,
+            "user_override": self.user_override,
+            "profile_builtin": self.profile_builtin,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct DnsPreview {
     pub dns_yaml: String,
     pub fake_ip_filter: Vec<String>,
@@ -142,6 +184,8 @@ pub struct DnsPreview {
     pub isp_dns: Vec<String>,
     pub warnings: Vec<String>,
     pub rule_preview: Vec<RulePreviewEntry>,
+    pub routing_rules_preview: Vec<RoutingRulePreviewEntry>,
+    pub routing_rules_summary: RoutingRulesSummary,
 }
 
 impl DnsPreview {
@@ -195,6 +239,19 @@ impl DnsPreview {
                     .map(|(i, entry)| entry.to_json(i + 1))
                     .collect(),
             ),
+        );
+        obj.insert(
+            "routing_rules_preview".into(),
+            JsonValue::Array(
+                self.routing_rules_preview
+                    .iter()
+                    .map(RoutingRulePreviewEntry::to_json)
+                    .collect(),
+            ),
+        );
+        obj.insert(
+            "routing_rules_summary".into(),
+            self.routing_rules_summary.to_json(),
         );
         JsonValue::Object(obj)
     }
@@ -1221,6 +1278,8 @@ pub fn compile_dns(
         isp_dns,
         warnings,
         rule_preview: build_rule_preview(&fake_tagged, &policy, &policy_sources),
+        routing_rules_preview: Vec::new(),
+        routing_rules_summary: RoutingRulesSummary::default(),
     };
 
     DnsOutcome {
@@ -1270,6 +1329,8 @@ pub fn preview_from_dns_section(
         isp_dns,
         warnings,
         rule_preview,
+        routing_rules_preview: Vec::new(),
+        routing_rules_summary: RoutingRulesSummary::default(),
     }
 }
 

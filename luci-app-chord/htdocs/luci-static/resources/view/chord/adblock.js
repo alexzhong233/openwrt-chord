@@ -30,6 +30,13 @@ var callQuickOverride = rpc.declare({
 	params: ['action', 'domain', 'target_group'],
 });
 
+var callServiceAction = rpc.declare({
+	object: 'luci.chord',
+	method: 'service_action',
+	params: ['action'],
+	timeout: 180
+});
+
 var PRESET_CATALOG = [
 	{
 		id: 'anti_ad',
@@ -83,6 +90,13 @@ function errText(e) {
 	}
 }
 
+function clearNode(node) {
+	if (!node)
+		return;
+	while (node.firstChild)
+		node.removeChild(node.firstChild);
+}
+
 function toBool(v, def) {
 	if (v == null || v === '')
 		return !!def;
@@ -108,6 +122,38 @@ function toList(v) {
 	return s.split(/[\s,]+/).map(trim).filter(function(x) { return x.length > 0; });
 }
 
+function validateCustomMrsEntry(value) {
+	var s = trim(value);
+	if (!s)
+		return _('Custom .mrs URL or path cannot be empty.');
+	if (s.length > 1024)
+		return _('Custom .mrs URL or path is too long.');
+	if (/\s/.test(s))
+		return _('Custom .mrs URL or path cannot contain whitespace.');
+	if (/^https:\/\//i.test(s)) {
+		if (!/\.mrs(?:[?#].*)?$/i.test(s))
+			return _('HTTPS rule-set URL must point to a .mrs file.');
+		return '';
+	}
+	if (s.charAt(0) === '/') {
+		if (!/^\/[A-Za-z0-9._\/-]+$/.test(s))
+			return _('Local path may contain only letters, digits, dots, underscores, hyphens, and slashes.');
+		if (s.indexOf('/../') >= 0 || /\/\.\.$/.test(s) || s.indexOf('/./') >= 0 || /\/\.$/.test(s))
+			return _('Local path cannot contain relative segments.');
+		if (!/\.mrs$/i.test(s))
+			return _('Local custom rule path must end with .mrs.');
+		return '';
+	}
+	return _('Enter an HTTPS .mrs URL or an absolute local path ending with .mrs.');
+}
+
+function isValidManualDomain(value) {
+	var s = trim(value);
+	if (s.length < 1 || s.length > 255)
+		return false;
+	return /^[A-Za-z0-9._\-:|+*@^\/]+$/.test(s);
+}
+
 function readSettings() {
 	var presets = toList(uci.get('chord', 'adblock', 'preset'));
 	if (!presets.length)
@@ -121,8 +167,63 @@ function readSettings() {
 		auto_update: toBool(uci.get('chord', 'adblock', 'auto_update'), true),
 		update_interval_hours: trim(uci.get('chord', 'adblock', 'update_interval_hours')) || '24',
 		ring_capacity: trim(uci.get('chord', 'adblock', 'ring_capacity')) || '2000',
-		presets: presets
+		presets: presets,
+		custom_mrs: toList(uci.get('chord', 'adblock', 'custom_mrs'))
 	};
+}
+
+function sectionName(sec) {
+	return sec ? trim(sec['.name'] || sec.name || sec['@name'] || '') : '';
+}
+
+function sectionsOfType(type) {
+	var secs = uci.sections('chord', type) || [];
+	if (!Array.isArray(secs)) {
+		secs = Object.keys(secs).map(function(k) {
+			var s = secs[k] || {};
+			if (!sectionName(s))
+				s['.name'] = k;
+			return s;
+		});
+	}
+	return secs;
+}
+
+function normalizeOverrideAction(v) {
+	var s = trim(Array.isArray(v) ? v[0] : v).toLowerCase();
+	if (s === 'block' || s === 'reject' || s === 'refuse' || s === 'nxdomain')
+		return 'block';
+	if (s === 'allow' || s === 'whitelist')
+		return 'allow';
+	return '';
+}
+
+function readManualRows() {
+	var rows = [];
+	sectionsOfType('override').forEach(function(sec) {
+		var action = normalizeOverrideAction(
+			sec.action !== undefined ? sec.action :
+			(sec.action_type !== undefined ? sec.action_type :
+			(sec.mode !== undefined ? sec.mode : sec.rule)));
+		if (!action)
+			return;
+
+		var rawDomain = sec.domain !== undefined ? sec.domain :
+			(sec.domains !== undefined ? sec.domains :
+			(sec.domain_list !== undefined ? sec.domain_list :
+			(sec.payload !== undefined ? sec.payload : '')));
+		var domain = Array.isArray(rawDomain) ? rawDomain.join(', ') : String(rawDomain == null ? '' : rawDomain);
+		domain = trim(domain);
+		if (!domain)
+			return;
+
+		rows.push({
+			section: sectionName(sec),
+			domain: domain,
+			action: action
+		});
+	});
+	return rows;
 }
 
 function fetchStats() {
@@ -219,18 +320,16 @@ function statCard(label, value, hint) {
 
 return view.extend({
 	load: function() {
-		var self = this;
 		return uci.load('chord').then(function() {
 			var settings = readSettings();
 			var filters = { q: '', client: '', status: '', limit: '200' };
-			self._initialSettings = settings;
-			self._initialFilters = filters;
 			return Promise.all([fetchStats(), fetchLogs(filters)]).then(function(res) {
 				return {
 					settings: settings,
 					filters: filters,
 					statsResult: res[0],
-					logsResult: res[1]
+					logsResult: res[1],
+					manualRows: readManualRows()
 				};
 			});
 		});
@@ -239,17 +338,25 @@ return view.extend({
 	initState: function(data) {
 		data = data || {};
 		this.settings = data.settings || readSettings();
+		if (!Array.isArray(this.settings.custom_mrs))
+			this.settings.custom_mrs = [];
 		this.filters = data.filters || { q: '', client: '', status: '', limit: '200' };
 		this.statsResult = data.statsResult || { data: null, error: null };
 		this.logsResult = data.logsResult || { items: [], error: null };
+		this.manualRows = data.manualRows || [];
 		this.presetIds = this.buildPresetIds();
-		this.customPresetInput = '';
-		this.activeTab = this.activeTab || 'logs';
+		this.customMrsInput = '';
+		this.manualInput = '';
+		this.manualSearch = '';
+		this.manualPage = 1;
+		this.manualPageSize = 25;
+		this.activeTab = this.activeTab || 'settings';
 		this.logPage = 1;
 		this.logPageSize = 25;
 		this._paused = false;
 		this._updating = false;
 		this._quickBusy = false;
+		this._manualBusy = false;
 		this._pollBusy = false;
 	},
 
@@ -302,6 +409,63 @@ return view.extend({
 		]);
 	},
 
+	buildStatsSection: function() {
+		this.statsBox = E('div', {});
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Interception Statistics')),
+			E('div', { 'class': 'cbi-map-descr' },
+				_('Live DNS-layer statistics from the chord-helper in-memory ring buffer, refreshed every 5 seconds.')),
+			this.statsBox
+		]);
+	},
+
+	renderStats: function() {
+		if (!this.statsBox)
+			return;
+		clearNode(this.statsBox);
+
+		var res = this.statsResult || {};
+		if (res.error) {
+			var self = this;
+			this.statsBox.appendChild(E('div', {
+				'style': 'padding: 8px 12px; border-left: 4px solid #d9534f;'
+			}, [
+				E('span', {}, _('Stats API unavailable: ') + res.error),
+				' ',
+				E('button', {
+					'class': 'btn cbi-button cbi-button-action',
+					'style': 'padding: 2px 8px;',
+					'click': function() { self.refreshStats(); }
+				}, _('Retry'))
+			]));
+			return;
+		}
+
+		var stats = res.data;
+		if (!stats) {
+			this.statsBox.appendChild(E('div', { 'style': 'opacity: 0.7;' }, _('No statistics available.')));
+			return;
+		}
+
+		var total = Number(stats.total) || 0;
+		var blocked = Number(stats.blocked) || 0;
+		var rate = Number(stats.block_rate);
+		if (!isFinite(rate))
+			rate = total > 0 ? blocked / total : 0;
+
+		var allowedRaw = stats.allowed != null ? stats.allowed : stats.cached;
+		var allowed = Number(allowedRaw);
+		if (allowedRaw == null || !isFinite(allowed))
+			allowed = Math.max(0, total - blocked);
+
+		this.statsBox.appendChild(E('div', { 'class': 'chord-stat-strip' }, [
+			statCard(_('Total Queries'), total),
+			statCard(_('Blocked'), blocked),
+			statCard(_('Block Rate'), (rate * 100).toFixed(1) + '%'),
+			statCard(_('Cached / Allowed'), allowed)
+		]));
+	},
+
 	buildSettingsSection: function() {
 		var self = this;
 		var s = this.settings;
@@ -350,15 +514,24 @@ return view.extend({
 		ringInput.addEventListener('input', function() { s.ring_capacity = ringInput.value; });
 		ringInput.addEventListener('change', function() { s.ring_capacity = ringInput.value; });
 
+		var updateBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-apply',
+			'click': function() { self.updateAdblock(updateBtn); }
+		}, _('Update Now'));
+
 		return E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('Adblock Settings')),
+			E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 10px;' }, [
+				E('h3', { 'style': 'margin: 0;' }, _('Core Settings')),
+				E('div', { 'style': 'margin-left: auto;' }, updateBtn)
+			]),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Ad blocking is performed entirely at the DNS layer by concord: enabled .mrs rule-sets are injected into fake-ip-filter and return rcode responses, with no data-plane forwarding overhead and no extra adblock core.')),
-			this.fieldRow(_('Master Switch'), _('When off, .mrs presets are no longer injected into DNS rules.'), enabledCb),
+			this.fieldRow(_('Enable'), _('When off, .mrs presets are no longer injected into DNS rules.'), enabledCb),
 			this.fieldRow(_('Block Action'), _('rcode returned by nameserver-policy when an ad rule matches.'), blockActionSel),
 			this.fieldRow(_('Auto Update'), _('The backend checks and updates presets on schedule, writing to the persistent directory only on explicit trigger or when the interval is due.'), autoUpdateCb),
 			this.fieldRow(_('Update Interval (hours)'), _('Allowed range: 1–8760 hours.'), intervalInput),
-			this.fieldRow(_('In-Memory Log Ring Size (entries)'), _('DNS query logs are kept only in a tmpfs in-memory ring buffer and cleared on reboot; restart the service after changing this.'), ringInput)
+			this.fieldRow(_('Ring Buffer Capacity (entries)'), _('DNS query logs are kept only in a tmpfs in-memory ring buffer and cleared on reboot; restart the service after changing this.'), ringInput),
+			this.fieldRow(_('Rule-set Update'), _('Saves the current settings first, then downloads built-in presets and HTTPS custom .mrs rules through the global GitHub mirror. Local custom paths are used as-is.'), updateBtn)
 		]);
 	},
 
@@ -402,7 +575,7 @@ return view.extend({
 					'click': function() {
 						self.settings.presets = self.settings.presets.filter(function(x) { return x !== id; });
 						self.presetIds = self.presetIds.filter(function(x) { return x !== id; });
-						self.rerenderPresets();
+						self.renderPresets();
 					}
 				}, _('Remove'))
 			]));
@@ -413,165 +586,353 @@ return view.extend({
 		}, children);
 	},
 
-	buildPresetsSection: function() {
+	renderPresets: function() {
+		if (!this.presetsBox)
+			return;
 		var self = this;
-
-		var cards = this.presetIds.map(function(id) {
+		clearNode(this.presetsBox);
+		this.presetsBox.appendChild(E('div', {
+			'style': 'display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 8px;'
+		}, this.presetIds.map(function(id) {
 			return self.buildPresetCard(id);
+		})));
+	},
+
+	renderCustomMrs: function() {
+		if (!this.customMrsBox)
+			return;
+		var self = this;
+		clearNode(this.customMrsBox);
+
+		var list = this.settings.custom_mrs || [];
+		if (!list.length) {
+			this.customMrsBox.appendChild(E('div', { 'class': 'chord-muted', 'style': 'padding: 6px 0;' },
+				_('No custom .mrs rules configured.')));
+			return;
+		}
+
+		var rows = list.map(function(entry) {
+			var isUrl = /^https:\/\//i.test(entry);
+			return E('tr', {}, [
+				E('td', { 'style': 'white-space: nowrap;' },
+					chordUI.badge(isUrl ? _('HTTPS URL') : _('Local Path'), isUrl ? 'blue' : 'neutral')),
+				E('td', { 'style': 'font-family: monospace; word-break: break-all;' }, entry),
+				E('td', { 'style': 'white-space: nowrap;' }, E('button', {
+					'class': 'btn cbi-button cbi-button-remove',
+					'style': 'padding: 2px 8px;',
+					'click': function() {
+						self.settings.custom_mrs = self.settings.custom_mrs.filter(function(x) { return x !== entry; });
+						self.renderCustomMrs();
+					}
+				}, _('Remove')))
+			]);
 		});
 
-		var grid = E('div', {
-			'style': 'display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 8px;'
-		}, cards);
+		this.customMrsBox.appendChild(E('table', { 'class': 'table chord-compact-table' }, [
+			E('thead', {}, E('tr', {}, [
+				E('th', {}, _('Type')),
+				E('th', {}, _('Custom .mrs URL or Local Path')),
+				E('th', {}, _('Actions'))
+			])),
+			E('tbody', {}, rows)
+		]));
+	},
+
+	buildPresetsSection: function() {
+		var self = this;
+		this.presetsBox = E('div', {});
+		this.customMrsBox = E('div', {});
 
 		var customInput = E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'style': 'width: 100%; max-width: 260px; box-sizing: border-box; font-family: monospace;',
-			'placeholder': _('Enter custom preset ID'),
-			'value': this.customPresetInput || ''
+			'style': 'width: 100%; max-width: 520px; box-sizing: border-box; font-family: monospace;',
+			'placeholder': _('https://example.com/custom.mrs or /etc/chord/geodata/custom.mrs'),
+			'value': this.customMrsInput || ''
 		});
 		customInput.addEventListener('input', function() {
-			self.customPresetInput = customInput.value;
+			self.customMrsInput = customInput.value;
+		});
+
+		function addCustom() {
+			var entry = trim(self.customMrsInput);
+			var err = validateCustomMrsEntry(entry);
+			if (err) {
+				ui.addNotification(null, E('p', {}, err), 'warning');
+				return;
+			}
+			var list = self.settings.custom_mrs || [];
+			if (list.indexOf(entry) >= 0) {
+				ui.addNotification(null, E('p', {}, _('This custom .mrs rule already exists.')), 'warning');
+				return;
+			}
+			list.push(entry);
+			self.settings.custom_mrs = list;
+			self.customMrsInput = '';
+			customInput.value = '';
+			self.renderCustomMrs();
+		}
+
+		customInput.addEventListener('keydown', function(ev) {
+			if (ev.key === 'Enter') {
+				ev.preventDefault();
+				addCustom();
+			}
 		});
 
 		var addBtn = E('button', {
 			'class': 'btn cbi-button cbi-button-add',
-			'click': function() {
-				var id = trim(self.customPresetInput);
-				if (!/^[A-Za-z0-9._-]+$/.test(id) || id.length > 128 || id.indexOf('..') >= 0) {
-					ui.addNotification(null, E('p', {}, _('Preset IDs may contain only letters, digits, dots, underscores, and hyphens, with no consecutive dots.')), 'warning');
-					return;
-				}
-				if (self.presetIds.indexOf(id) < 0)
-					self.presetIds.push(id);
-				if (self.settings.presets.indexOf(id) < 0)
-					self.settings.presets.push(id);
-				self.customPresetInput = '';
-				self.rerenderPresets();
-			}
-		}, _('Add Preset'));
+			'click': function() { addCustom(); }
+		}, _('Add Custom .mrs'));
 
-		var updateBtn = E('button', {
-			'class': 'btn cbi-button cbi-button-apply',
-			'click': function() { self.updateAdblock(updateBtn); }
-		}, _('Update .mrs Presets'));
+		this.renderPresets();
+		this.renderCustomMrs();
 
-		this.presetsBox = E('div', {}, [
-			grid,
-			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px;' }, [
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Built-in .mrs Presets')),
+			E('div', { 'class': 'cbi-map-descr' },
+				_('Presets are stored as .mrs rule-sets in /etc/chord/geodata/ and atomically replaced after downloading to a temp file. Clicking "Update Now" saves the current settings first, then triggers the backend update.')),
+			this.presetsBox,
+			E('h4', { 'style': 'margin: 16px 0 4px 0;' }, _('Custom .mrs Rules')),
+			E('div', { 'class': 'cbi-map-descr' },
+				_('Add HTTPS .mrs URLs (automatically downloaded through the global GitHub mirror during Update) or absolute local router paths such as /etc/chord/geodata/custom.mrs.')),
+			this.customMrsBox,
+			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px;' }, [
 				customInput,
 				addBtn
 			])
 		]);
-
-		return E('div', { 'class': 'cbi-section' }, [
-			E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 10px;' }, [
-				E('h3', { 'style': 'margin: 0;' }, _('.mrs Ad Presets')),
-				E('div', { 'style': 'margin-left: auto;' }, updateBtn)
-			]),
-			E('div', { 'class': 'cbi-map-descr' },
-				_('Presets are stored as .mrs rule-sets in /etc/chord/geodata/ and atomically replaced after downloading to a temp file. Clicking "Update .mrs Presets" saves the current selection first, then triggers the backend update.')),
-			E('div', {}, this.presetsBox)
-		]);
 	},
 
-	rerenderPresets: function() {
-		if (!this.presetsBox)
-			return;
-		while (this.presetsBox.firstChild)
-			this.presetsBox.removeChild(this.presetsBox.firstChild);
+	buildManualSection: function() {
 		var self = this;
-		this.presetsBox.appendChild(E('div', {
-			'style': 'display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 8px;'
-		}, this.presetIds.map(function(id) { return self.buildPresetCard(id); })));
 
-		var customInput = E('input', {
+		var searchInput = E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'style': 'width: 100%; max-width: 260px; box-sizing: border-box; font-family: monospace;',
-			'placeholder': _('Enter custom preset ID'),
-			'value': this.customPresetInput || ''
+			'placeholder': _('Search domain or action'),
+			'value': this.manualSearch || ''
 		});
-		customInput.addEventListener('input', function() { self.customPresetInput = customInput.value; });
-		var addBtn = E('button', {
-			'class': 'btn cbi-button cbi-button-add',
-			'click': function() {
-				var id = trim(self.customPresetInput);
-				if (!/^[A-Za-z0-9._-]+$/.test(id) || id.length > 128 || id.indexOf('..') >= 0) {
-					ui.addNotification(null, E('p', {}, _('Preset IDs may contain only letters, digits, dots, underscores, and hyphens, with no consecutive dots.')), 'warning');
-					return;
-				}
-				if (self.presetIds.indexOf(id) < 0)
-					self.presetIds.push(id);
-				if (self.settings.presets.indexOf(id) < 0)
-					self.settings.presets.push(id);
-				self.customPresetInput = '';
-				self.rerenderPresets();
-			}
-		}, _('Add Preset'));
-		this.presetsBox.appendChild(E('div', {
-			'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px;'
-		}, [customInput, addBtn]));
-	},
+		searchInput.style.width = '100%';
+		searchInput.style.maxWidth = '260px';
+		searchInput.style.boxSizing = 'border-box';
+		searchInput.addEventListener('input', function() {
+			self.manualSearch = searchInput.value;
+			self.manualPage = 1;
+			self.renderManualRows();
+		});
 
-	buildStatsSection: function() {
-		this.statsBox = E('div', {});
+		this.manualInputEl = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'style': 'width: 100%; max-width: 340px; box-sizing: border-box; font-family: monospace;',
+			'placeholder': _('Domain, e.g. ads.example.com'),
+			'value': this.manualInput || ''
+		});
+		this.manualInputEl.addEventListener('input', function() {
+			self.manualInput = self.manualInputEl.value;
+		});
+
+		var blockBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-negative',
+			'click': function() { self.addManualRule('block', blockBtn); }
+		}, _('Block'));
+
+		var allowBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-positive',
+			'click': function() { self.addManualRule('allow', allowBtn); }
+		}, _('Allow'));
+
+		this.manualInputEl.addEventListener('keydown', function(ev) {
+			if (ev.key === 'Enter') {
+				ev.preventDefault();
+				self.addManualRule('block', blockBtn);
+			}
+		});
+
+		this.manualBody = E('tbody', {});
+		this.manualPagerBox = E('div', {});
+		this.manualCountBox = E('div', { 'class': 'chord-muted', 'style': 'margin: 4px 0;' });
+
+		var table = E('table', { 'class': 'table chord-compact-table' }, [
+			E('thead', {}, E('tr', {}, [
+				E('th', {}, _('Domain')),
+				E('th', {}, _('Action')),
+				E('th', {}, _('Actions'))
+			])),
+			this.manualBody
+		]);
+
+		this.renderManualRows();
+
 		return E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('Blocking Statistics')),
+			E('h3', {}, _('Manual Block & Allow List')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('Stats come from the chord-helper in-memory ring buffer and local read-only API, refreshed every 5 seconds.')),
-			this.statsBox
+				_('Every domain explicitly blocked or allowed from Query Logs or added below is stored as a chord @override rule. Changes are committed immediately and hot-reloaded.')),
+			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0;' }, [
+				this.manualInputEl,
+				blockBtn,
+				allowBtn,
+				E('div', { 'style': 'margin-left: auto;' }, searchInput)
+			]),
+			this.manualCountBox,
+			E('div', { 'style': 'overflow-x: auto;' }, table),
+			this.manualPagerBox
 		]);
 	},
 
-	renderStats: function() {
-		if (!this.statsBox)
+	renderManualRows: function() {
+		if (!this.manualBody)
 			return;
-		while (this.statsBox.firstChild)
-			this.statsBox.removeChild(this.statsBox.firstChild);
+		var self = this;
+		clearNode(this.manualBody);
+		clearNode(this.manualPagerBox);
 
-		var res = this.statsResult || {};
-		if (res.error) {
-			var self = this;
-			this.statsBox.appendChild(E('div', {
-				'style': 'padding: 8px 12px; border-left: 4px solid #d9534f;'
-			}, [
-				E('span', {}, _('Stats API unavailable: ') + res.error),
-				' ',
-				E('button', {
-					'class': 'btn cbi-button cbi-button-action',
-					'style': 'padding: 2px 8px;',
-					'click': function() { self.refreshStats(); }
-				}, _('Retry'))
+		var rows = this.manualRows || [];
+		var q = trim(this.manualSearch).toLowerCase();
+		var filtered = rows.filter(function(row) {
+			if (!q)
+				return true;
+			var actionText = row.action === 'block' ? _('Block') : _('Allow');
+			return (row.domain + ' ' + row.action + ' ' + actionText).toLowerCase().indexOf(q) >= 0;
+		});
+
+		if (this.manualCountBox) {
+			this.manualCountBox.textContent = rows.length
+				? _('Showing ') + filtered.length + _(' of ') + rows.length + _(' manual rules')
+				: '';
+		}
+
+		var pageSize = this.manualPageSize || 25;
+		var pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+		if (this.manualPage > pageCount)
+			this.manualPage = pageCount;
+		if (this.manualPage < 1)
+			this.manualPage = 1;
+
+		if (!filtered.length) {
+			this.manualBody.appendChild(E('tr', {}, [
+				E('td', { 'colspan': '3', 'style': 'text-align: center; opacity: 0.7; padding: 16px;' },
+					rows.length ? _('No matching manual rules.') : _('No manual block or allow rules yet.'))
 			]));
 			return;
 		}
 
-		var stats = res.data;
-		if (!stats) {
-			this.statsBox.appendChild(E('div', { 'style': 'opacity: 0.7;' }, _('No statistics available.')));
+		var start = (this.manualPage - 1) * pageSize;
+		filtered.slice(start, start + pageSize).forEach(function(row) {
+			var delBtn = E('button', {
+				'class': 'btn cbi-button cbi-button-remove',
+				'style': 'padding: 2px 8px;',
+				'click': function() { self.deleteManualRow(row, delBtn); }
+			}, _('Delete'));
+
+			self.manualBody.appendChild(E('tr', {}, [
+				E('td', { 'style': 'font-family: monospace; word-break: break-all;' }, row.domain),
+				E('td', {}, chordUI.badge(row.action === 'block' ? _('Block') : _('Allow'), row.action)),
+				E('td', { 'style': 'white-space: nowrap;' }, delBtn)
+			]));
+		});
+
+		if (this.manualPagerBox) {
+			this.manualPagerBox.appendChild(chordUI.pager(
+				filtered.length,
+				this.manualPage,
+				pageSize,
+				function(page) {
+					self.manualPage = page;
+					self.renderManualRows();
+				},
+				function(size) {
+					self.manualPageSize = size;
+					self.manualPage = 1;
+					self.renderManualRows();
+				}
+			));
+		}
+	},
+
+	reloadManualRows: function() {
+		this.manualRows = readManualRows();
+		this.renderManualRows();
+	},
+
+	refreshManualList: function() {
+		var self = this;
+		if (typeof uci.unload === 'function')
+			uci.unload('chord');
+		return uci.load('chord').then(function() {
+			self.reloadManualRows();
+		}).catch(function(e) {
+			ui.addNotification(null, E('p', {}, _('Failed to refresh manual rules: ') + errText(e)), 'warning');
+		});
+	},
+
+	addManualRule: function(action, btn) {
+		var self = this;
+		if (this._manualBusy)
+			return;
+		var domain = trim(this.manualInput || (this.manualInputEl && this.manualInputEl.value) || '');
+		if (!isValidManualDomain(domain)) {
+			ui.addNotification(null, E('p', {}, _('Enter a valid domain (letters, digits, dots, hyphens, and matching keywords only).')), 'warning');
 			return;
 		}
 
-		var total = Number(stats.total) || 0;
-		var blocked = Number(stats.blocked) || 0;
-		var rate = Number(stats.block_rate);
-		if (!isFinite(rate))
-			rate = total > 0 ? blocked / total : 0;
-		var topClients = Array.isArray(stats.top_clients) ? stats.top_clients : [];
-		var topBlocked = Array.isArray(stats.top_blocked) ? stats.top_blocked : [];
-		var topBlockedText = topBlocked.length
-			? String(topBlocked[0].domain || '—') + ' (' + String(topBlocked[0].count || 0) + ')'
-			: '—';
+		this._manualBusy = true;
+		if (btn)
+			btn.disabled = true;
 
-		this.statsBox.appendChild(E('div', { 'class': 'chord-stat-strip' }, [
-			statCard(_('Total Queries'), total),
-			statCard(_('Blocked'), blocked),
-			statCard(_('Block Rate'), (rate * 100).toFixed(1) + '%'),
-			statCard(_('Clients (Top 10)'), topClients.length),
-			statCard(_('Top Blocked Domains'), topBlockedText)
-		]));
+		callQuickOverride(action, domain, '').then(function(raw) {
+			var res = unwrapResult(raw);
+			if (res && res.ok === false)
+				throw new Error(res.error || _('Quick override failed'));
+			self.manualInput = '';
+			if (self.manualInputEl)
+				self.manualInputEl.value = '';
+			ui.addNotification(null, E('p', {}, _('Manual rule added: ') +
+				(action === 'block' ? _('Block') : _('Allow')) + ' - ' + domain), 'success');
+			return Promise.all([self.refreshManualList(), self.refreshStats()]);
+		}).catch(function(e) {
+			ui.addNotification(null, E('p', {}, _('Failed to add manual rule: ') + errText(e)), 'error');
+		}).then(function() {
+			self._manualBusy = false;
+			if (btn)
+				btn.disabled = false;
+		});
+	},
+
+	deleteManualRow: function(row, btn) {
+		var self = this;
+		if (this._manualBusy)
+			return;
+		if (!row || !row.section) {
+			ui.addNotification(null, E('p', {}, _('Cannot delete this manual rule because its section name is missing.')), 'error');
+			return;
+		}
+
+		this._manualBusy = true;
+		if (btn)
+			btn.disabled = true;
+
+		uci.remove('chord', row.section);
+		return uci.save().then(function() {
+			self.reloadManualRows();
+			return callServiceAction('reload').then(function(raw) {
+				var res = unwrapResult(raw);
+				if (res && res.ok === false)
+					throw new Error(res.error || _('Service reload failed'));
+			}).catch(function(e) {
+				ui.addNotification(null, E('p', {}, _('Manual rule removed, but service reload failed: ') + errText(e)), 'warning');
+			}).then(function() {
+				ui.addNotification(null, E('p', {}, _('Manual rule deleted: ') + row.domain), 'success');
+			});
+		}).catch(function(e) {
+			ui.addNotification(null, E('p', {}, _('Failed to delete manual rule: ') + errText(e)), 'error');
+			return self.refreshManualList();
+		}).then(function() {
+			self._manualBusy = false;
+			if (btn)
+				btn.disabled = false;
+		});
 	},
 
 	buildLogsSection: function() {
@@ -683,13 +1044,13 @@ return view.extend({
 				E('div', { 'style': 'margin-left: auto;' }, this.pollToggleBtn)
 			]),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('Logs come from the DNS Tap in-memory ring buffer and keep the real client source IP. Add a direct, proxy, block, or allow top override for any domain in one click; the backend compiles, validates, and hot-reloads.')),
+				_('Logs come from the DNS Tap in-memory ring buffer and keep the real client source IP. Add a direct, proxy, block, or allow top override for any domain in one click; block and allow overrides also appear in the Manual Block & Allow List tab. The backend compiles, validates, and hot-reloads.')),
 			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0;' }, [
 				qInput,
 				clientInput,
 				statusSel,
 				E('label', { 'style': 'display: inline-flex; align-items: center; gap: 4px;' }, [
-					_('Limit'),
+					_('Fetch Limit'),
 					limitSel
 				]),
 				filterBtn
@@ -704,12 +1065,10 @@ return view.extend({
 		if (!this.logBody)
 			return;
 		var self = this;
-		while (this.logBody.firstChild)
-			this.logBody.removeChild(this.logBody.firstChild);
+		clearNode(this.logBody);
 
 		if (this.logErrorBox) {
-			while (this.logErrorBox.firstChild)
-				this.logErrorBox.removeChild(this.logErrorBox.firstChild);
+			clearNode(this.logErrorBox);
 			if (this.logsResult && this.logsResult.error) {
 				this.logErrorBox.appendChild(E('div', {
 					'style': 'padding: 8px 12px; border-left: 4px solid #d9534f; margin-bottom: 8px;'
@@ -725,10 +1084,8 @@ return view.extend({
 			}
 		}
 
-		if (this.logPagerBox) {
-			while (this.logPagerBox.firstChild)
-				this.logPagerBox.removeChild(this.logPagerBox.firstChild);
-		}
+		if (this.logPagerBox)
+			clearNode(this.logPagerBox);
 
 		var items = (this.logsResult && Array.isArray(this.logsResult.items)) ? this.logsResult.items : [];
 		var pageSize = this.logPageSize || 25;
@@ -810,8 +1167,7 @@ return view.extend({
 			return Promise.resolve();
 		var self = this;
 		this.logPage = 1;
-		while (this.logBody.firstChild)
-			this.logBody.removeChild(this.logBody.firstChild);
+		clearNode(this.logBody);
 		this.logBody.appendChild(E('tr', {}, [
 			E('td', { 'colspan': '9', 'style': 'text-align: center; opacity: 0.7; padding: 16px;' }, _('Loading...'))
 		]));
@@ -856,7 +1212,10 @@ return view.extend({
 			if (res && res.ok === false)
 				throw new Error(res.error || _('Quick override failed'));
 			ui.addNotification(null, E('p', {}, _('Top override added: ') + shortActionLabel(action) + ' - ' + domain), 'success');
-			return self.refreshStats();
+			var tasks = [self.refreshStats()];
+			if (action === 'block' || action === 'allow')
+				tasks.push(self.refreshManualList());
+			return Promise.all(tasks);
 		}).catch(function(e) {
 			ui.addNotification(null, E('p', {}, _('Quick override failed: ') + errText(e)), 'error');
 		}).then(function() {
@@ -901,23 +1260,32 @@ return view.extend({
 
 		chordUI.ensureStyles();
 
-		var logsPane = E('div', {}, [
+		var settingsPane = E('div', {}, [
 			this.buildStatsSection(),
+			this.buildSettingsSection(),
+			this.buildPresetsSection(),
+			this.buildManualSection()
+		]);
+
+		var logsPane = E('div', {}, [
 			this.buildLogsSection()
 		]);
 
 		var tabsEl = chordUI.tabs([
-			{ key: 'logs', label: _('Live Query Logs'), content: logsPane },
-			{ key: 'presets', label: _('.mrs Presets'), content: this.buildPresetsSection() },
-			{ key: 'settings', label: _('Adblock Settings'), content: this.buildSettingsSection() }
+			{ key: 'settings', label: _('Settings & Statistics'), content: settingsPane },
+			{ key: 'logs', label: _('Live Query Logs'), content: logsPane }
 		], this.activeTab, function(key) {
 			self.activeTab = key;
+			if (key === 'settings')
+				self.refreshStats();
+			else if (key === 'logs' && !self._paused)
+				self.refreshLogs();
 		});
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Chord Adblock and Query Logs')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('Manage single-core DNS-level adblock .mrs presets, blocking statistics, and live query logs from the DNS Tap.')),
+				_('Manage single-core DNS-level adblock .mrs presets, custom .mrs rules, manual block and allow rules, blocking statistics, and live query logs from the DNS Tap.')),
 			tabsEl,
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px;' }, [
@@ -964,8 +1332,10 @@ return view.extend({
 	validateSettings: function() {
 		var s = this.settings;
 
-		if (s.enabled && (!Array.isArray(s.presets) || !s.presets.length))
-			return Promise.reject(new Error(_('Enable at least one .mrs preset, or turn off the adblock master switch.')));
+		var presets = Array.isArray(s.presets) ? s.presets : [];
+		var customMrs = Array.isArray(s.custom_mrs) ? s.custom_mrs : [];
+		if (s.enabled && !presets.length && !customMrs.length)
+			return Promise.reject(new Error(_('Enable at least one .mrs preset or custom .mrs rule, or turn off the adblock master switch.')));
 
 		if (['nxdomain', 'refused', 'success'].indexOf(s.block_action) < 0)
 			return Promise.reject(new Error(_('Invalid block action.')));
@@ -978,10 +1348,16 @@ return view.extend({
 		if (!/^\d+$/.test(ring) || parseInt(ring, 10) < 100 || parseInt(ring, 10) > 100000)
 			return Promise.reject(new Error(_('Ring buffer capacity must be an integer from 100 to 100000.')));
 
-		for (var i = 0; i < s.presets.length; i++) {
-			var id = trim(s.presets[i]);
+		for (var i = 0; i < presets.length; i++) {
+			var id = trim(presets[i]);
 			if (!/^[A-Za-z0-9._-]+$/.test(id) || id.length > 128 || id.indexOf('..') >= 0)
 				return Promise.reject(new Error(_('Preset IDs may contain only letters, digits, dots, underscores, and hyphens, with no consecutive dots: ') + id));
+		}
+
+		for (var j = 0; j < customMrs.length; j++) {
+			var entryErr = validateCustomMrsEntry(customMrs[j]);
+			if (entryErr)
+				return Promise.reject(new Error(entryErr + ' ' + trim(customMrs[j])));
 		}
 
 		return Promise.resolve();
@@ -990,13 +1366,15 @@ return view.extend({
 	saveSettings: function() {
 		var s = this.settings;
 		return this.validateSettings().then(function() {
-			var presets = s.presets.map(trim).filter(function(x, idx, arr) { return x.length > 0 && arr.indexOf(x) === idx; });
+			var presets = (s.presets || []).map(trim).filter(function(x, idx, arr) { return x.length > 0 && arr.indexOf(x) === idx; });
+			var customMrs = (s.custom_mrs || []).map(trim).filter(function(x, idx, arr) { return x.length > 0 && arr.indexOf(x) === idx; });
 			uci.set('chord', 'adblock', 'enabled', s.enabled ? '1' : '0');
 			uci.set('chord', 'adblock', 'block_action', s.block_action);
 			uci.set('chord', 'adblock', 'auto_update', s.auto_update ? '1' : '0');
 			uci.set('chord', 'adblock', 'update_interval_hours', trim(s.update_interval_hours));
 			uci.set('chord', 'adblock', 'ring_capacity', trim(s.ring_capacity));
 			uci.set('chord', 'adblock', 'preset', presets.length ? presets : '');
+			uci.set('chord', 'adblock', 'custom_mrs', customMrs.length ? customMrs : '');
 			return uci.save();
 		});
 	},

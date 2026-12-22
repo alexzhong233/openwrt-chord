@@ -70,6 +70,7 @@ define Package/chord-addon-xbox/install
 	$(INSTALL_DIR) $(1)/usr/share/chord-xbox
 	$(INSTALL_DATA) ./files/cdn-hosts.tsv $(1)/usr/share/chord-xbox/cdn-hosts.tsv
 	$(INSTALL_DATA) ./files/domains.tsv $(1)/usr/share/chord-xbox/domains.tsv
+	$(INSTALL_DATA) ./files/default-candidates.tsv $(1)/usr/share/chord-xbox/default-candidates.tsv
 	$(INSTALL_DATA) ./files/common.sh $(1)/usr/share/chord-xbox/common.sh
 
 	$(INSTALL_DIR) $(1)/usr/libexec/rpcd

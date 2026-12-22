@@ -14,7 +14,9 @@
 		"write": {
 			"ubus": {
 				"luci.chord.xbox": [
-					"apply"
+					"apply",
+					"import_candidates",
+					"auto_select"
 				]
 			},
 			"uci": ["chord_xbox"]

@@ -37,6 +37,10 @@ impl RuleSource {
 pub struct AddonConfig {
     pub overrides: Vec<OverrideRule>,
     pub hosts: Vec<AddonHost>,
+    /// Pure provider objects merged into compiled `proxy-providers:`.
+    pub proxy_providers: Vec<(String, JsonValue)>,
+    /// Proxy-group objects merged/replaced by `name` into compiled `proxy-groups:`.
+    pub proxy_groups_append: Vec<JsonValue>,
     pub warnings: Vec<String>,
 }
 
@@ -69,6 +73,8 @@ pub struct GlobalConfig {
 #[derive(Debug, Clone)]
 pub struct ProxyConfig {
     pub mode: String,
+    pub tcp_mode: String,
+    pub udp_mode: String,
     pub redir_port: String,
     pub tproxy_port: String,
     pub mixed_port: String,
@@ -118,7 +124,17 @@ pub struct AdblockConfig {
     pub auto_update: bool,
     pub update_interval_hours: u32,
     pub presets: Vec<String>,
+    /// Raw `adblock.custom_mrs` entries: local `/.../x.mrs` paths or
+    /// `https://...` URLs (optionally `name|https://...`).
+    pub custom_mrs: Vec<String>,
     pub ring_capacity: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomMrsRule {
+    pub provider_name: String,
+    pub path: String,
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +195,8 @@ impl Default for ProxyConfig {
     fn default() -> Self {
         Self {
             mode: "redirect".into(),
+            tcp_mode: "redirect".into(),
+            udp_mode: "disabled".into(),
             redir_port: "7891".into(),
             tproxy_port: "7892".into(),
             mixed_port: "7890".into(),
@@ -228,6 +246,7 @@ impl Default for AdblockConfig {
             auto_update: true,
             update_interval_hours: 24,
             presets: vec!["anti_ad".into()],
+            custom_mrs: Vec::new(),
             ring_capacity: 2000,
         }
     }
@@ -308,6 +327,61 @@ impl ChordConfig {
                 out.push(p.to_string());
             }
         }
+        for entry in self.custom_mrs_entries() {
+            if !out.iter().any(|x: &String| x == &entry.provider_name) {
+                out.push(entry.provider_name);
+            }
+        }
+        out
+    }
+
+    /// Resolve `adblock.custom_mrs` entries into deterministic rule-provider
+    /// definitions. Must stay in sync with `geo.uc`'s custom `.mrs` downloader.
+    pub fn custom_mrs_entries(&self) -> Vec<CustomMrsRule> {
+        if !self.adblock.enabled {
+            return Vec::new();
+        }
+        let mut out: Vec<CustomMrsRule> = Vec::new();
+        for raw in &self.adblock.custom_mrs {
+            let entry = raw.trim();
+            if entry.is_empty() {
+                continue;
+            }
+            let parsed = if entry.starts_with('/') {
+                let stem = strip_mrs_suffix(entry.rsplit('/').next().unwrap_or(entry));
+                let slug = safe_slug(stem);
+                Some(CustomMrsRule {
+                    provider_name: format!("custom_{slug}"),
+                    path: entry.to_string(),
+                    url: None,
+                })
+            } else if let Some((name, url)) = split_named_url(entry) {
+                let slug = safe_slug(name);
+                Some(CustomMrsRule {
+                    provider_name: format!("custom_{slug}"),
+                    path: format!("/etc/chord/geodata/custom_{slug}.mrs"),
+                    url: Some(url.to_string()),
+                })
+            } else if is_http_url(entry) {
+                let base = custom_url_basename(entry);
+                let slug = safe_slug(base);
+                Some(CustomMrsRule {
+                    provider_name: format!("custom_{slug}"),
+                    path: format!("/etc/chord/geodata/custom_{slug}.mrs"),
+                    url: Some(entry.to_string()),
+                })
+            } else {
+                None
+            };
+            if let Some(rule) = parsed {
+                if !out
+                    .iter()
+                    .any(|x| x.provider_name == rule.provider_name)
+                {
+                    out.push(rule);
+                }
+            }
+        }
         out
     }
 
@@ -336,6 +410,73 @@ impl ChordConfig {
             });
         }
         out
+    }
+}
+
+/// Deterministic filesystem/provider slug shared with `chord/files/lib/geo.uc`.
+/// Lowercases ASCII alphanumerics, collapses every other character to `_`,
+/// trims trailing `_`, caps at 64 chars, and falls back to `custom`.
+pub fn safe_slug(input: &str) -> String {
+    let mut out = String::new();
+    for ch in input.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            if out.len() >= 64 {
+                break;
+            }
+        } else if !out.is_empty() && !out.ends_with('_') {
+            out.push('_');
+            if out.len() >= 64 {
+                break;
+            }
+        }
+    }
+    while out.ends_with('_') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "custom".to_string()
+    } else {
+        out
+    }
+}
+
+fn is_http_url(s: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
+}
+
+fn split_named_url(entry: &str) -> Option<(&str, &str)> {
+    if is_http_url(entry) {
+        return None;
+    }
+    let (name, rest) = entry.split_once('|')?;
+    let name = name.trim();
+    let url = rest.trim();
+    if name.is_empty() || !is_http_url(url) {
+        return None;
+    }
+    Some((name, url))
+}
+
+fn strip_mrs_suffix(s: &str) -> &str {
+    let lower = s.to_ascii_lowercase();
+    if lower.ends_with(".mrs") {
+        &s[..s.len() - 4]
+    } else {
+        s
+    }
+}
+
+fn custom_url_basename(url: &str) -> &str {
+    let no_frag = url.split('#').next().unwrap_or(url);
+    let no_query = no_frag.split('?').next().unwrap_or(no_frag);
+    let seg = no_query.rsplit('/').next().unwrap_or("");
+    let stem = strip_mrs_suffix(seg);
+    if stem.is_empty() {
+        "custom"
+    } else {
+        stem
     }
 }
 
@@ -413,6 +554,100 @@ fn parse_addon_document(value: &JsonValue, name: &str, out: &mut AddonConfig) {
             _ => out
                 .warnings
                 .push(format!("addon file {name}: 'hosts' must be an object")),
+        }
+    }
+
+    if let Some(v) = obj.get("proxy_providers") {
+        match v {
+            JsonValue::Null => {}
+            JsonValue::Object(map) => {
+                for (provider_name, provider) in map {
+                    let pname = provider_name.trim();
+                    if pname.is_empty() || !provider.is_object() {
+                        out.warnings.push(format!(
+                            "addon file {name}: invalid proxy_providers entry '{provider_name}'"
+                        ));
+                        continue;
+                    }
+                    out.proxy_providers.push((pname.to_string(), provider.clone()));
+                }
+            }
+            JsonValue::Array(items) => {
+                for item in items {
+                    let Some(item_obj) = item.as_object() else {
+                        out.warnings.push(format!(
+                            "addon file {name}: proxy_providers entry must be an object"
+                        ));
+                        continue;
+                    };
+                    let pname = item_obj
+                        .get("name")
+                        .and_then(JsonValue::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let Some(pname) = pname else {
+                        out.warnings.push(format!(
+                            "addon file {name}: proxy_providers entry missing name"
+                        ));
+                        continue;
+                    };
+                    let mut provider = item_obj.clone();
+                    provider.remove("name");
+                    out.proxy_providers
+                        .push((pname.to_string(), JsonValue::Object(provider)));
+                }
+            }
+            _ => out.warnings.push(format!(
+                "addon file {name}: 'proxy_providers' must be an object or array"
+            )),
+        }
+    }
+
+    if let Some(v) = obj.get("proxy_groups_append") {
+        match v {
+            JsonValue::Null => {}
+            JsonValue::Array(items) => {
+                for item in items {
+                    let Some(item_obj) = item.as_object() else {
+                        out.warnings.push(format!(
+                            "addon file {name}: proxy_groups_append entry must be an object"
+                        ));
+                        continue;
+                    };
+                    let gname = item_obj
+                        .get("name")
+                        .and_then(JsonValue::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    if gname.is_none() {
+                        out.warnings.push(format!(
+                            "addon file {name}: proxy_groups_append entry missing name"
+                        ));
+                        continue;
+                    }
+                    out.proxy_groups_append.push(item.clone());
+                }
+            }
+            JsonValue::Object(map) => {
+                for (gname, group) in map {
+                    let gname = gname.trim();
+                    if gname.is_empty() || !group.is_object() {
+                        out.warnings.push(format!(
+                            "addon file {name}: invalid proxy_groups_append entry '{gname}'"
+                        ));
+                        continue;
+                    }
+                    let mut group_obj = group.as_object().cloned().unwrap_or_default();
+                    group_obj
+                        .entry("name".to_string())
+                        .or_insert_with(|| JsonValue::String(gname.to_string()));
+                    out.proxy_groups_append
+                        .push(JsonValue::Object(group_obj));
+                }
+            }
+            _ => out.warnings.push(format!(
+                "addon file {name}: 'proxy_groups_append' must be an array or object"
+            )),
         }
     }
 }
@@ -634,8 +869,61 @@ fn parse_global(opts: &Map<String, JsonValue>) -> GlobalConfig {
 
 fn parse_proxy(opts: &Map<String, JsonValue>) -> ProxyConfig {
     let d = ProxyConfig::default();
+    let legacy_mode = get_str(opts, &["mode"])
+        .unwrap_or_else(|| d.mode.clone())
+        .trim()
+        .to_ascii_lowercase();
+    let legacy_tproxy = legacy_mode == "tproxy";
+
+    let tcp_raw = get_str(opts, &["tcp_mode"])
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let tcp_mode = match tcp_raw.as_str() {
+        "" => {
+            if legacy_tproxy {
+                "tproxy".to_string()
+            } else {
+                "redirect".to_string()
+            }
+        }
+        "tproxy" | "redirect" | "disabled" => tcp_raw,
+        _ => {
+            if legacy_tproxy {
+                "tproxy".to_string()
+            } else {
+                "redirect".to_string()
+            }
+        }
+    };
+
+    let udp_raw = get_str(opts, &["udp_mode"])
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let udp_mode = match udp_raw.as_str() {
+        "" => {
+            if legacy_tproxy {
+                "tproxy".to_string()
+            } else {
+                "disabled".to_string()
+            }
+        }
+        "tproxy" => "tproxy".to_string(),
+        "disabled" => "disabled".to_string(),
+        _ => {
+            if legacy_tproxy {
+                "tproxy".to_string()
+            } else {
+                "disabled".to_string()
+            }
+        }
+    };
+
     ProxyConfig {
-        mode: get_str(opts, &["mode"]).unwrap_or(d.mode),
+        mode: legacy_mode.clone(),
+        tcp_mode,
+        udp_mode,
         redir_port: get_str(opts, &["redir_port"]).unwrap_or(d.redir_port),
         tproxy_port: get_str(opts, &["tproxy_port"]).unwrap_or(d.tproxy_port),
         mixed_port: get_str(opts, &["mixed_port"]).unwrap_or(d.mixed_port),
@@ -826,6 +1114,7 @@ fn parse_adblock(opts: &Map<String, JsonValue>) -> AdblockConfig {
         } else {
             presets
         },
+        custom_mrs: get_list(opts, &["custom_mrs"]),
         ring_capacity: parse_usize(get_str(opts, &["ring_capacity"]), d.ring_capacity),
     }
 }
@@ -1222,5 +1511,74 @@ mod tests {
         assert_eq!(cfg.dns.enhanced_mode, "fake-ip");
         assert_eq!(cfg.dns.real_ip_proxy_mode, "group_suffix");
         assert_eq!(cfg.adblock.block_action, "nxdomain");
+    }
+
+    #[test]
+    fn proxy_tcp_udp_modes_parse_with_legacy_fallback() {
+        let legacy_tproxy = ChordConfig::from_json_str(
+            r#"{"proxy": {"mode": "tproxy"}}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy_tproxy.proxy.tcp_mode, "tproxy");
+        assert_eq!(legacy_tproxy.proxy.udp_mode, "tproxy");
+
+        let legacy_redirect = ChordConfig::from_json_str(
+            r#"{"proxy": {"mode": "redirect"}}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy_redirect.proxy.tcp_mode, "redirect");
+        assert_eq!(legacy_redirect.proxy.udp_mode, "disabled");
+
+        let explicit = ChordConfig::from_json_str(
+            r#"{"proxy": {"mode": "tproxy", "tcp_mode": "redirect", "udp_mode": "disabled"}}"#,
+        )
+        .unwrap();
+        assert_eq!(explicit.proxy.tcp_mode, "redirect");
+        assert_eq!(explicit.proxy.udp_mode, "disabled");
+
+        let empty = ChordConfig::from_json_str(
+            r#"{"proxy": {"mode": "tproxy", "tcp_mode": "", "udp_mode": ""}}"#,
+        )
+        .unwrap();
+        assert_eq!(empty.proxy.tcp_mode, "tproxy");
+        assert_eq!(empty.proxy.udp_mode, "tproxy");
+    }
+
+    #[test]
+    fn parses_custom_mrs_entries_deterministically() {
+        let json = r#"{
+          "adblock": {
+            "enabled": "1",
+            "preset": ["anti_ad"],
+            "custom_mrs": [
+              "My Rules|https://github.com/example/rules.mrs",
+              "/etc/chord/geodata/local.mrs",
+              "https://raw.githubusercontent.com/example/ads-list.MRS"
+            ]
+          }
+        }"#;
+        let cfg = ChordConfig::from_json_str(json).unwrap();
+        assert_eq!(cfg.adblock.custom_mrs.len(), 3);
+        let entries = cfg.custom_mrs_entries();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].provider_name, "custom_my_rules");
+        assert_eq!(entries[0].path, "/etc/chord/geodata/custom_my_rules.mrs");
+        assert_eq!(
+            entries[0].url.as_deref(),
+            Some("https://github.com/example/rules.mrs")
+        );
+        assert_eq!(entries[1].provider_name, "custom_local");
+        assert_eq!(entries[1].path, "/etc/chord/geodata/local.mrs");
+        assert!(entries[1].url.is_none());
+        assert_eq!(entries[2].provider_name, "custom_ads_list");
+        assert_eq!(entries[2].path, "/etc/chord/geodata/custom_ads_list.mrs");
+        let sets = cfg.adblock_rule_sets();
+        assert!(sets.contains(&"anti_ad".to_string()));
+        assert!(sets.contains(&"custom_my_rules".to_string()));
+
+        let mut disabled = cfg.clone();
+        disabled.adblock.enabled = false;
+        assert!(disabled.adblock_rule_sets().is_empty());
+        assert!(disabled.custom_mrs_entries().is_empty());
     }
 }

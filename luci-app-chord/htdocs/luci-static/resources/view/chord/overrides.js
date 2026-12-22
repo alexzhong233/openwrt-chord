@@ -132,7 +132,8 @@ function normalizeSourceValue(v) {
 	    s === 'preset' || s === 'presets' || s === 'provider' || s === 'rule-provider')
 		return 'addon';
 	if (s === 'builtin' || s === 'built-in' || s === 'profile' || s === 'default' ||
-	    s === 'auto' || s === 'system')
+	    s === 'auto' || s === 'system' || s === 'profile_builtin' ||
+	    s === 'profile-builtin' || s === 'system_default' || s === 'system-default')
 		return 'builtin';
 	return '';
 }
@@ -377,6 +378,231 @@ function buildPreviewRows(preview, overrides) {
 	return rows;
 }
 
+function splitTopLevelCommas(text) {
+	var s = String(text == null ? '' : text);
+	var out = [];
+	var cur = '';
+	var depth = 0;
+	for (var i = 0; i < s.length; i++) {
+		var ch = s.charAt(i);
+		if (ch === '(')
+			depth++;
+		else if (ch === ')' && depth > 0)
+			depth--;
+		if (ch === ',' && depth === 0) {
+			out.push(trim(cur));
+			cur = '';
+		} else {
+			cur += ch;
+		}
+	}
+	if (trim(cur) !== '' || out.length === 0)
+		out.push(trim(cur));
+	return out;
+}
+
+function parseRoutingRuleString(raw) {
+	var text = trim(raw);
+	if (!text)
+		return null;
+	var parts = splitTopLevelCommas(text);
+	var first = parts.length ? trim(parts[0]) : '';
+	if (!first)
+		return null;
+	if (first.toUpperCase() === 'MATCH') {
+		return {
+			ruleType: 'MATCH',
+			pattern: '',
+			target: parts.length > 1 ? trim(parts[1]) : ''
+		};
+	}
+	if (parts.length >= 3) {
+		return {
+			ruleType: first,
+			pattern: trim(parts[1]),
+			target: trim(parts[2])
+		};
+	}
+	if (parts.length === 2) {
+		return {
+			ruleType: first,
+			pattern: '',
+			target: trim(parts[1])
+		};
+	}
+	return {
+		ruleType: first,
+		pattern: trim(parts[0]),
+		target: ''
+	};
+}
+
+function pickField(obj, keys) {
+	if (!obj || typeof obj !== 'object')
+		return '';
+	for (var i = 0; i < keys.length; i++) {
+		var key = keys[i];
+		if (!Object.prototype.hasOwnProperty.call(obj, key))
+			continue;
+		var val = obj[key];
+		if (val == null)
+			continue;
+		if (Array.isArray(val))
+			val = val.join(', ');
+		else if (typeof val === 'object')
+			val = JSON.stringify(val);
+		else
+			val = trim(val);
+		if (val !== '')
+			return val;
+	}
+	return '';
+}
+
+function sourceLabel(source) {
+	if (source === 'user')
+		return _('User Override');
+	if (source === 'addon')
+		return _('Addon');
+	return _('Profile Built-in');
+}
+
+function targetVariant(target) {
+	var t = trim(target).toLowerCase();
+	if (t === 'direct' || t === 'pass' || t === 'direct-out')
+		return 'direct';
+	if (t === 'reject' || t === 'reject-drop' || t === 'block' ||
+	    t === 'blocked' || t.indexOf('reject') === 0)
+		return 'block';
+	return 'proxy';
+}
+
+function normalizeRoutingRuleItem(item, overrides) {
+	if (item == null)
+		return null;
+	var derived = { ruleType: '', pattern: '', target: '' };
+	var explicitType = '';
+	var explicitPattern = '';
+	var explicitTarget = '';
+	var sourceRaw = '';
+	var source = '';
+
+	if (typeof item === 'string') {
+		var parsedStr = parseRoutingRuleString(item);
+		if (!parsedStr)
+			return null;
+		derived = parsedStr;
+	} else if (typeof item === 'object') {
+		var rawCandidates = [item.raw, item.rule, item.line, item.text, item.rule_text, item.yaml];
+		for (var r = 0; r < rawCandidates.length; r++) {
+			if (typeof rawCandidates[r] === 'string' && trim(rawCandidates[r]) !== '') {
+				var parsedRaw = parseRoutingRuleString(rawCandidates[r]);
+				if (parsedRaw) {
+					derived = parsedRaw;
+					break;
+				}
+			}
+		}
+		explicitType = pickField(item, ['rule_type', 'ruleType', 'match_type', 'matchType', 'type', 'kind']);
+		explicitPattern = pickField(item, ['pattern', 'condition', 'match', 'payload', 'domain', 'key']);
+		explicitTarget = pickField(item, ['target', 'target_group', 'targetGroup', 'policy', 'group', 'outbound', 'value']);
+		sourceRaw = pickField(item, ['source', 'origin', 'layer', 'category', 'from']);
+		source = normalizeSourceValue(sourceRaw);
+	} else {
+		return null;
+	}
+
+	var ruleType = explicitType || derived.ruleType || '';
+	var pattern = explicitPattern || derived.pattern || '';
+	var target = explicitTarget || derived.target || '';
+	if (!ruleType && !pattern && !target)
+		return null;
+
+	if (!source) {
+		var userRule = pattern ? findUserOverride(pattern, overrides) : null;
+		if (isAdblockHint(pattern + ' ' + target + ' ' + ruleType))
+			source = 'addon';
+		else if (userRule)
+			source = 'user';
+		else
+			source = 'builtin';
+	}
+
+	return {
+		source: source,
+		ruleType: ruleType || '—',
+		pattern: pattern || '—',
+		target: target || '—'
+	};
+}
+
+function legacyPreviewRows(rows) {
+	var out = [];
+	(Array.isArray(rows) ? rows : []).forEach(function(item) {
+		if (!item || typeof item !== 'object')
+			return;
+		var stage = trim(item.stage);
+		var action = trim(item.action);
+		var ruleType = stage === 'fake_ip_filter' ? 'FAKE-IP-FILTER' :
+			(stage === 'nameserver_policy' ? 'NAMESERVER-POLICY' :
+			(stage === 'hosts' ? 'HOSTS' : (stage ? stage.toUpperCase() : (action ? action.toUpperCase() : 'RULE'))));
+		var source = normalizeSourceValue(item.source);
+		out.push({
+			source: source || 'builtin',
+			ruleType: ruleType,
+			pattern: trim(item.pattern) || '—',
+			target: trim(item.target) || action || '—'
+		});
+	});
+	return out;
+}
+
+function extractRoutingRulesPreview(preview, overrides) {
+	if (!preview || typeof preview !== 'object')
+		return { rows: [], fallback: false, hasData: false };
+
+	var raw = preview.routing_rules_preview;
+	if (raw == null)
+		raw = preview.routingRulesPreview;
+	if (raw == null)
+		raw = preview.kernel_rules_preview;
+	if (raw != null) {
+		var list = [];
+		if (Array.isArray(raw)) {
+			list = raw;
+		} else if (typeof raw === 'string') {
+			list = raw.split(/\r?\n/).map(trim).filter(function(x) { return x.length > 0; });
+		} else if (typeof raw === 'object') {
+			list = Array.isArray(raw.rules) ? raw.rules :
+				(Array.isArray(raw.items) ? raw.items :
+				(Array.isArray(raw.rows) ? raw.rows :
+				(Array.isArray(raw.entries) ? raw.entries : [raw])));
+		}
+		var rows = [];
+		list.forEach(function(item) {
+			var row = normalizeRoutingRuleItem(item, overrides);
+			if (row)
+				rows.push(row);
+		});
+		return { rows: rows, fallback: false, hasData: true };
+	}
+
+	if (Array.isArray(preview.rule_preview))
+		return { rows: legacyPreviewRows(preview.rule_preview), fallback: true, hasData: true };
+
+	if (Array.isArray(preview.rules)) {
+		var fallbackRows = [];
+		preview.rules.forEach(function(item) {
+			var row = normalizeRoutingRuleItem(item, overrides);
+			if (row)
+				fallbackRows.push(row);
+		});
+		return { rows: fallbackRows, fallback: true, hasData: true };
+	}
+
+	return { rows: [], fallback: false, hasData: false };
+}
+
 function sectionName(sec) {
 	return sec ? trim(sec['.name'] || sec.name || sec['@name'] || '') : '';
 }
@@ -495,6 +721,8 @@ return view.extend({
 			loading: false,
 			error: null,
 			rows: [],
+			fallback: false,
+			hasData: false,
 			search: '',
 			source: 'all',
 			page: 1,
@@ -821,7 +1049,13 @@ return view.extend({
 			st.warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
 			st.default_group = trim(preview.default_proxy_group);
 			st.isp_dns = Array.isArray(preview.isp_dns) ? preview.isp_dns : [];
-			st.rows = buildPreviewRows(preview, self.userOverrides());
+			var extracted = extractRoutingRulesPreview(preview, self.userOverrides());
+			st.rows = extracted.rows.map(function(row, idx) {
+				row.order = idx + 1;
+				return row;
+			});
+			st.fallback = extracted.fallback;
+			st.hasData = extracted.hasData;
 			st.loaded = true;
 			st.loading = false;
 			self.renderPreviewResults();
@@ -844,9 +1078,9 @@ return view.extend({
 
 		var sources = [
 			['all', _('All')],
-			['user', _('User Overrides')],
+			['user', _('User Override')],
 			['addon', _('Addon')],
-			['builtin', _('Built-in')]
+			['builtin', _('Profile Built-in')]
 		];
 		sources.forEach(function(def) {
 			var active = (st.source === def[0]);
@@ -870,18 +1104,15 @@ return view.extend({
 
 		this.renderPreviewSourceBar();
 
-		if (this.previewMetaBox) {
-			while (this.previewMetaBox.firstChild)
-				this.previewMetaBox.removeChild(this.previewMetaBox.firstChild);
+		function clearNode(node) {
+			if (!node)
+				return;
+			while (node.firstChild)
+				node.removeChild(node.firstChild);
 		}
-		if (this.previewTableWrap) {
-			while (this.previewTableWrap.firstChild)
-				this.previewTableWrap.removeChild(this.previewTableWrap.firstChild);
-		}
-		if (this.previewPagerBox) {
-			while (this.previewPagerBox.firstChild)
-				this.previewPagerBox.removeChild(this.previewPagerBox.firstChild);
-		}
+		clearNode(this.previewMetaBox);
+		clearNode(this.previewTableWrap);
+		clearNode(this.previewPagerBox);
 		if (!this.previewTableWrap || !this.previewMetaBox)
 			return;
 
@@ -907,7 +1138,7 @@ return view.extend({
 
 		if (!st.loaded) {
 			this.previewMetaBox.appendChild(E('div', { 'style': 'margin: 8px 0; opacity: 0.75;' },
-				_('Select this tab or click Refresh Preview to compile and load the effective rules.')));
+				_('Select this tab or click Refresh Preview to compile and load the effective routing rules.')));
 			return;
 		}
 
@@ -927,6 +1158,16 @@ return view.extend({
 			]));
 		}
 
+		if (st.fallback) {
+			metaChildren.push(E('div', {
+				'style': 'flex-basis: 100%; margin-top: 4px; opacity: 0.85;'
+			}, _('routing_rules_preview is not provided by chord-helper; showing the legacy rule preview as a fallback.')));
+		} else if (!st.hasData) {
+			metaChildren.push(E('div', {
+				'style': 'flex-basis: 100%; margin-top: 4px; opacity: 0.85;'
+			}, _('No routing rules preview is available from chord-helper.')));
+		}
+
 		this.previewMetaBox.appendChild(E('div', {
 			'style': 'display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 8px 0;'
 		}, metaChildren));
@@ -937,7 +1178,14 @@ return view.extend({
 				return false;
 			if (!q)
 				return true;
-			var haystack = (row.condition + ' ' + row.value + ' ' + row.actionText + ' ' + row.source).toLowerCase();
+			var haystack = [
+				row.order,
+				row.ruleType,
+				row.pattern,
+				row.target,
+				sourceLabel(row.source),
+				row.source
+			].join(' ').toLowerCase();
 			return haystack.indexOf(q) >= 0;
 		});
 
@@ -957,39 +1205,44 @@ return view.extend({
 
 		if (!filtered.length) {
 			tbody.appendChild(E('tr', {}, [
-				E('td', { 'colspan': '4', 'style': 'text-align: center; opacity: 0.7; padding: 16px;' },
-					_('No matching preview rules.'))
+				E('td', { 'colspan': '5', 'style': 'text-align: center; opacity: 0.7; padding: 16px;' },
+					st.hasData ? _('No matching routing rules.') : _('No routing rules preview available.'))
 			]));
 		} else {
 			pageRows.forEach(function(row) {
-				var sourceLabel = row.source === 'user' ? _('User Override') :
-					(row.source === 'addon' ? _('Addon') : _('Built-in'));
-				var actionVariant = (ACTIONS.indexOf(row.action) >= 0) ? row.action : 'neutral';
 				var rowClass;
-				if (row.source === 'user')
-					rowClass = 'chord-row-' + actionVariant;
-				else if (row.source === 'addon')
+				if (row.source === 'addon')
 					rowClass = 'chord-row-addon';
-				else
+				else if (row.source === 'builtin')
 					rowClass = 'chord-row-builtin';
+				else
+					rowClass = 'chord-row-' + targetVariant(row.target);
 
-				var badgeVariant = (row.source === 'builtin') ? 'builtin' : actionVariant;
+				var sourceVariant = row.source === 'user' ? 'blue' :
+					(row.source === 'addon' ? 'addon' : 'builtin');
+				var tVariant = targetVariant(row.target);
+				var targetBadgeVariant = tVariant === 'direct' ? 'direct' :
+					(tVariant === 'block' ? 'block' : 'proxy');
 
 				tbody.appendChild(E('tr', { 'class': rowClass }, [
-					E('td', { 'style': 'white-space: nowrap;' }, sourceLabel),
-					E('td', { 'style': 'white-space: nowrap;' }, chordUI.badge(row.actionText, badgeVariant)),
-					E('td', { 'style': 'font-family: monospace; word-break: break-all;' }, row.condition),
-					E('td', { 'style': 'font-family: monospace; word-break: break-all;' }, row.value || '—')
+					E('td', { 'style': 'white-space: nowrap; opacity: 0.75;' }, String(row.order)),
+					E('td', { 'style': 'white-space: nowrap;' },
+						chordUI.badge(sourceLabel(row.source), sourceVariant)),
+					E('td', { 'style': 'font-family: monospace; white-space: nowrap;' }, row.ruleType || '—'),
+					E('td', { 'style': 'font-family: monospace; word-break: break-all;' }, row.pattern || '—'),
+					E('td', { 'style': 'white-space: nowrap;' },
+						chordUI.badge(row.target || '—', targetBadgeVariant))
 				]));
 			});
 		}
 
 		this.previewTableWrap.appendChild(E('table', { 'class': 'table chord-compact-table' }, [
 			E('thead', {}, E('tr', {}, [
+				E('th', {}, _('#')),
 				E('th', {}, _('Source')),
-				E('th', {}, _('Action')),
-				E('th', {}, _('Domain / Match')),
-				E('th', {}, _('Target / Upstream'))
+				E('th', {}, _('Rule Type')),
+				E('th', {}, _('Pattern')),
+				E('th', {}, _('Target'))
 			])),
 			tbody
 		]));
@@ -1017,7 +1270,7 @@ return view.extend({
 		var searchInput = E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'placeholder': _('Search domain, action, or target'),
+			'placeholder': _('Search rule type, pattern, or target'),
 			'value': st.search || ''
 		});
 		searchInput.style.width = '100%';
@@ -1041,11 +1294,11 @@ return view.extend({
 
 		var section = E('div', { 'class': 'cbi-section' }, [
 			E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 10px;' }, [
-				E('h3', { 'style': 'margin: 0;' }, _('Effective Rule Preview')),
+				E('h3', { 'style': 'margin: 0;' }, _('Effective Kernel Routing Rules')),
 				E('div', { 'style': 'margin-left: auto;' }, refreshBtn)
 			]),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('Preview compiled DNS rules from the active profile, user overrides, and addon presets. User overrides are highlighted and color-coded by action; profile and built-in rules are muted.')),
+				_('Preview routing_rules_preview from preview_dns in the actual compiled YAML rules order. User overrides, addon rules, and profile built-in rules are color-coded and can be filtered, searched, and paged.')),
 			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0;' }, [
 				searchInput,
 				this.previewSourceBar
@@ -1063,6 +1316,14 @@ return view.extend({
 		var gd = this.groupsData;
 		var children = [];
 
+		children.push(E('div', {
+			'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0;'
+		}, [
+			chordUI.badge(this.groups.length + ' ' + _('Policy Groups'), 'neutral'),
+			chordUI.badge(_('Fallback Group: ') + (this.matchTarget || _('Not detected')),
+				this.matchTarget ? 'ok' : 'warning')
+		]));
+
 		if (gd.error) {
 			children.push(E('div', {
 				'style': 'margin: 8px 0; padding: 8px 12px; border-left: 4px solid #d9534f;'
@@ -1071,13 +1332,7 @@ return view.extend({
 				' ',
 				E('span', {}, gd.error),
 				E('div', { 'style': 'margin-top: 4px; opacity: 0.85;' },
-					_('You can still edit overrides, but target policy groups cannot be verified; missing groups fall back to the MATCH target group at compile time.'))
-			]));
-		} else {
-			children.push(E('div', {
-				'style': 'margin: 8px 0; padding: 8px 12px; border-left: 4px solid #3b82f6;'
-			}, [
-				E('span', {}, _('Loaded policy groups: ') + this.groups.length + _('; MATCH target group: ') + (this.matchTarget || _('Not detected')))
+					_('You can still edit overrides, but target policy groups cannot be verified; missing groups fall back to the fallback group at compile time.'))
 			]));
 		}
 
@@ -1097,8 +1352,8 @@ return view.extend({
 		chordUI.ensureStyles();
 
 		var tabsEl = chordUI.tabs([
-			{ key: 'overrides', label: _('My Top Overrides'), content: this.buildOverridesPane() },
-			{ key: 'preview', label: _('Effective Rule Preview'), content: this.buildPreviewPane() }
+			{ key: 'overrides', label: _('Top Override Rules'), content: this.buildOverridesPane() },
+			{ key: 'preview', label: _('Effective Kernel Routing Rules'), content: this.buildPreviewPane() }
 		], this.activeTab, function(key) {
 			self.activeTab = key;
 			if (key === 'preview' && !self.previewState.loaded && !self.previewState.loading)

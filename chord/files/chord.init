@@ -147,6 +147,8 @@ export_uci_json() {
 	function is_list_key(k) {
 		if (k == "bypass_cgroup" || k == "direct_dns" || k == "proxy_dns" || k == "preset")
 			return 1
+		if (k == "custom_mrs" || k == "bypass_user" || k == "bypass_group" || k == "lan_inbound_interface")
+			return 1
 		return (k ~ /(_list|_lists|_domains|_cgroups|_macs|_ips|_presets)$/)
 	}
 

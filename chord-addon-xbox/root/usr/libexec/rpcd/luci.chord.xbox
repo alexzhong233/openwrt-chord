@@ -15,6 +15,7 @@ rpc_status() {
 	local hosts_file="$XBOX_RUNTIME_DIR/.status-hosts.$$"
 	local count=0 clients_count=0
 	local override_active=0 nft_active=0 running=0
+	local pid enabled active ip backup mode name
 
 	xbox_load_config
 	mkdir -p "$XBOX_RUNTIME_DIR" 2>/dev/null || true
@@ -52,11 +53,40 @@ rpc_status() {
 	json_add_string dns_port "$xbox_dns_port"
 	json_add_boolean filter_aaaa "$xbox_filter_aaaa"
 	json_add_boolean cn_cname_redirect "$xbox_cn_cname_redirect"
+	json_add_array platforms
+	for pid in $(xbox_platform_ids); do
+		enabled=$(xbox_platform_enabled "$pid")
+		ip=$(xbox_norm_ip "$(xbox_platform_primary "$pid")" 2>/dev/null || true)
+		backup=$(xbox_norm_ip "$(xbox_platform_backup "$pid")" 2>/dev/null || true)
+		name=$(xbox_platform_name "$pid")
+		active=0
+		mode=disabled
+		if [ "$enabled" = "1" ]; then
+			if [ -n "$ip" ]; then
+				active=1
+				mode=manual
+			else
+				mode=auto
+			fi
+		fi
+		json_add_object
+		json_add_string id "$pid"
+		json_add_string name "$name"
+		json_add_boolean enabled "$enabled"
+		json_add_boolean active "$active"
+		json_add_string ip "$ip"
+		json_add_string backup_ip "$backup"
+		json_add_string mode "$mode"
+		json_close_object
+	done
+	json_close_array
 	json_dump
 }
 
 rpc_apply() {
 	local out rc ok=0
+	# Enabled platforms left without an IP are auto-selected on apply.
+	rpc_auto_select '{"group":"all"}' >/dev/null 2>&1 || true
 	out=$(/etc/init.d/chord-xbox restart 2>&1)
 	rc=$?
 	[ "$rc" -eq 0 ] && ok=1
@@ -84,25 +114,34 @@ xbox_now_ms() {
 	esac
 }
 
-# Sets RES_OK (true/false), RES_LAT (ms), RES_CODE into the caller shell.
+# Sets RES_OK (true/false), RES_LAT (ms), RES_SPEED (kbps), RES_CODE into the
+# caller shell.
 xbox_measure_target() {
-	local ip="$1" host="$2" result rc code t start end elapsed
+	local ip="$1" host="$2" result rc code=0 t=0 speed=0 parsed start end elapsed
 	RES_OK=false
 	RES_LAT=0
+	RES_SPEED=0
 	RES_CODE=0
 
 	if command -v curl >/dev/null 2>&1; then
-		result=$(curl -k -I -sS -o /dev/null \
-			-w '%{http_code} %{time_connect}' \
-			--connect-timeout 3 --max-time 3 \
+		result=$(curl -k -sS -o /dev/null --range 0-262143 \
+			-w '%{http_code} %{time_connect} %{speed_download}' \
+			--connect-timeout 3 --max-time 4 \
 			--resolve "$host:443:$ip" "https://$host/" 2>/dev/null)
 		rc=$?
-		code=$(printf '%s' "$result" | awk '{ print $1 + 0 }')
-		t=$(printf '%s' "$result" | awk '{ print $2 + 0 }')
+		parsed=$(printf '%s' "$result" | awk '{
+			printf "%d %d %d", $1 + 0, int(($2 + 0) * 1000 + 0.5), int(($3 + 0) * 8 / 1000 + 0.5)
+		}')
+		if [ -n "$parsed" ]; then
+			read code t speed <<EOF
+$parsed
+EOF
+		fi
 		RES_CODE=${code:-0}
+		RES_SPEED=${speed:-0}
 		if [ "$rc" -eq 0 ] && [ "$RES_CODE" -gt 0 ]; then
 			RES_OK=true
-			RES_LAT=$(awk -v t="$t" 'BEGIN { printf "%d", t * 1000 }')
+			RES_LAT=${t:-0}
 		fi
 		return 0
 	fi
@@ -118,6 +157,7 @@ xbox_measure_target() {
 			[ "$elapsed" -lt 0 ] && elapsed=0
 			RES_OK=true
 			RES_LAT=$elapsed
+			RES_SPEED=0
 			RES_CODE=200
 		fi
 		return 0
@@ -192,10 +232,304 @@ rpc_test_cdn() {
 		xbox_measure_target "$ip" "$h"
 		[ "$first" -eq 1 ] || out="$out,"
 		first=0
-		out="$out{\"ip\":\"$ip\",\"ok\":$RES_OK,\"latency_ms\":$RES_LAT,\"http_code\":$RES_CODE}"
+		out="$out{\"ip\":\"$ip\",\"ok\":$RES_OK,\"latency_ms\":$RES_LAT,\"speed_kbps\":$RES_SPEED,\"http_code\":$RES_CODE}"
 	done
 	out="$out]}"
 	printf '%s\n' "$out"
+}
+
+xbox_read_github_mirror() {
+	local mirror=''
+	mirror=$(uci -q get chord.global.github_mirror 2>/dev/null || true)
+	if [ -z "$mirror" ]; then
+		mirror=$(uci -q get 'chord.@global[0].github_mirror' 2>/dev/null || true)
+	fi
+	printf '%s' "$mirror"
+}
+
+xbox_apply_github_mirror() {
+	local url="$1" mirror
+	mirror=$(xbox_read_github_mirror)
+	[ -n "$mirror" ] || {
+		printf '%s' "$url"
+		return 0
+	}
+	case "$url" in
+		https://github.com/*|https://raw.githubusercontent.com/*) ;;
+		*)
+			printf '%s' "$url"
+			return 0
+			;;
+	esac
+	mirror=$(printf '%s' "$mirror" | sed 's:/*$::')
+	printf '%s' "$mirror" | awk -v u="$url" '{
+		p = index($0, "{url}")
+		if (p > 0)
+			printf "%s%s%s", substr($0, 1, p - 1), u, substr($0, p + 5)
+		else {
+			sub(/\/+$/, "", $0)
+			printf "%s/%s", $0, u
+		}
+	}'
+}
+
+xbox_fetch_text() {
+	local url="$1"
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSL --connect-timeout 5 --max-time 15 "$url" 2>/dev/null || return 1
+	elif command -v wget >/dev/null 2>&1; then
+		wget -q -T 15 -O - "$url" 2>/dev/null || return 1
+	elif command -v uclient-fetch >/dev/null 2>&1; then
+		uclient-fetch -q -T 15 -O - "$url" 2>/dev/null || return 1
+	else
+		return 1
+	fi
+}
+
+xbox_save_imported_candidates() {
+	local norm="$1" group="$2"
+	local tmp="${XBOX_IMPORTED_CANDIDATES}.tmp.$$"
+	mkdir -p "$XBOX_RUNTIME_DIR" 2>/dev/null || true
+	if [ "$group" = "all" ]; then
+		awk -F '\t' 'NF >= 2 && !seen[$1 SUBSEP $2]++' "$norm" > "$tmp"
+	elif [ -r "$XBOX_IMPORTED_CANDIDATES" ]; then
+		{
+			awk -F '\t' -v g="$group" 'NF >= 2 && $1 != g' "$XBOX_IMPORTED_CANDIDATES"
+			cat "$norm"
+		} | awk -F '\t' 'NF >= 2 && !seen[$1 SUBSEP $2]++' > "$tmp"
+	else
+		awk -F '\t' 'NF >= 2 && !seen[$1 SUBSEP $2]++' "$norm" > "$tmp"
+	fi
+	[ -s "$tmp" ] || {
+		rm -f "$tmp"
+		return 0
+	}
+	mv -f "$tmp" "$XBOX_IMPORTED_CANDIDATES"
+	chmod 644 "$XBOX_IMPORTED_CANDIDATES" 2>/dev/null || true
+	return 0
+}
+
+xbox_fetch_online_candidates() {
+	local source="$1" group="$2" raw="$3" norm="$4"
+	local urls='' gh='' content='' chosen='' url
+
+	mkdir -p "$XBOX_RUNTIME_DIR" 2>/dev/null || true
+	case "$source" in
+		jsdelivr)
+			urls="$XBOX_ONLINE_CANDIDATES_JSDELIVR"
+			;;
+		*)
+			gh=$(xbox_apply_github_mirror "$XBOX_ONLINE_CANDIDATES_RAW")
+			urls="$gh $XBOX_ONLINE_CANDIDATES_JSDELIVR"
+			;;
+	esac
+	for url in $urls; do
+		content=$(xbox_fetch_text "$url" 2>/dev/null) || content=''
+		[ -n "$content" ] || continue
+		printf '%s\n' "$content" > "$raw" 2>/dev/null || continue
+		xbox_candidates_from_file "$raw" "$group" > "$norm" 2>/dev/null || true
+		if [ -s "$norm" ]; then
+			case "$source" in
+				jsdelivr) chosen="jsdelivr" ;;
+				*)
+					case "$url" in
+						*jsdelivr*) chosen="jsdelivr" ;;
+						*) chosen="github" ;;
+					esac
+					;;
+			esac
+			printf '%s' "$chosen"
+			return 0
+		fi
+	done
+	return 1
+}
+
+rpc_import_candidates() {
+	local input="$1" group='all' source='builtin'
+	local norm="$XBOX_RUNTIME_DIR/.cand-norm.$$"
+	local raw="$XBOX_RUNTIME_DIR/.cand-raw.$$"
+	local rows='' effective='' chosen='' g ip note
+	local tab
+
+	if [ -n "$input" ]; then
+		json_init
+		json_load "$input" 2>/dev/null || true
+		json_get_var group group 2>/dev/null || true
+		json_get_var source source 2>/dev/null || true
+	fi
+	[ -n "$group" ] || group='all'
+	group=$(printf '%s' "$group" | tr 'A-Z' 'a-z' | tr -d ' \t\r\n')
+	if [ "$group" != "all" ] && ! xbox_is_platform "$group"; then
+		json_init
+		json_add_boolean ok 0
+		json_add_string error "unknown platform group"
+		json_dump
+		return 0
+	fi
+	source=$(printf '%s' "${source:-builtin}" | tr 'A-Z' 'a-z' | tr -d ' \t\r\n')
+	case "$source" in
+		builtin|default|defaults|local)
+			effective='builtin'
+			rows=$(xbox_candidates_from_file "$XBOX_DEFAULT_CANDIDATES" "$group")
+			if [ -z "$rows" ]; then
+				json_init
+				json_add_boolean ok 0
+				json_add_string error "no built-in candidates found"
+				json_dump
+				return 0
+			fi
+			;;
+		online|github|jsdelivr)
+			mkdir -p "$XBOX_RUNTIME_DIR" 2>/dev/null || true
+			chosen=$(xbox_fetch_online_candidates "$source" "$group" "$raw" "$norm" 2>/dev/null) || chosen=''
+			if [ -z "$chosen" ] || [ ! -s "$norm" ]; then
+				rm -f "$raw" "$norm"
+				json_init
+				json_add_boolean ok 0
+				json_add_string error "failed to download online candidates"
+				json_dump
+				return 0
+			fi
+			rows=$(cat "$norm")
+			xbox_save_imported_candidates "$norm" "$group"
+			effective="$chosen"
+			rm -f "$raw" "$norm"
+			;;
+		*)
+			json_init
+			json_add_boolean ok 0
+			json_add_string error "unsupported candidate source"
+			json_dump
+			return 0
+			;;
+	esac
+
+	json_init
+	json_add_boolean ok 1
+	json_add_string group "$group"
+	json_add_string source "$effective"
+	json_add_array items
+	tab=$(printf '\t')
+	while IFS="$tab" read -r g ip note; do
+		[ -n "$ip" ] || continue
+		json_add_object
+		json_add_string group "$g"
+		json_add_string ip "$ip"
+		json_add_string note "$note"
+		json_close_object
+	done <<EOF
+$rows
+EOF
+	json_close_array
+	json_dump
+}
+
+rpc_auto_select() {
+	local input="$1" group='all' targets='' g id enabled ip host
+	local rows='' gname cip note best1_ip='' best1_lat='' best2_ip='' best2_lat=''
+	local p_opt='' b_opt='' changed=0 oknum
+	local tab
+
+	if [ -n "$input" ]; then
+		json_init
+		json_load "$input" 2>/dev/null || true
+		json_get_var group group 2>/dev/null || true
+	fi
+	[ -n "$group" ] || group='all'
+	group=$(printf '%s' "$group" | tr 'A-Z' 'a-z' | tr -d ' \t\r\n')
+
+	xbox_load_config
+	if [ "$group" = "all" ]; then
+		for id in $(xbox_platform_ids); do
+			enabled=$(xbox_platform_enabled "$id")
+			ip=$(xbox_norm_ip "$(xbox_platform_primary "$id")" 2>/dev/null || true)
+			if [ "$enabled" = "1" ] && [ -z "$ip" ]; then
+				targets="${targets:+$targets }$id"
+			fi
+		done
+	elif xbox_is_platform "$group"; then
+		targets="$group"
+	else
+		json_init
+		json_add_boolean ok 0
+		json_add_string error "unknown platform group"
+		json_dump
+		return 0
+	fi
+
+	json_init
+	json_add_boolean ok 1
+	json_add_string group "$group"
+	json_add_array results
+	tab=$(printf '\t')
+	for g in $targets; do
+		host=$(xbox_platform_host "$g")
+		rows=$(xbox_print_candidates "$g")
+		best1_ip=''
+		best1_lat=''
+		best2_ip=''
+		best2_lat=''
+
+		json_add_object
+		json_add_string group "$g"
+		json_add_string name "$(xbox_platform_name "$g")"
+		json_add_string host "$host"
+		json_add_array candidates
+		while IFS="$tab" read -r gname cip note; do
+			[ -n "$cip" ] || continue
+			xbox_measure_target "$cip" "$host"
+			oknum=0
+			[ "$RES_OK" = "true" ] && oknum=1
+			json_add_object
+			json_add_string ip "$cip"
+			json_add_string note "$note"
+			json_add_boolean ok "$oknum"
+			json_add_int latency_ms "$RES_LAT"
+			json_add_int speed_kbps "$RES_SPEED"
+			json_add_int http_code "$RES_CODE"
+			json_close_object
+
+			if [ "$RES_OK" = "true" ]; then
+				if [ -z "$best1_ip" ] || [ "$RES_LAT" -lt "$best1_lat" ]; then
+					best2_ip="$best1_ip"
+					best2_lat="$best1_lat"
+					best1_ip="$cip"
+					best1_lat="$RES_LAT"
+				elif [ -z "$best2_ip" ] || [ "$RES_LAT" -lt "$best2_lat" ]; then
+					best2_ip="$cip"
+					best2_lat="$RES_LAT"
+				fi
+			fi
+		done <<EOF
+$rows
+EOF
+		json_close_array
+
+		set -- $(xbox_platform_option_names "$g")
+		p_opt="$1"
+		b_opt="$2"
+		if [ -n "$best1_ip" ]; then
+			uci -q set "chord_xbox.main.$p_opt=$best1_ip"
+			if [ -n "$best2_ip" ]; then
+				uci -q set "chord_xbox.main.$b_opt=$best2_ip"
+			fi
+			changed=1
+			json_add_boolean selected 1
+			json_add_string primary "$best1_ip"
+			json_add_string backup "$best2_ip"
+		else
+			json_add_boolean selected 0
+			json_add_string primary ''
+			json_add_string backup ''
+		fi
+		json_close_object
+	done
+	json_close_array
+	if [ "$changed" = "1" ]; then
+		uci -q commit chord_xbox 2>/dev/null || true
+	fi
+	json_dump
 }
 
 xbox_filter_logs() {
@@ -347,6 +681,13 @@ case "$1" in
 		"targets": [],
 		"host": "string"
 	},
+	"import_candidates": {
+		"group": "string",
+		"source": "string"
+	},
+	"auto_select": {
+		"group": "string"
+	},
 	"logs": {}
 }
 EOF
@@ -359,6 +700,8 @@ EOF
 			status) rpc_status ;;
 			apply) rpc_apply ;;
 			test_cdn) rpc_test_cdn "$input" ;;
+			import_candidates) rpc_import_candidates "$input" ;;
+			auto_select) rpc_auto_select "$input" ;;
 			logs) rpc_logs ;;
 			*) printf '{}\n' ;;
 		esac

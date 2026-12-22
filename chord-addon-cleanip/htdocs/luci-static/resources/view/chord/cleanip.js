@@ -273,24 +273,14 @@ function safeRpc(promise) {
 	});
 }
 
-function kpiCard(label, value, hint) {
-	var children = [
-		E('div', { 'class': 'chord-kpi-label' }, label),
-		E('div', { 'class': 'chord-kpi-value' }, value == null ? _('N/A') : String(value))
-	];
+function fieldRow(title, control, hint) {
+	var children = [control];
 	if (hint)
-		children.push(E('div', { 'class': 'chord-muted' }, hint));
-	return E('div', { 'class': 'chord-kpi' }, children);
-}
-
-function field(title, control, hint) {
-	var children = [
-		E('label', { 'class': 'chord-field-title' }, title),
-		control
-	];
-	if (hint)
-		children.push(E('label', { 'class': 'chord-hint' }, hint));
-	return E('div', { 'class': 'chord-field' }, children);
+		children.push(E('div', { 'class': 'cbi-value-description' }, hint));
+	return E('div', { 'class': 'cbi-value' }, [
+		E('label', { 'class': 'cbi-value-title' }, title),
+		E('div', { 'class': 'cbi-value-field' }, children)
+	]);
 }
 
 function checkboxField(label, checked, onChange) {
@@ -299,7 +289,7 @@ function checkboxField(label, checked, onChange) {
 	cb.addEventListener('change', function() {
 		onChange(cb.checked);
 	});
-	return E('label', { 'class': 'chord-field-inline' }, [
+	return E('label', { 'style': 'display:inline-flex;align-items:center;gap:6px;cursor:pointer;' }, [
 		cb,
 		E('span', {}, label)
 	]);
@@ -309,7 +299,7 @@ function textInput(type, value, width, onInput, placeholder, minVal, maxVal) {
 	var input = E('input', {
 		'type': type,
 		'class': 'cbi-input-text',
-		'style': 'width:' + width,
+		'style': 'width:100%;max-width:' + width + ';box-sizing:border-box;',
 		'value': value == null ? '' : String(value),
 		'placeholder': placeholder || ''
 	});
@@ -329,7 +319,7 @@ function textInput(type, value, width, onInput, placeholder, minVal, maxVal) {
 function selectInput(options, current, width, onChange) {
 	var sel = E('select', {
 		'class': 'cbi-input-select',
-		'style': 'width:' + width
+		'style': 'width:100%;max-width:' + width + ';box-sizing:border-box;'
 	});
 	options.forEach(function(opt) {
 		var o = E('option', { 'value': String(opt[0]) }, opt[1]);
@@ -362,7 +352,7 @@ function readSettings() {
 		workers: uciString('audit', 'workers', '4'),
 		timeout_sec: uciString('audit', 'timeout_sec', '8'),
 		min_grade: uciString('audit', 'min_grade', 'B'),
-		update_pure_group: toBool(uciString('audit', 'update_pure_group', '1'), true),
+		update_pure_group: toBool(uciString('audit', 'update_pure_group', '0'), false),
 		pure_min_nodes: uciString('audit', 'pure_min_nodes', '5'),
 		skip_providers: uciString('audit', 'skip_providers', ''),
 		probe_streaming: toBool(uciString('audit', 'probe_streaming', '1'), true),
@@ -408,18 +398,17 @@ return view.extend({
 
 		this.status = normalizeStatus(loaded[0]);
 		this.results = normalizeResults(loaded[1]);
+		this.settings = readSettings();
 		this.state = {
-			tab: 'audit',
 			audit: {
 				grade: 'all',
+				type: 'all',
 				q: '',
 				page: 1,
-				pageSize: 25,
-				logOpen: false,
-				log: '',
-				logLoading: false
+				pageSize: 25
 			},
 			agg: {
+				window: 'all',
 				kind: 'hits',
 				q: '',
 				page: 1,
@@ -431,67 +420,46 @@ return view.extend({
 		};
 		this._auditPrevRunning = !!this.status.audit_running;
 		this._aggTimer = null;
+		this.auditTableNode = null;
+		this.aggTableNode = null;
+		this.monitorBarNode = null;
+		this.auditBannerSlot = null;
+		this.settingsDraft = null;
 
-		this.rootNode = E('div', { 'class': 'chord-cleanip' });
-		this.topNode = E('div');
-		this.bodyNode = E('div');
-		this.rootNode.appendChild(this.topNode);
-		this.rootNode.appendChild(this.bodyNode);
+		var auditPane = this.buildAuditPane();
+		var aggPane = this.buildAggPane();
+		var settingsPane = this.buildSettingsPane();
 
-		this.renderTop();
-		this.renderTab();
+		var tabsEl = chordUi.tabs([
+			{ key: 'audit', label: _('Node Purity Audit'), content: auditPane },
+			{ key: 'agg', label: _('Aggregated Analytics'), content: aggPane },
+			{ key: 'settings', label: _('Settings'), content: settingsPane }
+		], 'audit', function(key) {
+			if (key === 'audit') {
+				self.refreshStatus().then(function() {
+					self.updateAuditTable();
+				});
+			} else if (key === 'agg') {
+				self.loadAgg(true);
+			}
+		});
+
+		this.rootNode = E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, _('Clean IP & Analytics')),
+			E('div', { 'class': 'cbi-map-descr' },
+				_('Audit proxy node exit quality and inspect aggregated rule, DNS and dial-error analytics.')),
+			tabsEl
+		]);
+
+		this.updateRunButtons();
+		this.updateMonitorBar();
+		this.updateAuditBanner();
 
 		poll.add(function() {
 			return self.poll();
 		}, 4);
 
 		return this.rootNode;
-	},
-
-	renderTop: function() {
-		var self = this;
-		clearNode(this.topNode);
-
-		var tabsNode = chordUi.tabs([
-			{ id: 'audit', title: _('Node Purity Audit') },
-			{ id: 'agg', title: _('Aggregated Analytics') },
-			{ id: 'settings', title: _('Settings') }
-		], this.state.tab, function(id) {
-			self.switchTab(id);
-		});
-
-		this.topNode.appendChild(E('h2', {}, _('Clean IP & Analytics')));
-		this.topNode.appendChild(E('div', { 'class': 'cbi-map-descr' },
-			_('Audit proxy node exit quality and inspect aggregated rule, DNS and dial-error analytics.')));
-		this.topNode.appendChild(tabsNode);
-	},
-
-	switchTab: function(id) {
-		if (this.state.tab === id)
-			return;
-		this.state.tab = id;
-		this.renderTop();
-		this.renderTab();
-	},
-
-	renderTab: function() {
-		clearNode(this.bodyNode);
-		this.runBtn = null;
-		this.stopBtn = null;
-		this.auditStateNode = null;
-		this.auditTableNode = null;
-		this.auditLogPre = null;
-		this.auditLogBtn = null;
-		this.monitorBarNode = null;
-		this.aggTableNode = null;
-		this.settingsDraft = null;
-
-		if (this.state.tab === 'audit')
-			this.renderAuditTab();
-		else if (this.state.tab === 'agg')
-			this.renderAggTab();
-		else
-			this.renderSettingsTab();
 	},
 
 	poll: function() {
@@ -502,16 +470,13 @@ return view.extend({
 				self.status = st;
 			self.updateRunButtons();
 			self.updateMonitorBar();
-			if (self.state.tab === 'audit' && self.state.audit.logOpen)
-				self.refreshAuditLog(true);
 
 			var isRunning = !!self.status.audit_running;
 			var wasRunning = self._auditPrevRunning;
 			self._auditPrevRunning = isRunning;
 			if (wasRunning && !isRunning) {
 				return self.refreshResults().then(function() {
-					if (self.state.tab === 'audit')
-						self.renderAuditTab();
+					self.updateAuditTable();
 				});
 			}
 		}).catch(function() {});
@@ -538,11 +503,19 @@ return view.extend({
 		});
 	},
 
+	handleRefreshAudit: function() {
+		var self = this;
+		return Promise.all([this.refreshStatus(), this.refreshResults()]).then(function() {
+			self.updateAuditTable();
+			notify('info', _('Refreshed.'));
+		});
+	},
+
 	updateRunButtons: function() {
 		var running = !!(this.status && this.status.audit_running);
 		if (this.runBtn) {
-			this.runBtn.style.display = running ? 'none' : '';
 			this.runBtn.disabled = running;
+			this.runBtn.textContent = running ? _('Audit Running...') : _('Run Audit Now');
 		}
 		if (this.stopBtn) {
 			this.stopBtn.style.display = running ? '' : 'none';
@@ -550,13 +523,12 @@ return view.extend({
 		}
 		if (this.auditStateNode) {
 			clearNode(this.auditStateNode);
-			this.auditStateNode.appendChild(chordUi.badge(
-				running ? _('Running') : _('Idle'),
-				running ? 'blue' : 'gray'
-			));
-			if (running && this.status.audit_pid)
-				this.auditStateNode.appendChild(E('span', { 'class': 'chord-muted' },
-					_('PID') + ' ' + this.status.audit_pid));
+			if (running) {
+				this.auditStateNode.appendChild(chordUi.badge(_('Running'), 'blue'));
+				if (this.status.audit_pid)
+					this.auditStateNode.appendChild(E('span', { 'class': 'chord-muted' },
+						' ' + _('PID') + ' ' + this.status.audit_pid));
+			}
 		}
 	},
 
@@ -570,9 +542,6 @@ return view.extend({
 				throw new Error(res.error || _('Failed to start audit'));
 			notify('info', res.already_running ? _('Audit is already running') : _('Audit started'));
 			return self.refreshStatus();
-		}).then(function() {
-			if (self.state.tab === 'audit')
-				self.renderAuditTab();
 		}).catch(function(e) {
 			notify('error', _('Failed to start audit') + ': ' + errText(e));
 			if (self.runBtn)
@@ -588,64 +557,59 @@ return view.extend({
 				throw new Error(res.error || _('Failed to stop audit'));
 			notify('info', _('Audit stopped'));
 			return self.refreshStatus();
-		}).then(function() {
-			if (self.state.tab === 'audit')
-				self.renderAuditTab();
 		}).catch(function(e) {
 			notify('error', _('Failed to stop audit') + ': ' + errText(e));
 		});
 	},
 
-	refreshAuditLog: function(silent) {
-		var self = this;
-		if (this.state.audit.logLoading)
-			return Promise.resolve();
-		this.state.audit.logLoading = true;
+	loadAuditLogInto: function(pre) {
 		return safeRpc(callAuditLog(200)).then(function(raw) {
 			var res = unwrapResult(raw) || {};
-			self.state.audit.logLoading = false;
 			if (res.ok === false) {
-				if (!silent)
-					notify('error', _('Failed to load audit log') + ': ' + (res.error || _('Unknown error')));
+				pre.textContent = _('Failed to load audit log') + ': ' + (res.error || _('Unknown error'));
 				return;
 			}
-			self.state.audit.log = res.log || '';
-			if (self.auditLogPre) {
-				self.auditLogPre.textContent = self.state.audit.log || _('No log output yet.');
-				self.auditLogPre.scrollTop = self.auditLogPre.scrollHeight;
-			}
+			pre.textContent = res.log || _('No log output yet.');
+			pre.scrollTop = pre.scrollHeight;
 		}).catch(function(e) {
-			self.state.audit.logLoading = false;
-			if (!silent)
-				notify('error', _('Failed to load audit log') + ': ' + errText(e));
+			pre.textContent = _('Failed to load audit log') + ': ' + errText(e);
 		});
 	},
 
-	renderAuditTab: function() {
+	openAuditLogModal: function() {
 		var self = this;
-		var state = this.state.audit;
-		var wrap = this.bodyNode;
-		clearNode(wrap);
+		var pre = E('pre', {
+			'style': 'width:100%;max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font-family:monospace;font-size:90%;margin:0;padding:10px;border:1px solid rgba(128,128,128,0.3);border-radius:6px;'
+		}, _('Loading...'));
+		var refreshBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function() { self.loadAuditLogInto(pre); }
+		}, _('Refresh'));
+		var closeBtn = E('button', {
+			'type': 'button',
+			'class': 'btn',
+			'click': function() { ui.hideModal(); }
+		}, _('Close'));
 
-		// Summary KPI section
-		var summaryChildren = [];
-		if (!this.results.available) {
-			summaryChildren.push(E('div', { 'class': 'chord-muted' },
-				_('No audit results yet. Click "Run Audit" to start.')));
-		} else {
-			summaryChildren.push(this.buildSummaryCards());
-		}
-		wrap.appendChild(E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('Audit Summary')),
-			E('div', {}, summaryChildren)
-		]));
+		ui.showModal(_('Audit Log'), [
+			pre,
+			E('div', { 'class': 'right', 'style': 'margin-top:1em;' }, [refreshBtn, closeBtn])
+		]);
+		this.loadAuditLogInto(pre);
+	},
 
-		// Node results section
+	buildAuditPane: function() {
+		var self = this;
+
+		this.auditBannerSlot = E('div');
+		this.updateAuditBanner();
+
 		this.runBtn = E('button', {
 			'type': 'button',
 			'class': 'btn cbi-button cbi-button-action',
 			'click': function() { return self.handleRunAudit(); }
-		}, _('Run Audit'));
+		}, _('Run Audit Now'));
 
 		this.stopBtn = E('button', {
 			'type': 'button',
@@ -654,6 +618,20 @@ return view.extend({
 		}, _('Stop Audit'));
 
 		this.auditStateNode = E('span', {});
+
+		var refreshBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-neutral',
+			'click': function() { return self.handleRefreshAudit(); }
+		}, _('Refresh'));
+
+		var logBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-neutral',
+			'click': function() { self.openAuditLogModal(); }
+		}, _('View Audit Log'));
+
+		var state = this.state.audit;
 
 		var gradeSel = selectInput([
 			['all', _('All Grades')],
@@ -668,101 +646,77 @@ return view.extend({
 			self.updateAuditTable();
 		});
 
-		var qInput = textInput('search', state.q, chordUi.WIDTH.wide, function(val) {
-			state.q = val;
+		var typeSel = selectInput([
+			['all', _('All Types')],
+			['residential', _('Residential/ISP')],
+			['mobile', _('Mobile')],
+			['datacenter', _('Datacenter/Hosting')],
+			['unknown', _('Unknown')]
+		], state.type, chordUi.WIDTH.small, function(val) {
+			state.type = val;
 			state.page = 1;
 			self.updateAuditTable();
-		}, _('Filter by node, IP, ISP or country'));
-		qInput.setAttribute('class', 'cbi-input-text');
+		});
 
-		var toolbar = E('div', { 'class': 'chord-toolbar' }, [
+		var qInput = E('input', {
+			'type': 'search',
+			'class': 'cbi-input-text',
+			'placeholder': _('Search node, IP, ISP or country'),
+			'style': 'width:100%;max-width:' + chordUi.WIDTH.medium + ';box-sizing:border-box;',
+			'value': state.q || ''
+		});
+		qInput.addEventListener('input', function() {
+			state.q = qInput.value;
+			state.page = 1;
+			self.updateAuditTable();
+		});
+
+		var toolbar = E('div', {
+			'style': 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0;'
+		}, [
 			this.runBtn,
 			this.stopBtn,
 			this.auditStateNode,
-			E('label', {}, [
-				E('span', {}, _('Grade')),
-				gradeSel
+			refreshBtn,
+			logBtn,
+			E('label', { 'style': 'display:inline-flex;align-items:center;gap:5px;' }, [
+				E('span', {}, _('Grade')), gradeSel
 			]),
-			E('label', {}, [
-				E('span', {}, _('Search')),
-				qInput
-			])
+			E('label', { 'style': 'display:inline-flex;align-items:center;gap:5px;' }, [
+				E('span', {}, _('Type')), typeSel
+			]),
+			qInput
 		]);
 
-		this.auditTableNode = E('div');
-		this.auditLogPre = E('pre', {
-			'class': 'chord-log',
-			'style': state.logOpen ? '' : 'display:none;'
-		}, state.log || _('No log output yet.'));
-
-		this.auditLogBtn = E('button', {
-			'type': 'button',
-			'class': 'btn cbi-button cbi-button-neutral',
-			'click': function() {
-				state.logOpen = !state.logOpen;
-				self.auditLogPre.style.display = state.logOpen ? '' : 'none';
-				self.auditLogBtn.textContent = state.logOpen ? _('Hide Audit Log') : _('Show Audit Log');
-				if (state.logOpen)
-					self.refreshAuditLog(false);
-			}
-		}, state.logOpen ? _('Hide Audit Log') : _('Show Audit Log'));
-
-		var drawer = E('div', { 'class': 'chord-drawer' }, [
-			E('div', { 'class': 'chord-drawer-head' }, [this.auditLogBtn]),
-			this.auditLogPre
-		]);
-
-		wrap.appendChild(E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('Node Purity Results')),
-			toolbar,
-			this.auditTableNode,
-			drawer
-		]));
+		this.auditTableNode = E('div', { 'style': 'overflow-x:auto;' });
 
 		this.updateRunButtons();
 		this.updateAuditTable();
-		if (state.logOpen && !state.log)
-			this.refreshAuditLog(true);
+
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', { 'style': 'margin-top:0;' }, _('Node Purity Audit')),
+			this.auditBannerSlot,
+			toolbar,
+			this.auditTableNode
+		]);
 	},
 
-	buildSummaryCards: function() {
-		var summary = this.results.summary || {};
-		var nodes = this.results.nodes || [];
-		var grades = summary.grade_counts || {};
-		var cards = [];
-		var total = summary.total != null ? summary.total : nodes.length;
-		var online = summary.online != null ? summary.online : 0;
-		var offline = summary.offline != null ? summary.offline : Math.max(0, total - online);
-		cards.push(kpiCard(_('Total Nodes'), fmtNumber(total)));
-		cards.push(kpiCard(_('Online'), fmtNumber(online), _('Offline') + ': ' + fmtNumber(offline)));
-		cards.push(kpiCard(_('Pure Nodes'), fmtNumber(summary.pure || 0),
-			_('Min Grade') + ': ' + (summary.min_grade || _('N/A'))));
-		cards.push(kpiCard(_('Grade S'), fmtNumber(grades.S || 0)));
-		cards.push(kpiCard(_('Grade A'), fmtNumber(grades.A || 0)));
-		cards.push(kpiCard(_('Grade B'), fmtNumber(grades.B || 0)));
-		cards.push(kpiCard(_('Grade C'), fmtNumber(grades.C || 0)));
-		cards.push(kpiCard(_('Grade D'), fmtNumber(grades.D || 0)));
-		cards.push(kpiCard(_('Mode'), summary.mode === 'isolated' ? _('Isolated') :
-			(summary.mode === 'controller' ? _('Controller Fallback') : _('None'))));
-		cards.push(kpiCard(_('Last Audit'), fmtTime(this.results.timestamp)));
-
-		var children = [E('div', { 'class': 'chord-kpi-grid' }, cards)];
-
-		var providerCounts = this.results.provider_counts || summary.provider_counts || {};
-		var providerKeys = Object.keys(providerCounts || {});
-		if (providerKeys.length) {
-			var parts = providerKeys.map(function(k) {
-				return k + ': ' + fmtNumber(providerCounts[k]);
-			}).join(_('; '));
-			children.push(E('div', { 'class': 'chord-muted' },
-				_('Provider Counts:') + ' ' + parts));
+	updateAuditBanner: function() {
+		if (!this.auditBannerSlot)
+			return;
+		var enabled = !!(this.settings && this.settings.update_pure_group);
+		if (!enabled) {
+			clearNode(this.auditBannerSlot);
+			return;
 		}
-		if (summary.pure_group_message) {
-			var pureText = summary.pure_group_updated ? _('Pure group updated') : _('Pure group unchanged');
-			children.push(E('div', { 'class': 'chord-muted' },
-				pureText + ': ' + summary.pure_group_message));
-		}
-		return E('div', {}, children);
+		clearNode(this.auditBannerSlot);
+		this.auditBannerSlot.appendChild(E('div', {
+			'style': 'border:1px solid rgba(180,83,9,0.45);border-left:5px solid #b45309;background:rgba(180,83,9,0.12);border-radius:6px;padding:10px 12px;margin:0 0 10px 0;'
+		}, [
+			E('strong', {}, _('High-Risk Operation Enabled')),
+			E('div', { 'style': 'margin-top:3px;' },
+				_('Update Pure Provider Group is a high-risk option. It injects pure nodes only through an independent YAML overlay (30-cleanip-pure.json) and never modifies original subscription profiles.'))
+		]));
 	},
 
 	filteredNodes: function() {
@@ -770,9 +724,15 @@ return view.extend({
 		var state = this.state.audit;
 		var q = trim(state.q).toLowerCase();
 		var grade = state.grade;
+		var type = state.type;
 		return nodes.filter(function(node) {
-			var g = node && node.purity && node.purity.grade ? String(node.purity.grade).toUpperCase() : '';
+			if (!node)
+				return false;
+			var g = node.purity && node.purity.grade ? String(node.purity.grade).toUpperCase() : '';
 			if (grade !== 'all' && g !== grade)
+				return false;
+			var ipType = trim(node.ip_type).toLowerCase() || 'unknown';
+			if (type !== 'all' && ipType !== type)
 				return false;
 			if (!q)
 				return true;
@@ -799,19 +759,38 @@ return view.extend({
 		var pages = Math.max(1, Math.ceil(total / pageSize));
 		if (state.page > pages)
 			state.page = pages;
+		if (state.page < 1)
+			state.page = 1;
 		var start = (state.page - 1) * pageSize;
 		var rows = filtered.slice(start, start + pageSize);
 
+		var tbody;
 		if (!this.results.available) {
-			node.appendChild(E('div', { 'class': 'chord-muted' },
-				_('Run an audit to populate node purity results.')));
-			return;
-		}
-		if (!rows.length) {
-			node.appendChild(E('div', { 'class': 'chord-muted' }, _('No matching nodes.')));
+			tbody = E('tr', {}, E('td', { 'colspan': '8', 'style': 'text-align:center;opacity:0.7;padding:16px;' },
+				_('No audit results yet. Click "Run Audit Now" to start.')));
+		} else if (!rows.length) {
+			tbody = E('tr', {}, E('td', { 'colspan': '8', 'style': 'text-align:center;opacity:0.7;padding:16px;' },
+				_('No matching nodes.')));
 		} else {
-			node.appendChild(this.buildNodeTable(rows));
+			tbody = rows.map(function(node) {
+				return self.buildNodeRow(node);
+			});
 		}
+
+		node.appendChild(E('table', { 'class': 'table cbi-section-table' }, [
+			E('thead', {}, E('tr', {}, [
+				E('th', {}, _('Node')),
+				E('th', {}, _('Provider')),
+				E('th', {}, _('Exit IP & Region')),
+				E('th', {}, _('IP Type')),
+				E('th', {}, _('Grade')),
+				E('th', {}, _('AI / Streaming')),
+				E('th', {}, _('Latency')),
+				E('th', {}, _('Stability'))
+			])),
+			E('tbody', {}, tbody)
+		]));
+
 		node.appendChild(chordUi.pager({
 			page: state.page,
 			pageSize: pageSize,
@@ -829,100 +808,85 @@ return view.extend({
 		}));
 	},
 
-	buildNodeTable: function(rows) {
-		var header = E('tr', {}, [
-			E('th', {}, _('Node')),
-			E('th', {}, _('Grade')),
-			E('th', {}, _('Latency')),
-			E('th', {}, _('Exit IPv4')),
-			E('th', {}, _('Exit IPv6')),
-			E('th', {}, _('Geo / ISP')),
-			E('th', {}, _('IP Type')),
-			E('th', {}, _('AI / Streaming')),
-			E('th', {}, _('Stability'))
+	buildNodeRow: function(node) {
+		var nameCell = E('td', {}, [
+			E('strong', {}, node.name || _('Unknown')),
+			(node.error && !node.online) ? E('div', { 'class': 'chord-muted' }, String(node.error)) : E('span', {})
 		]);
 
-		var bodyRows = rows.map(function(node) {
-			var nameCell = E('td', {}, [
-				E('strong', {}, node.name || _('Unknown')),
-				E('div', { 'class': 'chord-muted' },
-					(node.provider || _('default')) + ' / ' + (node.type || _('unknown')))
-			]);
-			if (!node.online && node.error)
-				nameCell.appendChild(E('div', { 'class': 'chord-muted' }, String(node.error)));
+		var providerCell = E('td', {}, node.provider || _('default'));
 
-			var grade = node.purity && node.purity.grade ? node.purity.grade : 'D';
-			var score = node.purity && node.purity.score != null ? node.purity.score : 0;
-			var gradeCell = E('td', { 'class': 'nowrap' }, [
-				chordUi.badge(grade, gradeTone(grade)),
-				E('span', { 'class': 'chord-muted' }, _('Score') + ' ' + String(score))
-			]);
+		var exitChildren = [];
+		var ipv4 = node.exit_ipv4 || '';
+		var ipv6 = node.exit_ipv6 || '';
+		if (ipv4)
+			exitChildren.push(E('div', { 'style': 'font-family:monospace;' }, ipv4));
+		if (ipv6)
+			exitChildren.push(E('div', { 'style': 'font-family:monospace;font-size:88%;word-break:break-all;' }, ipv6));
+		if (!ipv4 && !ipv6)
+			exitChildren.push(E('div', { 'class': 'chord-muted' }, _('None')));
+		var geo = node.geo || null;
+		if (geo) {
+			var region = [geo.country_code, geo.country].filter(function(x) { return !!trim(x); }).join(' ');
+			if (!region)
+				region = geo.city || _('Unknown');
+			var regionText = region;
+			if (geo.city && region.indexOf(geo.city) < 0)
+				regionText += ', ' + geo.city;
+			exitChildren.push(E('div', {}, regionText));
+			var isp = geo.isp || geo.org || geo.asn || '';
+			if (isp)
+				exitChildren.push(E('div', { 'class': 'chord-muted' }, isp));
+		} else {
+			exitChildren.push(E('div', { 'class': 'chord-muted' }, _('Unknown')));
+		}
+		var exitCell = E('td', {}, exitChildren);
 
-			var latency = node.online && node.latency_ms != null
-				? fmtNumber(node.latency_ms) + ' ' + _('ms')
-				: (node.online ? _('N/A') : _('Offline'));
-			var latencyCell = E('td', { 'class': 'num' }, latency);
+		var typeChips = [
+			chordUi.badge(ipTypeLabel(node.ip_type), ipTypeTone(node.ip_type))
+		];
+		var flags = node.flags || {};
+		if (flags.proxy)
+			typeChips.push(chordUi.badge(_('Proxy Flag'), 'amber'));
+		if (flags.vpn)
+			typeChips.push(chordUi.badge(_('VPN Flag'), 'amber'));
+		if (flags.hosting)
+			typeChips.push(chordUi.badge(_('Hosting'), 'red'));
+		var typeCell = E('td', {}, [
+			E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;' }, typeChips)
+		]);
 
-			var ipv4Cell = E('td', { 'class': 'nowrap' }, node.exit_ipv4 || _('None'));
-			var ipv6Cell = E('td', { 'class': 'nowrap' }, node.exit_ipv6 || _('None'));
+		var grade = node.purity && node.purity.grade ? node.purity.grade : 'D';
+		var score = node.purity && node.purity.score != null ? node.purity.score : 0;
+		var gradeCell = E('td', { 'style': 'white-space:nowrap;' }, [
+			chordUi.badge(grade, gradeTone(grade)),
+			E('span', { 'class': 'chord-muted' }, ' ' + _('Score') + ' ' + String(score))
+		]);
 
-			var geo = node.geo || null;
-			var geoChildren = [];
-			if (geo) {
-				var place = [geo.country_code, geo.country].filter(function(x) { return !!trim(x); }).join(' ');
-				if (!place)
-					place = geo.city || _('Unknown');
-				geoChildren.push(E('div', {}, place));
-				var isp = geo.isp || geo.org || geo.asn || '';
-				if (isp)
-					geoChildren.push(E('div', { 'class': 'chord-muted' }, isp));
-				if (geo.city && place !== geo.city)
-					geoChildren.push(E('div', { 'class': 'chord-muted' }, geo.city));
-			} else {
-				geoChildren.push(E('span', { 'class': 'chord-muted' }, _('Unknown')));
-			}
-			var geoCell = E('td', {}, geoChildren);
+		var probeCell = E('td', {}, this.buildProbeCell(node));
 
-			var typeChildren = [
-				chordUi.badge(ipTypeLabel(node.ip_type), ipTypeTone(node.ip_type))
-			];
-			var flags = node.flags || {};
-			if (flags.proxy)
-				typeChildren.push(chordUi.badge(_('Proxy Flag'), 'amber'));
-			if (flags.vpn)
-				typeChildren.push(chordUi.badge(_('VPN Flag'), 'amber'));
-			if (flags.hosting)
-				typeChildren.push(chordUi.badge(_('Hosting'), 'red'));
-			var typeCell = E('td', {}, [E('div', { 'class': 'chord-chips' }, typeChildren)]);
+		var latency = node.online && node.latency_ms != null
+			? fmtNumber(node.latency_ms) + ' ' + _('ms')
+			: (node.online ? _('N/A') : _('Offline'));
+		var latencyCell = E('td', { 'style': 'white-space:nowrap;' }, latency);
 
-			var probeCell = E('td', {}, this.buildProbeCell(node));
+		var stabilityChildren = [];
+		if (node.ip_changed) {
+			stabilityChildren.push(chordUi.badge(_('IP Changed'), 'amber'));
+			if (node.previous_ip)
+				stabilityChildren.push(E('div', { 'class': 'chord-muted' }, String(node.previous_ip)));
+		} else if (node.online) {
+			stabilityChildren.push(chordUi.badge(_('Stable'), 'green'));
+		} else {
+			stabilityChildren.push(chordUi.badge(_('Offline'), 'red'));
+		}
+		if (node.ip_changes)
+			stabilityChildren.push(E('div', { 'class': 'chord-muted' },
+				_('Changes') + ': ' + fmtNumber(node.ip_changes)));
+		var stabilityCell = E('td', {}, stabilityChildren);
 
-			var stabilityChildren = [];
-			if (node.ip_changed) {
-				stabilityChildren.push(chordUi.badge(_('IP Changed'), 'amber'));
-				if (node.previous_ip)
-					stabilityChildren.push(E('div', { 'class': 'chord-muted' }, String(node.previous_ip)));
-			} else if (node.online) {
-				stabilityChildren.push(chordUi.badge(_('Stable'), 'green'));
-			} else {
-				stabilityChildren.push(chordUi.badge(_('Offline'), 'red'));
-			}
-			if (node.ip_changes)
-				stabilityChildren.push(E('div', { 'class': 'chord-muted' },
-					_('Changes') + ': ' + fmtNumber(node.ip_changes)));
-			var stabilityCell = E('td', {}, stabilityChildren);
-
-			return E('tr', {}, [
-				nameCell, gradeCell, latencyCell, ipv4Cell, ipv6Cell,
-				geoCell, typeCell, probeCell, stabilityCell
-			]);
-		}, this);
-
-		return E('div', { 'class': 'chord-table-wrap' }, [
-			E('table', { 'class': 'chord-table' }, [
-				E('thead', {}, [header]),
-				E('tbody', {}, bodyRows)
-			])
+		return E('tr', {}, [
+			nameCell, providerCell, exitCell, typeCell, gradeCell, probeCell, latencyCell, stabilityCell
 		]);
 	},
 
@@ -935,38 +899,76 @@ return view.extend({
 			Object.keys(node.ai).forEach(function(key) {
 				aiChips.push(chordUi.badge(serviceLabel(key), node.ai[key] ? 'green' : 'gray'));
 			});
-			children.push(E('div', { 'class': 'chord-chips' }, aiChips));
+			children.push(E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;' }, aiChips));
 		}
 		if (node.streaming) {
 			var streamChips = [E('span', { 'class': 'chord-muted' }, _('Streaming'))];
 			Object.keys(node.streaming).forEach(function(key) {
 				streamChips.push(chordUi.badge(serviceLabel(key), node.streaming[key] ? 'green' : 'gray'));
 			});
-			children.push(E('div', { 'class': 'chord-chips' }, streamChips));
+			children.push(E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;' }, streamChips));
 		}
 		return children.length ? E('div', {}, children) : E('span', { 'class': 'chord-muted' }, _('Disabled'));
 	},
 
-	// ------------------------------------------------------------------
-	// Aggregated Analytics tab
-	// ------------------------------------------------------------------
-
-	renderAggTab: function() {
+	buildAggPane: function() {
 		var self = this;
-		var wrap = this.bodyNode;
 		var state = this.state.agg;
-		clearNode(wrap);
 		if (this._aggTimer) {
 			clearTimeout(this._aggTimer);
 			this._aggTimer = null;
 		}
 
-		this.monitorBarNode = E('div');
-		this.updateMonitorBar();
+		var windowSel = selectInput([
+			['all', _('All Time')],
+			['1h', _('Last Hour')],
+			['24h', _('Last 24 Hours')],
+			['7d', _('Last 7 Days')]
+		], state.window, chordUi.WIDTH.small, function(val) {
+			state.window = val;
+			state.page = 1;
+			self.loadAgg(true);
+		});
+
+		var kindSel = selectInput([
+			['hits', _('Proxy Hits')],
+			['dns', _('DNS Queries')],
+			['errs', _('Errors')]
+		], state.kind, chordUi.WIDTH.small, function(val) {
+			state.kind = val;
+			state.page = 1;
+			state.data = null;
+			state.error = null;
+			self.loadAgg(true);
+		});
+
+		var qInput = E('input', {
+			'type': 'search',
+			'class': 'cbi-input-text',
+			'placeholder': _('Filter keys'),
+			'style': 'width:100%;max-width:' + chordUi.WIDTH.medium + ';box-sizing:border-box;',
+			'value': state.q || ''
+		});
+		qInput.addEventListener('input', function() {
+			state.q = qInput.value;
+			state.page = 1;
+			if (self._aggTimer)
+				clearTimeout(self._aggTimer);
+			self._aggTimer = setTimeout(function() {
+				self._aggTimer = null;
+				self.loadAgg(false);
+			}, 250);
+		});
+
+		var refreshBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function() { return self.loadAgg(true); }
+		}, _('Refresh'));
 
 		var flushBtn = E('button', {
 			'type': 'button',
-			'class': 'btn cbi-button cbi-button-action',
+			'class': 'btn cbi-button cbi-button-neutral',
 			'click': function() { return self.handleFlushAgg(); }
 		}, _('Flush Now'));
 
@@ -976,67 +978,33 @@ return view.extend({
 			'click': function() { return self.handleClearAgg(); }
 		}, _('Clear Data'));
 
-		var refreshBtn = E('button', {
-			'type': 'button',
-			'class': 'btn cbi-button cbi-button-neutral',
-			'click': function() { return self.loadAgg(true); }
-		}, _('Refresh'));
-
-		var subItems = [
-			['hits', _('Rule Hits')],
-			['dns', _('DNS Domains')],
-			['errs', _('Dial Errors')]
-		];
-		var subButtons = subItems.map(function(item) {
-			var active = state.kind === item[0];
-			return E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button ' + (active ? 'cbi-button-action' : 'cbi-button-neutral'),
-				'click': function() {
-					if (state.kind === item[0])
-						return;
-					state.kind = item[0];
-					state.page = 1;
-					state.data = null;
-					state.error = null;
-					self.renderAggTab();
-				}
-			}, item[1]);
-		});
-
-		var qInput = textInput('search', state.q, chordUi.WIDTH.wide, function(val) {
-			state.q = val;
-			state.page = 1;
-			if (self._aggTimer)
-				clearTimeout(self._aggTimer);
-			self._aggTimer = setTimeout(function() {
-				self._aggTimer = null;
-				self.loadAgg(false);
-			}, 250);
-		}, _('Filter keys'));
-		qInput.setAttribute('class', 'cbi-input-text');
-
-		var toolbar = E('div', { 'class': 'chord-toolbar' }, [
-			flushBtn,
-			clearBtn,
+		var inlineBar = E('div', {
+			'style': 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0;'
+		}, [
+			E('label', { 'style': 'display:inline-flex;align-items:center;gap:5px;' }, [
+				E('span', {}, _('Time window')), windowSel
+			]),
+			E('label', { 'style': 'display:inline-flex;align-items:center;gap:5px;' }, [
+				E('span', {}, _('View')), kindSel
+			]),
+			qInput,
 			refreshBtn,
-			E('label', {}, [
-				E('span', {}, _('Search')),
-				qInput
-			])
+			flushBtn,
+			clearBtn
 		]);
 
-		this.aggTableNode = E('div');
+		this.monitorBarNode = E('div', { 'style': 'margin-bottom:6px;' });
+		this.aggTableNode = E('div', { 'style': 'overflow-x:auto;' });
 
-		wrap.appendChild(E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('Aggregated Analytics')),
-			this.monitorBarNode,
-			E('div', { 'class': 'chord-subtabs' }, subButtons),
-			toolbar,
-			this.aggTableNode
-		]));
-
+		this.updateMonitorBar();
 		this.loadAgg(true);
+
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', { 'style': 'margin-top:0;' }, _('Aggregated Analytics')),
+			inlineBar,
+			this.monitorBarNode,
+			this.aggTableNode
+		]);
 	},
 
 	updateMonitorBar: function() {
@@ -1046,38 +1014,28 @@ return view.extend({
 		clearNode(node);
 		var st = this.status || normalizeStatus({});
 		var children = [];
-
 		children.push(E('span', {}, [
-			E('strong', {}, _('Monitor:')),
-			E('span', {}, ' '),
+			_('Monitor') + ': ',
 			chordUi.badge(st.monitor_running ? _('Running') : _('Stopped'),
 				st.monitor_running ? 'green' : 'red')
 		]));
 		if (st.monitor_running && st.monitor_pid)
 			children.push(E('span', { 'class': 'chord-muted' }, _('PID') + ' ' + st.monitor_pid));
-		children.push(E('span', {}, [
-			E('strong', {}, _('Persist:')),
-			E('span', {}, ' '),
-			chordUi.badge(st.persist ? _('Enabled') : _('Disabled'),
-				st.persist ? 'blue' : 'gray')
-		]));
-		if (st.persist && st.persist_dir)
-			children.push(E('span', { 'class': 'chord-muted' }, st.persist_dir));
-		children.push(E('span', {}, _('Rule Hits') + ' ' + fmtNumber(st.hits_total) +
-			' (' + _('unique') + ' ' + fmtNumber(st.hits_unique) + ')'));
-		children.push(E('span', {}, _('DNS Queries') + ' ' + fmtNumber(st.dns_total) +
-			' (' + _('unique') + ' ' + fmtNumber(st.dns_unique) + ')'));
-		children.push(E('span', {}, _('Dial Errors') + ' ' + fmtNumber(st.errs_total) +
-			' (' + _('unique') + ' ' + fmtNumber(st.errs_unique) + ')'));
 		children.push(E('span', { 'class': 'chord-muted' },
 			_('Updated') + ': ' + fmtTime(st.summary_timestamp || st.last_event)));
 
-		node.appendChild(E('div', { 'class': 'chord-status-bar' }, children));
+		node.appendChild(E('div', {
+			'class': 'chord-muted',
+			'style': 'display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:90%;'
+		}, children));
 	},
 
 	loadAgg: function(showLoading) {
 		var self = this;
 		var state = this.state.agg;
+		var node = this.aggTableNode;
+		if (!node)
+			return Promise.resolve();
 		state._req = (state._req || 0) + 1;
 		var req = state._req;
 		if (showLoading || !state.data) {
@@ -1098,15 +1056,13 @@ return view.extend({
 			};
 			state.error = null;
 			state.loading = false;
-			if (self.state.tab === 'agg')
-				self.updateAggTable();
+			self.updateAggTable();
 		}).catch(function(e) {
 			if (req !== state._req)
 				return;
 			state.loading = false;
 			state.error = errText(e);
-			if (self.state.tab === 'agg')
-				self.updateAggTable();
+			self.updateAggTable();
 		});
 	},
 
@@ -1118,45 +1074,45 @@ return view.extend({
 		clearNode(node);
 		var state = this.state.agg;
 
+		var tbody;
 		if (state.loading && !state.data) {
-			node.appendChild(E('div', { 'class': 'chord-muted' }, _('Loading...')));
-			return;
-		}
-		if (state.error && !state.data) {
-			node.appendChild(E('div', { 'class': 'chord-muted' },
+			tbody = E('tr', {}, E('td', { 'colspan': '2', 'style': 'text-align:center;opacity:0.7;padding:16px;' },
+				_('Loading...')));
+		} else if (state.error && !state.data) {
+			tbody = E('tr', {}, E('td', { 'colspan': '2', 'style': 'text-align:center;color:#b71c1c;padding:16px;' },
 				_('Failed to load analytics:') + ' ' + state.error));
-			return;
+		} else {
+			var data = state.data || { total: 0, page: state.page, page_size: state.pageSize, items: [] };
+			if (!data.items.length) {
+				tbody = E('tr', {}, E('td', { 'colspan': '2', 'style': 'text-align:center;opacity:0.7;padding:16px;' },
+					_('No records.')));
+			} else {
+				tbody = data.items.map(function(item) {
+					return E('tr', {}, [
+						E('td', { 'style': 'word-break:break-all;' }, String(item.key == null ? '' : item.key)),
+						E('td', { 'style': 'white-space:nowrap;' }, fmtNumber(item.count))
+					]);
+				});
+			}
 		}
-		var data = state.data || { total: 0, page: state.page, page_size: state.pageSize, items: [] };
-		if (state.error)
+
+		node.appendChild(E('table', { 'class': 'table cbi-section-table' }, [
+			E('thead', {}, E('tr', {}, [
+				E('th', {}, _('Key')),
+				E('th', {}, _('Count'))
+			])),
+			E('tbody', {}, tbody)
+		]));
+
+		var dataPager = state.data || { total: 0, page: state.page, page_size: state.pageSize, items: [] };
+		if (state.error && state.data) {
 			node.appendChild(E('div', { 'class': 'chord-muted' },
 				_('Failed to refresh analytics:') + ' ' + state.error));
-
-		if (!data.items.length) {
-			node.appendChild(E('div', { 'class': 'chord-muted' }, _('No records.')));
-		} else {
-			var header = E('tr', {}, [
-				E('th', {}, _('Key')),
-				E('th', { 'class': 'num' }, _('Count'))
-			]);
-			var rows = data.items.map(function(item) {
-				return E('tr', {}, [
-					E('td', {}, String(item.key == null ? '' : item.key)),
-					E('td', { 'class': 'num' }, fmtNumber(item.count))
-				]);
-			});
-			node.appendChild(E('div', { 'class': 'chord-table-wrap' }, [
-				E('table', { 'class': 'chord-table' }, [
-					E('thead', {}, [header]),
-					E('tbody', {}, rows)
-				])
-			]));
 		}
-
 		node.appendChild(chordUi.pager({
-			page: data.page || 1,
-			pageSize: data.page_size || state.pageSize,
-			total: data.total || 0,
+			page: dataPager.page || 1,
+			pageSize: dataPager.page_size || state.pageSize,
+			total: dataPager.total || 0,
 			pageSizes: [25, 50, 100],
 			onPage: function(p) {
 				state.page = p;
@@ -1195,25 +1151,18 @@ return view.extend({
 			notify('info', _('Aggregated data cleared'));
 			self.state.agg.data = null;
 			return self.refreshStatus().then(function() {
-				if (self.state.tab === 'agg')
-					return self.loadAgg(true);
+				return self.loadAgg(true);
 			});
 		}).catch(function(e) {
 			notify('error', _('Failed to clear analytics') + ': ' + errText(e));
 		});
 	},
 
-	// ------------------------------------------------------------------
-	// Settings tab
-	// ------------------------------------------------------------------
-
-	renderSettingsTab: function() {
+	buildSettingsPane: function() {
 		var self = this;
-		var wrap = this.bodyNode;
 		var draft = readSettings();
 		this.settingsDraft = draft;
 
-		// Audit section
 		var auditEnabled = checkboxField(_('Enable Scheduled Audit'), draft.audit_enabled, function(v) {
 			draft.audit_enabled = v;
 		});
@@ -1256,12 +1205,6 @@ return view.extend({
 		], draft.min_grade, chordUi.WIDTH.small, function(v) {
 			draft.min_grade = v;
 		});
-		var updatePure = checkboxField(_('Update Pure Provider Group'), draft.update_pure_group, function(v) {
-			draft.update_pure_group = v;
-		});
-		var pureMinInput = textInput('number', draft.pure_min_nodes, chordUi.WIDTH.tiny, function(v) {
-			draft.pure_min_nodes = v;
-		}, '', 0, 1000);
 		var skipInput = textInput('text', draft.skip_providers, chordUi.WIDTH.wide, function(v) {
 			draft.skip_providers = v;
 		}, _('Comma-separated provider names'));
@@ -1269,28 +1212,46 @@ return view.extend({
 			draft.probe_streaming = v;
 		});
 
-		var auditGrid = E('div', { 'class': 'chord-form-grid' }, [
-			field(_('Schedule'), scheduleSel),
-			field(_('Weekday'), weekdaySel),
-			field(_('Hour'), hourInput),
-			field(_('Minute'), minuteInput),
-			field(_('Workers'), workersInput),
-			field(_('Timeout (seconds)'), timeoutInput),
-			field(_('Minimum Purity Grade'), minGradeSel),
-			field(_('Pure Group Min Nodes'), pureMinInput),
-			field(_('Skip Providers'), skipInput)
+		var auditSection = E('div', { 'class': 'cbi-section' }, [
+			E('h3', { 'style': 'margin-top:0;' }, _('Audit Settings')),
+			fieldRow(_('Enable Scheduled Audit'), auditEnabled,
+				_('Run the node purity audit automatically according to the schedule below.')),
+			fieldRow(_('Schedule'), scheduleSel, _('Daily, weekly or hourly execution.')),
+			fieldRow(_('Weekday'), weekdaySel, _('Used for weekly schedules.')),
+			fieldRow(_('Hour'), hourInput, _('Hour of day (0-23).')),
+			fieldRow(_('Minute'), minuteInput, _('Minute of hour (0-59).')),
+			fieldRow(_('Workers'), workersInput, _('Parallel probe workers (1-32).')),
+			fieldRow(_('Timeout (seconds)'), timeoutInput, _('Per-probe timeout (1-120 seconds).')),
+			fieldRow(_('Minimum Purity Grade'), minGradeSel,
+				_('Minimum grade used when counting pure nodes and building the pure provider.')),
+			fieldRow(_('Skip Providers'), skipInput,
+				_('Comma-separated provider names excluded from the audit.')),
+			fieldRow(_('Probe AI and Streaming Reachability'), probeStreaming,
+				_('Also probe AI and streaming service reachability through each node.'))
 		]);
-		wrap.appendChild(E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('Audit Settings')),
-			E('div', { 'class': 'chord-callout' }, [
-				auditEnabled,
-				updatePure,
-				probeStreaming
-			]),
-			auditGrid
-		]));
 
-		// Monitor section
+		var updatePure = checkboxField(_('Update Pure Provider Group'), draft.update_pure_group, function(v) {
+			draft.update_pure_group = v;
+		});
+		var pureMinInput = textInput('number', draft.pure_min_nodes, chordUi.WIDTH.tiny, function(v) {
+			draft.pure_min_nodes = v;
+		}, '', 0, 1000);
+
+		var highRiskSection = E('div', { 'class': 'cbi-section', 'style': 'margin-top:16px;' }, [
+			E('h3', { 'style': 'margin-top:0;' }, _('High-Risk Operation')),
+			E('div', {
+				'style': 'border:1px solid rgba(180,83,9,0.45);border-left:5px solid #b45309;background:rgba(180,83,9,0.12);border-radius:6px;padding:10px 12px;margin-bottom:10px;'
+			}, [
+				E('strong', {}, _('High-Risk Option')),
+				E('div', { 'style': 'margin-top:3px;' },
+					_('Disabled by default. When enabled, Update Pure Provider Group uses an independent YAML overlay injection (30-cleanip-pure.json) to add the Chord-Pure provider and group. It never modifies original subscription files.'))
+			]),
+			fieldRow(_('Update Pure Provider Group'), updatePure,
+				_('Opt-in high-risk operation. Writes a qualified pure node provider and injects it only via an independent YAML overlay without touching original subscriptions.')),
+			fieldRow(_('Pure Group Min Nodes'), pureMinInput,
+				_('Minimum number of qualifying nodes required before updating the pure provider.'))
+		]);
+
 		var monitorEnabled = checkboxField(_('Enable Analytics Monitor'), draft.monitor_enabled, function(v) {
 			draft.monitor_enabled = v;
 		});
@@ -1318,23 +1279,23 @@ return view.extend({
 			draft.helper_url = v;
 		});
 
-		var monitorGrid = E('div', { 'class': 'chord-form-grid' }, [
-			field(_('Log Level'), logLevelSel),
-			field(_('Flush Interval (seconds)'), flushInput),
-			field(_('Persist Directory'), persistDirInput),
-			field(_('Controller API URL'), apiUrlInput),
-			field(_('Helper API URL'), helperUrlInput)
+		var monitorSection = E('div', { 'class': 'cbi-section', 'style': 'margin-top:16px;' }, [
+			E('h3', { 'style': 'margin-top:0;' }, _('Monitor & Aggregation Settings')),
+			fieldRow(_('Enable Analytics Monitor'), monitorEnabled,
+				_('Run the long-lived aggregator daemon that collects rule, DNS and dial-error statistics.')),
+			fieldRow(_('Log Level'), logLevelSel, _('Monitor log verbosity.')),
+			fieldRow(_('Persist Aggregated Data'), persistCb,
+				_('Store aggregated counters on persistent storage.')),
+			fieldRow(_('Flush Interval (seconds)'), flushInput,
+				_('How often counters are flushed (5-86400 seconds).')),
+			fieldRow(_('Persist Directory'), persistDirInput,
+				_('Directory used when persistence is enabled.')),
+			fieldRow(_('Controller API URL'), apiUrlInput,
+				_('Local Concord controller API base URL.')),
+			fieldRow(_('Helper API URL'), helperUrlInput,
+				_('Local chord-helper API base URL.'))
 		]);
-		wrap.appendChild(E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('Monitor & Aggregation Settings')),
-			E('div', { 'class': 'chord-callout' }, [
-				monitorEnabled,
-				persistCb
-			]),
-			monitorGrid
-		]));
 
-		// Telegram section
 		var tgEnabled = checkboxField(_('Enable Telegram Summary'), draft.tg_enabled, function(v) {
 			draft.tg_enabled = v;
 		});
@@ -1348,16 +1309,14 @@ return view.extend({
 			draft.tg_proxy = v;
 		}, _('Optional proxy URL'));
 
-		var tgGrid = E('div', { 'class': 'chord-form-grid' }, [
-			field(_('Bot Token'), tgTokenInput),
-			field(_('Chat ID'), tgChatInput),
-			field(_('Proxy'), tgProxyInput)
+		var telegramSection = E('div', { 'class': 'cbi-section', 'style': 'margin-top:16px;' }, [
+			E('h3', { 'style': 'margin-top:0;' }, _('Telegram Notification')),
+			fieldRow(_('Enable Telegram Summary'), tgEnabled,
+				_('Send audit summaries to a Telegram chat.')),
+			fieldRow(_('Bot Token'), tgTokenInput, _('Telegram bot API token.')),
+			fieldRow(_('Chat ID'), tgChatInput, _('Target Telegram chat identifier.')),
+			fieldRow(_('Proxy'), tgProxyInput, _('Optional proxy URL for Telegram requests.'))
 		]);
-		wrap.appendChild(E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('Telegram Notification')),
-			E('div', { 'class': 'chord-callout' }, [tgEnabled]),
-			tgGrid
-		]));
 
 		var saveBtn = E('button', {
 			'type': 'button',
@@ -1365,7 +1324,13 @@ return view.extend({
 			'click': function() { return self.saveSettings(); }
 		}, _('Save & Apply'));
 
-		wrap.appendChild(E('div', { 'class': 'chord-form-actions' }, [saveBtn]));
+		return E('div', {}, [
+			auditSection,
+			highRiskSection,
+			monitorSection,
+			telegramSection,
+			E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;' }, [saveBtn])
+		]);
 	},
 
 	saveSettings: function() {
@@ -1429,6 +1394,8 @@ return view.extend({
 			var res = unwrapResult(raw) || {};
 			if (res.ok === false)
 				throw new Error(res.error || _('Failed to apply settings'));
+			self.settings = readSettings();
+			self.updateAuditBanner();
 			notify('info', _('Settings saved and applied'));
 			return self.refreshStatus();
 		}).catch(function(e) {

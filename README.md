@@ -23,7 +23,8 @@
 ## 特性亮点
 
 - **单核架构**：仅运行一个 `concord` 核心即可完成透明代理、规则分流、Fake-IP/Real-IP 与 DNS 层去广告，无需再叠加额外的去广告核心。
-- **双栈透明代理**：同时处理 IPv4 与 IPv6 的 `redir` / `tproxy` 流量，统一出口策略。
+- **双栈透明代理**：TCP 与 UDP 转发模式独立可配（TCP 支持 `disabled` / `redirect` / `tproxy`，UDP 支持 `disabled` / `tproxy`），支持入站接口多选、本机 `cgroupv2` / `user` / `group` 排除与按设备 ACL。
+- **全局 GitHub 镜像站**：统一配置 `chord.global.github_mirror`，自动覆盖 Zashboard 面板下载、Concord 内核更新、`.mrs` 广告规则拉取与游戏 CDN 在线节点导入。
 - **双轴 DNS**：直连 DNS 与代理 DNS 分离配置；在 Real-IP 模式下支持代理组后缀与 `respect-rules` 两种代理 DNS 绑定方式。
 - **置顶覆写**：兼容 PassWall 风格的 `Direct` / `Proxy` / `Block` / `Allow` 覆写，在编译阶段以最高优先级注入，避免被内置规则覆盖。
 - **DNS 可观测性**：内置 DNS Tap（UDP/TCP），保留真实客户端源 IP，提供内存环形日志、实时统计与设备维度视图，调用方通过本地只读 HTTP API 或 LuCI 查看。
@@ -94,10 +95,10 @@ flowchart TB
 | `chord` | 核心整合包 | UCI 配置 `/etc/config/chord`、服务脚本 `/etc/init.d/chord`、nftables 转发与 bypass 规则、`chord-helper` 二进制（YAML 编译器、DNS Tap 与采集 API）、`/tmp/chord` 运行时目录编排、`concord` 生命周期管理 |
 | `chord-tsnet` | Tailnet 用户态接入 | 基于 `tsnet` 的 Tailscale 接入能力，无需内核 `tun` 设备，可与 Chord 代理/分流策略协同工作 |
 | `chord-ui-zashboard` | 预打包前端资源 | 将 Zashboard 静态资源安装到 `/usr/share/chord/ui`，断网或纯内网环境也可直接使用面板；同时支持在 LuCI 中按需更新到 `/etc/chord/ui` |
-| `luci-app-chord` | 管理界面与后端 | LuCI 菜单/视图/ACL（标准英文源 `msgid`、原生标签页、日志分页、彩色规则预览、`concord` 原生内核检测与原子更新）与 `rpcd` 后端 `luci.chord` |
+| `luci-app-chord` | 管理界面与后端 | LuCI 菜单/视图/ACL（标准英文源 `msgid`、原生主题标签页、全局 GitHub 镜像与下载更新、大白话双轴 DNS、内核最终路由 `rules:` 分色预览、自定义 `.mrs` 与手动拉黑/放行管理、单页配置管理、拆分 TCP/UDP 与设备 ACL）与 `rpcd` 后端 `luci.chord` |
 | `luci-i18n-chord-zh-cn` | 简体中文语言包 | 由 `po/zh_Hans/chord.po` 编译生成的 `/usr/lib/lua/luci/i18n/chord.zh-cn.lmo`，与 `luci-app-chord` 配合实现中/英双语自动切换 |
-| `chord-addon-xbox` | 游戏 CDN 加速插件（可选） | 支持 Xbox / MS Store / PlayStation / Nintendo Switch / EA / Battle.net 公共 CDN 加速、全局零进程融合模式（`/etc/chord/overrides.d/`）或按设备隔离模式（`/etc/chord/nft.d/`）、CDN 测速与命中日志（含简体中文语言包 `luci-i18n-chord-xbox-zh-cn`） |
-| `chord-addon-cleanip` | 纯净 IP 体检与聚合统计插件（可选） | 基于静态 musl Rust 二进制 `chord-cleanip`：隔离 `concord` 实例并发检测节点出口 IPv4/IPv6、GeoIP/ASN、IP 类型、S/A/B/C/D 纯净度分级、AI/流媒体解锁、纯净组更新，以及 tmpfs 优先的规则命中/DNS/拨号错误聚合统计与可选外置持久化（含简体中文语言包 `luci-i18n-chord-cleanip-zh-cn`） |
+| `chord-addon-xbox` | 游戏 CDN 加速插件（可选） | 支持 Xbox / MS Store / PlayStation / Nintendo Switch / EA / Battle.net 公共 CDN 加速、全局零进程融合模式（`/etc/chord/overrides.d/`）或按设备隔离模式（`/etc/chord/nft.d/`）、内置默认候选池与在线节点导入、毫秒级测速与“留空自动优选最快”（含简体中文语言包 `luci-i18n-chord-xbox-zh-cn`） |
+| `chord-addon-cleanip` | 纯净 IP 体检与聚合统计插件（可选） | 基于静态 musl Rust 二进制 `chord-cleanip`：隔离 `concord` 实例并发检测节点出口 IPv4/IPv6、GeoIP/ASN、IP 类型、S/A/B/C/D 纯净度分级、AI/流媒体解锁、原生表格结果与聚合分析；高危“更新纯净 Provider 组”默认关闭且仅通过独立 YAML 覆写注入，绝不修改原始订阅（含简体中文语言包 `luci-i18n-chord-cleanip-zh-cn`） |
 
 主要持久化路径：
 
@@ -223,7 +224,7 @@ LuCI 中的“快速覆写”会在校验 `concord -t -c` 通过后原子替换�
 
 广告拦截不依赖额外的去广告内核或独立进程，而是复用 `concord` 的 DNS 规则能力：
 
-- 以 `.mrs` 规则集承载广告域名预设（默认启用 `anti_ad` 预设，可在 UCI 的 `adblock` 节调整）。
+- 以 `.mrs` 规则集承载广告域名预设（默认启用 `anti_ad` 预设），并支持 `adblock.custom_mrs` 添加自定义 HTTPS `.mrs` URL（走全局 GitHub 镜像站下载）或路由器本地 `.mrs` 路径。
 - 编译时把启用的规则集合并进 `fake-ip-filter` 的 `RULE-SET,<adblock>,real-ip` 分支，使命中域名进入 `nameserver-policy` 的 `rcode` 拦截响应。
 - 支持 `nxdomain` 等拦截动作、按需更新与可配置更新间隔；规则更新仅在显式触发或到达间隔时写入持久化目录。
 - 拦截在 DNS 层完成，不增加数据面转发开销，也不额外占用常驻内存。

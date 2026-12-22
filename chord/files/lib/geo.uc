@@ -190,6 +190,147 @@ function resolve_preset(preset) {
 	return preset;
 }
 
+function apply_github_mirror(url, mirror) {
+	let m = as_trim(mirror);
+	if (m == "")
+		return url;
+	while (length(m) > 0 && substr(m, length(m) - 1, 1) == "/")
+		m = substr(m, 0, length(m) - 1);
+	if (m == "")
+		return url;
+	let prefixes = ["https://github.com/", "https://raw.githubusercontent.com/"];
+	for (let i = 0; i < length(prefixes); i++) {
+		let p = prefixes[i];
+		if (substr(url, 0, length(p)) == p)
+			return m + "/" + url;
+	}
+	return url;
+}
+
+// Deterministic slug shared with chord-helper's config::safe_slug.
+function safe_slug(input) {
+	let s = as_trim(input);
+	let out = "";
+	for (let i = 0; i < length(s); i++) {
+		let c = substr(s, i, 1);
+		let code = ord(c);
+		if (code >= 65 && code <= 90)
+			c = chr(code + 32);
+		let is_alpha = (c >= "a" && c <= "z");
+		let is_digit = (c >= "0" && c <= "9");
+		if (is_alpha || is_digit) {
+			out += c;
+			if (length(out) >= 64)
+				break;
+		} else if (length(out) > 0 && substr(out, length(out) - 1, 1) != "_") {
+			out += "_";
+			if (length(out) >= 64)
+				break;
+		}
+	}
+	while (length(out) > 0 && substr(out, length(out) - 1, 1) == "_")
+		out = substr(out, 0, length(out) - 1);
+	if (out == "")
+		return "custom";
+	return out;
+}
+
+function strip_mrs_suffix(s) {
+	let str = "" + s;
+	if (length(str) >= 4) {
+		let tail = substr(str, length(str) - 4, 4);
+		let low = "";
+		for (let i = 0; i < 4; i++) {
+			let c = substr(tail, i, 1);
+			let code = ord(c);
+			if (code >= 65 && code <= 90)
+				c = chr(code + 32);
+			low += c;
+		}
+		if (low == ".mrs")
+			return substr(str, 0, length(str) - 4);
+	}
+	return str;
+}
+
+function custom_url_basename(url) {
+	let s = "" + url;
+	let hash = index(s, "#");
+	if (hash >= 0)
+		s = substr(s, 0, hash);
+	let query = index(s, "?");
+	if (query >= 0)
+		s = substr(s, 0, query);
+	let slash = rindex(s, "/");
+	let seg = slash >= 0 ? substr(s, slash + 1, length(s)) : s;
+	let stem = strip_mrs_suffix(seg);
+	if (stem == "")
+		return "custom";
+	return stem;
+}
+
+function parse_custom_mrs(entry) {
+	let raw = as_trim(entry);
+	if (raw == "")
+		return null;
+	if (substr(raw, 0, 1) == "/")
+		return { local: true, path: raw, name: "", url: "" };
+	if (substr(raw, 0, 7) != "http://" && substr(raw, 0, 8) != "https://") {
+		let bar = index(raw, "|");
+		if (bar > 0) {
+			let name = as_trim(substr(raw, 0, bar));
+			let rest = as_trim(substr(raw, bar + 1, length(raw)));
+			if (name != "" && (substr(rest, 0, 7) == "http://" || substr(rest, 0, 8) == "https://"))
+				return { local: false, path: "", name: name, url: rest };
+		}
+	}
+	let seg = substr(raw, 0, 8) == "https://" ? "https://" : (substr(raw, 0, 7) == "http://" ? "http://" : "");
+	if (seg == "")
+		return null;
+	return { local: false, path: "", name: "", url: raw };
+}
+
+function custom_mrs_dest(settings, parsed) {
+	let base = parsed.name != "" ? parsed.name : custom_url_basename(parsed.url);
+	let slug = safe_slug(base);
+	return settings.geodata_dir + "/custom_" + slug + ".mrs";
+}
+
+function update_custom_mrs(settings) {
+	let cursor = uci.cursor();
+	if (cursor)
+		cursor.load("chord");
+	let entries = cursor ? cursor.get("chord", "adblock", "custom_mrs") : null;
+	if (entries == null)
+		return true;
+	if (type(entries) != "array")
+		entries = [entries];
+
+	let ok = true;
+	for (let i = 0; i < length(entries); i++) {
+		let parsed = parse_custom_mrs(entries[i]);
+		if (parsed == null) {
+			log_warn("skipping invalid custom_mrs entry: " + as_trim(entries[i]));
+			ok = false;
+			continue;
+		}
+		if (parsed.local)
+			continue;
+		if (!valid_url(parsed.url)) {
+			log_warn("refusing invalid custom_mrs URL: " + parsed.url);
+			ok = false;
+			continue;
+		}
+		let dest = custom_mrs_dest(settings, parsed);
+		let url = apply_github_mirror(parsed.url, settings.github_mirror);
+		if (!download_atomic(url, dest))
+			ok = false;
+	}
+	if (!ok)
+		log_warn("one or more custom_mrs rules failed to update");
+	return ok;
+}
+
 function update_adblock(settings) {
 	let cursor = uci.cursor();
 	if (cursor)
@@ -216,11 +357,13 @@ function update_adblock(settings) {
 			ok = false;
 			continue;
 		}
-		let url = ADBLOCK_BASE + remote + ".mrs";
+		let url = apply_github_mirror(ADBLOCK_BASE + remote + ".mrs", settings.github_mirror);
 		let dest = settings.geodata_dir + "/" + preset + ".mrs";
 		if (!download_atomic(url, dest))
 			ok = false;
 	}
+	if (!update_custom_mrs(settings))
+		ok = false;
 	if (!ok)
 		log_warn("one or more adblock presets failed to update");
 	return ok;
@@ -228,9 +371,9 @@ function update_adblock(settings) {
 
 function update_geodata(settings) {
 	let ok = true;
-	if (!download_atomic(GEOSITE_URL, settings.geodata_dir + "/GeoSite.dat"))
+	if (!download_atomic(apply_github_mirror(GEOSITE_URL, settings.github_mirror), settings.geodata_dir + "/GeoSite.dat"))
 		ok = false;
-	if (!download_atomic(GEOIP_URL, settings.geodata_dir + "/geoip.metadb"))
+	if (!download_atomic(apply_github_mirror(GEOIP_URL, settings.github_mirror), settings.geodata_dir + "/geoip.metadb"))
 		ok = false;
 	return ok;
 }
@@ -287,7 +430,7 @@ function update_ui(settings) {
 		return false;
 	}
 	let zip_path = run_dir + "/ui.dist.zip.tmp";
-	if (!download_file(UI_ZIP_URL, zip_path)) {
+	if (!download_file(apply_github_mirror(UI_ZIP_URL, settings.github_mirror), zip_path)) {
 		log_warn("failed to download UI archive");
 		return false;
 	}
@@ -350,6 +493,7 @@ function read_settings() {
 	let global = (cursor ? cursor.get_all("chord", "global") : null) ?? {};
 	let run_dir = as_trim(global.run_dir);
 	let home_dir = as_trim(global.home_dir);
+	let github_mirror = as_trim(global.github_mirror);
 	if (run_dir == "")
 		run_dir = "/tmp/chord/run";
 	if (home_dir == "")
@@ -357,7 +501,8 @@ function read_settings() {
 	return {
 		run_dir: run_dir,
 		home_dir: home_dir,
-		geodata_dir: GEODATA_DIR
+		geodata_dir: GEODATA_DIR,
+		github_mirror: github_mirror
 	};
 }
 

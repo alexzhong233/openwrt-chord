@@ -354,3 +354,156 @@ msgstr "成功"
 
 msgid "total"
 msgstr "条"
+
+msgid "Advanced Host Override Options"
+msgstr "高级主机覆写选项"
+
+msgid "Assigned IP to "
+msgstr "已分配 IP 至 "
+
+msgid "Auto-Fastest"
+msgstr "自动选最快"
+
+msgid "Auto-Select Fastest for Enabled"
+msgstr "为已启用平台自动选择最快 IP"
+
+msgid "Auto-select failed"
+msgstr "自动选择失败"
+
+msgid "Auto-select failed: "
+msgstr "自动选择失败："
+
+msgid "Auto-selected fastest CDN IPs and applied configuration."
+msgstr "已自动选择最快 CDN IP 并应用配置。"
+
+msgid "Backup IP"
+msgstr "备用 IP"
+
+msgid "CDN Speed Test & IPs"
+msgstr "CDN 测速与 IP"
+
+msgid "CN CNAME Redirect"
+msgstr "CN CNAME 重定向"
+
+msgid "Candidate IP List"
+msgstr "候选 IP 列表"
+
+msgid "Client IP / MAC List"
+msgstr "客户端 IP / MAC 列表"
+
+msgid "Client-Scoped"
+msgstr "客户端隔离"
+
+msgid "Client-Scoped mode starts a dedicated dnsmasq instance and redirects only the listed clients to it."
+msgstr "客户端隔离模式会启动独立的 dnsmasq 实例，仅将列表中的客户端重定向到该实例。"
+
+msgid "Custom Hosts"
+msgstr "自定义主机"
+
+msgid "Dedicated dnsmasq Port"
+msgstr "专用 dnsmasq 端口"
+
+msgid "Each card shows whether a platform rule is active, its primary and backup CDN IPs, and a quick enable toggle."
+msgstr "每张卡片显示该平台规则是否生效、主用与备用 CDN IP，并提供快捷启用开关。"
+
+msgid "Failed to import candidates"
+msgstr "导入候选失败"
+
+msgid "Failed to import candidates: "
+msgstr "导入候选失败："
+
+msgid "Global Integrated"
+msgstr "全局集成"
+
+msgid "Global Integrated mode writes Chord host overrides and direct rules for all devices without an extra daemon."
+msgstr "全局集成模式会为所有设备写入 Chord 主机覆写与直连规则，无需额外守护进程。"
+
+msgid "IPv6 Filtering"
+msgstr "IPv6 过滤"
+
+msgid "Import Online Candidates"
+msgstr "导入在线候选"
+
+msgid "Imported online candidates."
+msgstr "已导入在线候选。"
+
+msgid "Latency (ms)"
+msgstr "延迟（毫秒）"
+
+msgid "Leave empty when enabled to auto-select fastest CDN"
+msgstr "启用时留空将自动选择最快的 CDN"
+
+msgid "Load Default Candidates"
+msgstr "加载默认候选"
+
+msgid "Loaded built-in candidates."
+msgstr "已加载内置候选。"
+
+msgid "Manual"
+msgstr "手动"
+
+msgid "Master Enable"
+msgstr "总开关"
+
+msgid "Measure latency and download speed for public CDN candidate IPs, then assign the fastest address as primary or backup."
+msgstr "测量公共 CDN 候选 IP 的延迟与下载速度，并将最快地址设为主 IP 或备用 IP。"
+
+msgid "Mode"
+msgstr "模式"
+
+msgid "No candidates were imported for this platform."
+msgstr "未为此平台导入任何候选。"
+
+msgid "No enabled platform has an empty IP to auto-select."
+msgstr "没有已启用且 IP 为空的平台可供自动选择。"
+
+msgid "Note"
+msgstr "备注"
+
+msgid "One IPv4 address or MAC address per line. Used only in Client-Scoped mode."
+msgstr "每行一个 IPv4 地址或 MAC 地址。仅在客户端隔离模式下使用。"
+
+msgid "One candidate IPv4 address per line. Import built-in defaults or fetch the online list."
+msgstr "每行一个候选 IPv4 地址。可导入内置默认值或获取在线列表。"
+
+msgid "Platform"
+msgstr "平台"
+
+msgid "Platform Rule Status"
+msgstr "平台规则状态"
+
+msgid "Primary IP"
+msgstr "主 IP"
+
+msgid "Run Speed Test"
+msgstr "开始测速"
+
+msgid "Save & Apply to activate."
+msgstr "保存并应用以生效。"
+
+msgid "Select the game CDN platform to test or configure."
+msgstr "选择要测试或配置的游戏 CDN 平台。"
+
+msgid "Selected fastest IPs: "
+msgstr "已选择最快 IP："
+
+msgid "Set Backup"
+msgstr "设为备用"
+
+msgid "Set Primary"
+msgstr "设为主 IP"
+
+msgid "Speed"
+msgstr "速度"
+
+msgid "Status & Mode"
+msgstr "状态与模式"
+
+msgid "Turn the Game CDN Accelerator addon on or off."
+msgstr "开启或关闭游戏 CDN 加速插件。"
+
+msgid "When enabled, Xbox .com hostnames with a .cn counterpart resolve through the .cn CNAME."
+msgstr "启用后，存在 .cn 对应域名的 Xbox .com 主机名将通过该 .cn CNAME 解析。"
+
+msgid "kbps"
+msgstr "kbps"

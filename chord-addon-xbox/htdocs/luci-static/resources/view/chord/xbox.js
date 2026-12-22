@@ -22,7 +22,21 @@ var callTestCdn = rpc.declare({
 	object: 'luci.chord.xbox',
 	method: 'test_cdn',
 	params: ['targets', 'host'],
-	timeout: 60
+	timeout: 120
+});
+
+var callImportCandidates = rpc.declare({
+	object: 'luci.chord.xbox',
+	method: 'import_candidates',
+	params: ['group', 'source'],
+	timeout: 30
+});
+
+var callAutoSelect = rpc.declare({
+	object: 'luci.chord.xbox',
+	method: 'auto_select',
+	params: ['group'],
+	timeout: 180
 });
 
 var callLogs = rpc.declare({
@@ -35,9 +49,10 @@ var PLATFORM_GROUPS = [
 	{
 		id: 'xbox_main',
 		title: _('Xbox Main'),
+		enableKey: 'enable_main',
 		slots: [
-			{ key: 'main_ip', label: _('Main IP'), host: 'assets2.xboxlive.cn' },
-			{ key: 'main2_ip', label: _('Main Secondary IP'), host: 'xvcf1.xboxlive.com' }
+			{ key: 'main_ip', label: _('Primary IP'), host: 'assets2.xboxlive.cn' },
+			{ key: 'main2_ip', label: _('Backup IP'), host: 'xvcf1.xboxlive.com' }
 		],
 		domains: [
 			'assets1.xboxlive.com',
@@ -56,9 +71,10 @@ var PLATFORM_GROUPS = [
 	{
 		id: 'xbox_legacy',
 		title: _('Xbox Legacy'),
+		enableKey: 'enable_legacy',
 		slots: [
-			{ key: 'legacy_ip', label: _('Legacy IP'), host: 'dlassets2.xboxlive.cn' },
-			{ key: 'legacy2_ip', label: _('Legacy Secondary IP'), host: 'dlassets-ssl.xboxlive.com' }
+			{ key: 'legacy_ip', label: _('Primary IP'), host: 'dlassets2.xboxlive.cn' },
+			{ key: 'legacy2_ip', label: _('Backup IP'), host: 'dlassets-ssl.xboxlive.com' }
 		],
 		domains: [
 			'dlassets.xboxlive.com',
@@ -72,8 +88,10 @@ var PLATFORM_GROUPS = [
 	{
 		id: 'ms_store',
 		title: _('Xbox App & Microsoft Store'),
+		enableKey: 'enable_ms_store',
 		slots: [
-			{ key: 'app_ip', label: _('App / Store IP'), host: 'tlu.dl.delivery.mp.microsoft.com' }
+			{ key: 'app_ip', label: _('Primary IP'), host: 'tlu.dl.delivery.mp.microsoft.com' },
+			{ key: 'app2_ip', label: _('Backup IP'), host: 'tlu.dl.delivery.mp.microsoft.com' }
 		],
 		domains: [
 			'dl.delivery.mp.microsoft.com',
@@ -84,8 +102,10 @@ var PLATFORM_GROUPS = [
 	{
 		id: 'playstation',
 		title: _('PlayStation'),
+		enableKey: 'enable_ps',
 		slots: [
-			{ key: 'ps_ip', label: _('PlayStation IP'), host: 'gst.prod.dl.playstation.net' }
+			{ key: 'ps_ip', label: _('Primary IP'), host: 'gst.prod.dl.playstation.net' },
+			{ key: 'ps2_ip', label: _('Backup IP'), host: 'gst.prod.dl.playstation.net' }
 		],
 		domains: [
 			'gst.prod.dl.playstation.net',
@@ -97,8 +117,10 @@ var PLATFORM_GROUPS = [
 	{
 		id: 'nintendo',
 		title: _('Nintendo Switch'),
+		enableKey: 'enable_ns',
 		slots: [
-			{ key: 'ns_ip', label: _('Nintendo Switch IP'), host: 'atum.hac.lp1.d4c.nintendo.net' }
+			{ key: 'ns_ip', label: _('Primary IP'), host: 'atum.hac.lp1.d4c.nintendo.net' },
+			{ key: 'ns2_ip', label: _('Backup IP'), host: 'atum.hac.lp1.d4c.nintendo.net' }
 		],
 		domains: [
 			'atum.hac.lp1.d4c.nintendo.net',
@@ -109,8 +131,10 @@ var PLATFORM_GROUPS = [
 	{
 		id: 'ea',
 		title: _('EA'),
+		enableKey: 'enable_ea',
 		slots: [
-			{ key: 'ea_ip', label: _('EA IP'), host: 'origin-a.akamaihd.net' }
+			{ key: 'ea_ip', label: _('Primary IP'), host: 'origin-a.akamaihd.net' },
+			{ key: 'ea2_ip', label: _('Backup IP'), host: 'origin-a.akamaihd.net' }
 		],
 		domains: [
 			'origin-a.akamaihd.net'
@@ -119,8 +143,10 @@ var PLATFORM_GROUPS = [
 	{
 		id: 'battlenet',
 		title: _('Battle.net'),
+		enableKey: 'enable_battle',
 		slots: [
-			{ key: 'battle_ip', label: _('Battle.net IP'), host: 'downloader.battle.net' }
+			{ key: 'battle_ip', label: _('Primary IP'), host: 'downloader.battle.net' },
+			{ key: 'battle2_ip', label: _('Backup IP'), host: 'downloader.battle.net' }
 		],
 		domains: [
 			'blzddist1-a.akamaihd.net',
@@ -238,10 +264,6 @@ function notify(type, message) {
 	ui.addNotification(null, E('p', {}, message), type);
 }
 
-function inputStyle(maxWidth) {
-	return 'max-width:' + maxWidth + ';width:100%;box-sizing:border-box;';
-}
-
 function buildTextInput(value, onInput, style, placeholder) {
 	var input = E('input', {
 		'type': 'text',
@@ -278,19 +300,22 @@ function buildCheckbox(checked, onChange, label) {
 	input.addEventListener('change', function() {
 		onChange(input.checked);
 	});
+	var children = [input];
+	if (label)
+		children.push(E('span', {}, label));
 	return E('label', {
 		'style': 'display:inline-flex;align-items:center;gap:6px;cursor:pointer;'
-	}, [input, E('span', {}, label)]);
+	}, children);
 }
 
-function fieldBlock(label, control, hint) {
-	var children = [
-		E('div', { 'style': 'font-weight:600;margin-bottom:3px;' }, label),
-		control
-	];
+function fieldRow(title, control, hint) {
+	var fieldChildren = [control];
 	if (hint)
-		children.push(E('div', { 'class': 'cbi-value-description', 'style': 'margin-top:3px;' }, hint));
-	return E('div', { 'style': 'margin:8px 0;' }, children);
+		fieldChildren.push(E('div', { 'class': 'cbi-value-description' }, hint));
+	return E('div', { 'class': 'cbi-value' }, [
+		E('label', { 'class': 'cbi-value-title' }, title),
+		E('div', { 'class': 'cbi-value-field' }, fieldChildren)
+	]);
 }
 
 function pickFastest(results) {
@@ -319,14 +344,30 @@ function formatTime(ts) {
 	}
 }
 
+function platformById(id) {
+	for (var i = 0; i < PLATFORM_GROUPS.length; i++) {
+		if (PLATFORM_GROUPS[i].id === id)
+			return PLATFORM_GROUPS[i];
+	}
+	return null;
+}
+
 return view.extend({
 	data: null,
 	status: null,
-	statusNode: null,
 	applying: false,
 	applyBtn: null,
+	cardsNode: null,
 	platformInputs: null,
-	testState: null,
+	modeSelect: null,
+	portRow: null,
+	clientField: null,
+	selectedPlatform: 'xbox_main',
+	speedDetailNode: null,
+	speedSlotInputs: null,
+	speedResultsNode: null,
+	speedButtons: [],
+	testStates: null,
 	logs: null,
 	logsLoaded: false,
 	logsLoading: false,
@@ -359,15 +400,18 @@ return view.extend({
 		cfg.dns_port = (/^[0-9]+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535) ? port : '15353';
 		cfg.filter_aaaa = toBool(uci.get('chord_xbox', 'main', 'filter_aaaa'), false);
 		cfg.cn_cname_redirect = toBool(uci.get('chord_xbox', 'main', 'cn_cname_redirect'), true);
-
-		PLATFORM_GROUPS.forEach(function(group) {
-			group.slots.forEach(function(slot) {
-				cfg[slot.key] = trim(uci.get('chord_xbox', 'main', slot.key));
-			});
-		});
-
 		cfg.clients_text = listToText(uci.get('chord_xbox', 'main', 'clients'));
 		cfg.custom_hosts_text = listToText(uci.get('chord_xbox', 'main', 'custom_hosts'));
+
+		PLATFORM_GROUPS.forEach(function(group) {
+			var hasIp = false;
+			group.slots.forEach(function(slot) {
+				cfg[slot.key] = trim(uci.get('chord_xbox', 'main', slot.key));
+				if (isIpv4(cfg[slot.key]))
+					hasIp = true;
+			});
+			cfg[group.enableKey] = toBool(uci.get('chord_xbox', 'main', group.enableKey), false) || hasIp;
+		});
 		return cfg;
 	},
 
@@ -388,28 +432,20 @@ return view.extend({
 		this.logsCountNode = null;
 		this.logsRefreshBtn = null;
 		this.platformInputs = {};
-		this.testState = null;
-		this.ensureTestState();
-
-		this.statusNode = E('div', { 'class': 'chord-stat-strip' });
-		this.renderStatus();
+		this.testStates = {};
+		this.selectedPlatform = PLATFORM_GROUPS[0].id;
+		this.ensureTestStates();
 
 		var self = this;
-		var toolbar = this.buildToolbar();
 		var tabs = chordUi.tabs([
 			{
-				key: 'platforms',
-				label: _('Platform CDN & IPs'),
-				content: function() { return self.buildPlatformsPane(); }
-			},
-			{
-				key: 'mode',
-				label: _('Mode & Device Scope'),
-				content: function() { return self.buildModePane(); }
+				key: 'status',
+				label: _('Status & Mode'),
+				content: function() { return self.buildStatusModePane(); }
 			},
 			{
 				key: 'speed',
-				label: _('CDN Speed Test'),
+				label: _('CDN Speed Test & IPs'),
 				content: function() { return self.buildSpeedPane(); }
 			},
 			{
@@ -417,199 +453,32 @@ return view.extend({
 				label: _('CDN Hit Logs'),
 				content: function() { return self.buildLogsPane(); }
 			}
-		], 'platforms', function(key) {
+		], 'status', function(key) {
 			if (key === 'logs' && !self.logsLoaded)
 				self.loadLogs(false);
 			if (key === 'speed')
-				self.syncAllTestCandidates();
+				self.populateSpeedDetail();
 		});
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Game CDN Accelerator')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Accelerate Xbox, Microsoft Store, PlayStation, Nintendo Switch, EA and Battle.net game CDN downloads by steering catalog hostnames to low-latency IP addresses.')),
-			toolbar,
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', { 'style': 'margin-top:0;' }, _('Addon Status')),
-				this.statusNode
-			]),
 			E('div', { 'class': 'cbi-section' }, [tabs])
 		]);
 	},
 
-	buildToolbar: function() {
+	ensureTestStates: function() {
 		var self = this;
-		this.applyBtn = E('button', {
-			'type': 'button',
-			'class': 'btn cbi-button cbi-button-apply',
-			'click': function() { return self.handleApply(); }
-		}, _('Save & Apply'));
-		var refreshBtn = E('button', {
-			'type': 'button',
-			'class': 'btn cbi-button cbi-button-action',
-			'click': function() { return self.refreshStatus(true); }
-		}, _('Refresh Status'));
-		return E('div', {
-			'style': 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 12px 0;'
-		}, [this.applyBtn, refreshBtn]);
-	},
-
-	renderStatus: function() {
-		if (!this.statusNode)
-			return;
-		var st = this.status || {};
-		var enabled = !!st.enabled;
-		var clientMode = st.mode === 'client';
-		var nodes = [
-			chordUi.badge(enabled ? _('Enabled') : _('Disabled'), enabled ? 'ok' : 'neutral'),
-			chordUi.badge(clientMode ? _('Client-scoped') : _('Global'), clientMode ? 'direct' : 'addon'),
-			chordUi.badge(st.running ? _('Running') : _('Stopped'), st.running ? 'ok' : 'warning'),
-			E('span', { 'style': 'font-size:90%;' }, _('Active hosts') + ': ' + (st.active_hosts_count != null ? st.active_hosts_count : 0)),
-			E('span', { 'style': 'font-size:90%;' }, _('Active clients') + ': ' + (st.active_clients != null ? st.active_clients : 0)),
-			chordUi.badge(_('nftables') + ' ' + (st.nft_active ? _('Active') : _('Inactive')), st.nft_active ? 'ok' : 'neutral'),
-			chordUi.badge(_('Overrides') + ' ' + (st.override_active ? _('Active') : _('Inactive')), st.override_active ? 'ok' : 'neutral')
-		];
-		dom.content(this.statusNode, nodes);
-	},
-
-	refreshStatus: function(showNotify) {
-		var self = this;
-		return callStatus().then(function(res) {
-			self.status = unwrapResult(res) || {};
-			self.renderStatus();
-			if (showNotify)
-				notify('info', _('Status refreshed.'));
-		}, function(err) {
-			if (showNotify)
-				notify('error', _('Failed to refresh status: ') + errText(err));
-		});
-	},
-
-	buildPlatformsPane: function() {
-		var self = this;
-		this.platformInputs = {};
-
-		var cards = PLATFORM_GROUPS.map(function(group) {
-			var fields = group.slots.map(function(slot) {
-				var input = buildTextInput(self.data[slot.key], function(v) {
-					self.data[slot.key] = trim(v);
-					self.syncCandidatesFromConfig(group.id);
-				}, inputStyle('180px'), '0.0.0.0');
-				self.platformInputs[slot.key] = input;
-				return fieldBlock(slot.label, input, _('IPv4 address for this platform CDN. Leave empty to disable.'));
-			});
-			var domainsNode = E('details', { 'style': 'margin-top:4px;' }, [
-				E('summary', { 'style': 'cursor:pointer;font-size:88%;opacity:0.8;' },
-					_('Catalog domains') + ' (' + group.domains.length + ')'),
-				E('div', {
-					'style': 'margin-top:4px;font-family:monospace;font-size:82%;line-height:1.55;word-break:break-all;opacity:0.85;'
-				}, group.domains.join(', '))
-			]);
-			return E('div', {
-				'style': 'border:1px solid rgba(128,128,128,0.3);border-radius:6px;padding:10px 12px;'
-			}, [E('h4', { 'style': 'margin:0 0 4px 0;' }, group.title)].concat(fields, [domainsNode]));
-		});
-
-		var cnCheck = buildCheckbox(this.data.cn_cname_redirect, function(v) {
-			self.data.cn_cname_redirect = v;
-		}, _('Redirect Xbox .com CDN hostnames to matching .cn CNAMEs'));
-
-		var customTa = buildTextarea(this.data.custom_hosts_text, function(v) {
-			self.data.custom_hosts_text = v;
-		}, chordUi.WIDTH.LONG, 5);
-
-		return E('div', {}, [
-			E('div', {
-				'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:10px;'
-			}, cards),
-			E('div', {
-				'style': 'border:1px solid rgba(128,128,128,0.3);border-radius:6px;padding:10px 12px;margin-top:10px;'
-			}, [
-				E('h4', { 'style': 'margin:0 0 4px 0;' }, _('Host Override Options')),
-				fieldBlock(_('CN CNAME redirect'), cnCheck,
-					_('When enabled, Xbox .com hostnames that have a .cn counterpart resolve through the .cn CNAME.')),
-				fieldBlock(_('Custom hosts'), customTa,
-					_('One entry per line in domain=IPv4 format. Custom entries override catalog domains.'))
-			])
-		]);
-	},
-
-	buildModePane: function() {
-		var self = this;
-
-		var enabledCheck = buildCheckbox(this.data.enabled, function(v) {
-			self.data.enabled = v;
-		}, _('Enable Game CDN Accelerator'));
-
-		var modeSelect = E('select', {
-			'class': 'cbi-input-select',
-			'style': 'max-width:420px;width:100%;box-sizing:border-box;'
-		}, [
-			E('option', { 'value': 'global' }, _('Global (all devices, via Chord override drop-in)')),
-			E('option', { 'value': 'client' }, _('Client-scoped (selected devices, via dnsmasq and nftables)'))
-		]);
-		modeSelect.value = this.data.mode;
-		modeSelect.addEventListener('change', function() {
-			self.data.mode = modeSelect.value === 'client' ? 'client' : 'global';
-		});
-
-		var portInput = buildTextInput(this.data.dns_port, function(v) {
-			self.data.dns_port = trim(v);
-		}, inputStyle(chordUi.WIDTH.PORT), '15353');
-
-		var filterCheck = buildCheckbox(this.data.filter_aaaa, function(v) {
-			self.data.filter_aaaa = v;
-		}, _('Filter AAAA (IPv6) DNS answers in client mode'));
-
-		var clientsTa = buildTextarea(this.data.clients_text, function(v) {
-			self.data.clients_text = v;
-		}, chordUi.WIDTH.MEDIUM, 5);
-
-		return E('div', {}, [
-			E('div', {
-				'style': 'border:1px solid rgba(128,128,128,0.3);border-radius:6px;padding:10px 12px;'
-			}, [
-				E('h4', { 'style': 'margin:0 0 4px 0;' }, _('Activation')),
-				fieldBlock(_('Enable addon'), enabledCheck),
-				fieldBlock(_('Operating mode'), modeSelect, E('div', {}, [
-					E('p', { 'style': 'margin:4px 0;' },
-						_('Global mode writes Chord host overrides and direct rules for all devices. No extra daemon is started.')),
-					E('p', { 'style': 'margin:4px 0;' },
-						_('Client-scoped mode starts a dedicated dnsmasq instance and redirects only the listed clients to it. Other devices keep Chord defaults.'))
-				])),
-				fieldBlock(_('Client DNS port'), portInput,
-					_('Local port used by the dedicated dnsmasq instance in client mode (default 15353).')),
-				fieldBlock(_('IPv6 filtering'), filterCheck,
-					_('Drop AAAA answers in the dedicated dnsmasq instance to prefer IPv4 CDN paths.'))
-			]),
-			E('div', {
-				'style': 'border:1px solid rgba(128,128,128,0.3);border-radius:6px;padding:10px 12px;margin-top:10px;'
-			}, [
-				E('h4', { 'style': 'margin:0 0 4px 0;' }, _('Device Scope')),
-				fieldBlock(_('Client list'), clientsTa,
-					_('One IPv4 address or MAC address per line. Only used in client mode. Client-scoped mode requires at least one client address.')),
-				E('div', { 'class': 'cbi-value-description' },
-					_('In global mode this list is ignored because all devices use the Chord override drop-in.'))
-			])
-		]);
-	},
-
-	ensureTestState: function() {
-		if (this.testState)
-			return;
-		var self = this;
-		this.testState = {};
+		this.testStates = {};
 		PLATFORM_GROUPS.forEach(function(group) {
-			var candidates = self.collectConfiguredIps(group).join('\n');
-			self.testState[group.id] = {
-				host: group.slots[0].host,
-				candidates: candidates,
+			var candidates = self.collectConfiguredIps(group);
+			self.testStates[group.id] = {
+				candidatesText: candidates.join('\n'),
 				candidatesDirty: false,
+				notes: {},
 				results: null,
-				testing: false,
-				buttons: [],
-				resultNode: null,
-				candidatesEl: null
+				testing: false
 			};
 		});
 	},
@@ -624,108 +493,393 @@ return view.extend({
 		return ips;
 	},
 
-	syncCandidatesFromConfig: function(groupId) {
-		if (!this.testState || !this.data)
-			return;
-		var group = null;
-		PLATFORM_GROUPS.forEach(function(g) {
-			if (g.id === groupId)
-				group = g;
+	parseCandidateText: function(text, notes) {
+		var seen = {};
+		var out = [];
+		String(text || '').split(/\r?\n/).forEach(function(line) {
+			var raw = trim(line);
+			if (!raw || raw.charAt(0) === '#')
+				return;
+			var parts = raw.split(/\s+/);
+			var ip = parts[0];
+			if (!isIpv4(ip) || seen[ip])
+				return;
+			seen[ip] = true;
+			if (parts.length > 1 && notes && !notes[ip])
+				notes[ip] = parts.slice(1).join(' ');
+			out.push(ip);
 		});
-		if (!group)
-			return;
-		var ts = this.testState[groupId];
-		if (!ts || ts.candidatesDirty)
-			return;
-		ts.candidates = this.collectConfiguredIps(group).join('\n');
-		if (ts.candidatesEl)
-			ts.candidatesEl.value = ts.candidates;
+		return out;
 	},
 
-	syncAllTestCandidates: function() {
+	platformStatusEntry: function(id) {
+		var list = this.status && Array.isArray(this.status.platforms) ? this.status.platforms : [];
+		for (var i = 0; i < list.length; i++) {
+			if (list[i] && list[i].id === id)
+				return list[i];
+		}
+		return null;
+	},
+
+	isPlatformEnabled: function(group) {
+		return !!this.data[group.enableKey] || this.collectConfiguredIps(group).length > 0;
+	},
+
+	buildStatusModePane: function() {
 		var self = this;
-		PLATFORM_GROUPS.forEach(function(group) {
-			self.syncCandidatesFromConfig(group.id);
+
+		this.cardsNode = E('div', {
+			'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;'
 		});
+		this.renderPlatformCards();
+
+		var masterCheck = buildCheckbox(this.data.enabled, function(v) {
+			self.data.enabled = v;
+		}, _('Enable Game CDN Accelerator'));
+
+		this.modeSelect = E('select', {
+			'class': 'cbi-input-select',
+			'style': 'width:100%;max-width:' + chordUi.WIDTH.MEDIUM + ';box-sizing:border-box;'
+		}, [
+			E('option', { 'value': 'global' }, _('Global Integrated')),
+			E('option', { 'value': 'client' }, _('Client-Scoped'))
+		]);
+		this.modeSelect.value = this.data.mode;
+		this.modeSelect.addEventListener('change', function() {
+			self.data.mode = self.modeSelect.value === 'client' ? 'client' : 'global';
+			if (self.portRow)
+				self.portRow.style.display = self.data.mode === 'client' ? '' : 'none';
+		});
+
+		var portInput = buildTextInput(this.data.dns_port, function(v) {
+			self.data.dns_port = trim(v);
+		}, 'width:100%;max-width:' + chordUi.WIDTH.PORT + ';box-sizing:border-box;', '15353');
+
+		var clientsTa = buildTextarea(this.data.clients_text, function(v) {
+			self.data.clients_text = v;
+		}, chordUi.WIDTH.MEDIUM, 4);
+
+		var filterCheck = buildCheckbox(this.data.filter_aaaa, function(v) {
+			self.data.filter_aaaa = v;
+		}, _('Filter AAAA (IPv6) DNS answers in client mode'));
+
+		this.portRow = fieldRow(_('Dedicated dnsmasq Port'), portInput,
+			_('Local port used by the dedicated dnsmasq instance in client mode (default 15353).'));
+		this.portRow.style.display = this.data.mode === 'client' ? '' : 'none';
+
+		var cnCheck = buildCheckbox(this.data.cn_cname_redirect, function(v) {
+			self.data.cn_cname_redirect = v;
+		}, _('Redirect Xbox .com CDN hostnames to matching .cn CNAMEs'));
+
+		var customTa = buildTextarea(this.data.custom_hosts_text, function(v) {
+			self.data.custom_hosts_text = v;
+		}, chordUi.WIDTH.LONG, 4);
+
+		this.applyBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-apply',
+			'click': function() { return self.handleApply(); }
+		}, _('Save & Apply'));
+
+		var modeCard = E('div', { 'class': 'cbi-section', 'style': 'margin-top:18px;' }, [
+			E('h3', { 'style': 'margin-top:0;' }, _('Mode & Device Scope')),
+			fieldRow(_('Master Enable'), masterCheck,
+				_('Turn the Game CDN Accelerator addon on or off.')),
+			fieldRow(_('Mode'), this.modeSelect, E('div', {}, [
+				E('p', { 'style': 'margin:4px 0;' },
+					_('Global Integrated mode writes Chord host overrides and direct rules for all devices without an extra daemon.')),
+				E('p', { 'style': 'margin:4px 0;' },
+					_('Client-Scoped mode starts a dedicated dnsmasq instance and redirects only the listed clients to it.'))
+			])),
+			fieldRow(_('Client IP / MAC List'), clientsTa,
+				_('One IPv4 address or MAC address per line. Used only in Client-Scoped mode.')),
+			this.portRow,
+			fieldRow(_('IPv6 Filtering'), filterCheck,
+				_('Drop AAAA answers in the dedicated dnsmasq instance to prefer IPv4 CDN paths.')),
+			E('details', { 'style': 'margin-top:10px;' }, [
+				E('summary', { 'style': 'cursor:pointer;font-weight:600;' },
+					_('Advanced Host Override Options')),
+				E('div', { 'style': 'margin-top:8px;' }, [
+					fieldRow(_('CN CNAME Redirect'), cnCheck,
+						_('When enabled, Xbox .com hostnames with a .cn counterpart resolve through the .cn CNAME.')),
+					fieldRow(_('Custom Hosts'), customTa,
+						_('One entry per line in domain=IPv4 format. Custom entries override catalog domains.'))
+				])
+			]),
+			E('div', {
+				'style': 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:16px;'
+			}, [this.applyBtn])
+		]);
+
+		return E('div', {}, [
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', { 'style': 'margin-top:0;' }, _('Platform Rule Status')),
+				E('div', { 'class': 'cbi-value-description', 'style': 'margin-bottom:12px;' },
+					_('Each card shows whether a platform rule is active, its primary and backup CDN IPs, and a quick enable toggle.')),
+				this.cardsNode
+			]),
+			modeCard
+		]);
+	},
+
+	renderPlatformCards: function() {
+		if (!this.cardsNode)
+			return;
+		var self = this;
+		dom.content(this.cardsNode, PLATFORM_GROUPS.map(function(group) {
+			var enabled = self.isPlatformEnabled(group);
+			var entry = self.platformStatusEntry(group.id);
+			var ip = (entry && entry.ip) || trim(self.data[group.slots[0].key]);
+			var backup = (entry && entry.backup_ip) || trim(self.data[group.slots[1].key]);
+			var ipText = !enabled ? '-' : (isIpv4(ip) ? ip : _('Auto-Fastest'));
+			var backupText = !enabled ? '-' : (isIpv4(backup) ? backup : _('Auto-Fastest'));
+
+			var toggle = buildCheckbox(enabled, function(checked) {
+				self.setPlatformEnabled(group, checked);
+			}, _('Enabled'));
+
+			return E('div', {
+				'style': 'border:1px solid rgba(128,128,128,0.32);border-radius:8px;padding:14px 16px;min-width:0;'
+			}, [
+				E('div', {
+					'style': 'display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;'
+				}, [
+					E('strong', { 'style': 'font-size:104%;' }, group.title),
+					chordUi.badge(enabled ? _('Active') : _('Disabled'), enabled ? 'ok' : 'neutral')
+				]),
+				E('div', { 'style': 'margin:5px 0;' }, [
+					E('span', { 'class': 'chord-muted' }, _('Primary IP') + ': '),
+					E('span', { 'style': 'font-family:monospace;word-break:break-all;' }, ipText)
+				]),
+				E('div', { 'style': 'margin:5px 0;' }, [
+					E('span', { 'class': 'chord-muted' }, _('Backup IP') + ': '),
+					E('span', { 'style': 'font-family:monospace;word-break:break-all;' }, backupText)
+				]),
+				E('div', {
+					'style': 'display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;'
+				}, [
+					toggle,
+					E('span', { 'class': 'chord-muted' },
+						enabled ? (isIpv4(ip) ? _('Manual') : _('Auto-Fastest')) : _('Disabled'))
+				])
+			]);
+		}));
+	},
+
+	setPlatformEnabled: function(group, enabled) {
+		this.data[group.enableKey] = !!enabled;
+		if (!enabled) {
+			group.slots.forEach(function(slot) {
+				this.data[slot.key] = '';
+			}, this);
+			var ts = this.testStates && this.testStates[group.id];
+			if (ts) {
+				ts.candidatesText = '';
+				ts.candidatesDirty = false;
+				ts.results = null;
+			}
+		}
+		this.renderPlatformCards();
+		this.syncSpeedInputs();
+		this.updateSpeedDetails();
 	},
 
 	buildSpeedPane: function() {
 		var self = this;
-		this.ensureTestState();
-
-		var cards = PLATFORM_GROUPS.map(function(group) {
-			var ts = self.testState[group.id];
-			var hostInput = buildTextInput(ts.host, function(v) {
-				ts.host = trim(v);
-			}, inputStyle(chordUi.WIDTH.MEDIUM), group.slots[0].host);
-
-			var candidatesTa = buildTextarea(ts.candidates, function(v) {
-				ts.candidates = v;
-				ts.candidatesDirty = true;
-			}, chordUi.WIDTH.SHORT, 4);
-			ts.candidatesEl = candidatesTa;
-
-			var testBtn = E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button cbi-button-action',
-				'click': function() { return self.runCdnTest(group, false); }
-			}, _('Test'));
-			var applyBtn = E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button cbi-button-positive',
-				'click': function() { return self.runCdnTest(group, true); }
-			}, _('Test & Apply Fastest'));
-			ts.buttons = [testBtn, applyBtn];
-			ts.resultNode = E('div', { 'style': 'margin-top:6px;' });
-			self.renderTestResults(group);
-
-			return E('div', {
-				'style': 'border:1px solid rgba(128,128,128,0.3);border-radius:6px;padding:10px 12px;'
-			}, [
-				E('h4', { 'style': 'margin:0 0 4px 0;' }, group.title),
-				fieldBlock(_('Test host (Host header and SNI)'), hostInput),
-				fieldBlock(_('Candidate IPv4 addresses (one per line)'), candidatesTa),
-				E('div', {
-					'style': 'display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;'
-				}, [testBtn, applyBtn]),
-				ts.resultNode
-			]);
+		var groupSel = E('select', {
+			'class': 'cbi-input-select',
+			'style': 'width:100%;max-width:' + chordUi.WIDTH.MEDIUM + ';box-sizing:border-box;'
+		});
+		PLATFORM_GROUPS.forEach(function(group) {
+			var o = E('option', { 'value': group.id }, group.title);
+			if (group.id === self.selectedPlatform)
+				o.selected = true;
+			groupSel.appendChild(o);
+		});
+		groupSel.addEventListener('change', function() {
+			self.selectedPlatform = groupSel.value;
+			self.populateSpeedDetail();
 		});
 
-		return E('div', {}, [
+		this.speedDetailNode = E('div', { 'style': 'margin-top:12px;' });
+
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', { 'style': 'margin-top:0;' }, _('CDN Speed Test & IPs')),
 			E('div', { 'class': 'cbi-value-description', 'style': 'margin-bottom:8px;' },
-				_('Measures TCP and HTTP connect latency to each candidate IP for the selected CDN hostname. Test and Apply Fastest writes the fastest reachable IP to the platform primary IP field and restarts the addon.')),
-			E('div', {
-				'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;'
-			}, cards)
+				_('Measure latency and download speed for public CDN candidate IPs, then assign the fastest address as primary or backup.')),
+			fieldRow(_('Platform'), groupSel,
+				_('Select the game CDN platform to test or configure.')),
+			this.speedDetailNode
 		]);
 	},
 
-	setTestButtonsDisabled: function(ts, disabled) {
-		(ts.buttons || []).forEach(function(btn) {
-			btn.disabled = !!disabled;
+	populateSpeedDetail: function() {
+		if (!this.speedDetailNode)
+			return;
+		var self = this;
+		var group = platformById(this.selectedPlatform) || PLATFORM_GROUPS[0];
+		this.selectedPlatform = group.id;
+		var ts = this.testStates[group.id];
+		this.speedButtons = [];
+		this.speedSlotInputs = {};
+
+		var primaryInput = buildTextInput(this.data[group.slots[0].key], function(v) {
+			self.data[group.slots[0].key] = trim(v);
+			self.syncCandidatesFromConfig(group.id);
+			self.renderPlatformCards();
+		}, 'width:100%;max-width:' + chordUi.WIDTH.MEDIUM + ';box-sizing:border-box;', '0.0.0.0');
+		this.speedSlotInputs[group.slots[0].key] = primaryInput;
+		this.platformInputs[group.slots[0].key] = primaryInput;
+
+		var backupInput = buildTextInput(this.data[group.slots[1].key], function(v) {
+			self.data[group.slots[1].key] = trim(v);
+			self.syncCandidatesFromConfig(group.id);
+			self.renderPlatformCards();
+		}, 'width:100%;max-width:' + chordUi.WIDTH.MEDIUM + ';box-sizing:border-box;', '0.0.0.0');
+		this.speedSlotInputs[group.slots[1].key] = backupInput;
+		this.platformInputs[group.slots[1].key] = backupInput;
+
+		var emptyHint = _('Leave empty when enabled to auto-select fastest CDN');
+
+		var candidatesTa = buildTextarea(ts.candidatesText, function(v) {
+			ts.candidatesText = v;
+			ts.candidatesDirty = true;
+		}, chordUi.WIDTH.MEDIUM, 6);
+		ts.candidatesEl = candidatesTa;
+
+		var loadDefaultBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function() { return self.handleImportCandidates('builtin'); }
+		}, _('Load Default Candidates'));
+		var importOnlineBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function() { return self.handleImportCandidates('online'); }
+		}, _('Import Online Candidates'));
+
+		var testBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function() { return self.runSpeedTest(group); }
+		}, _('Run Speed Test'));
+		var autoBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-positive',
+			'click': function() { return self.handleAutoSelectAll(); }
+		}, _('Auto-Select Fastest for Enabled'));
+
+		this.speedButtons = [loadDefaultBtn, importOnlineBtn, testBtn, autoBtn];
+		this.speedResultsNode = E('div', { 'style': 'margin-top:12px;overflow-x:auto;' });
+
+		dom.content(this.speedDetailNode, [
+			fieldRow(_('Primary IP'), primaryInput, emptyHint),
+			fieldRow(_('Backup IP'), backupInput, emptyHint),
+			E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title' }, _('Candidate IP List')),
+				E('div', { 'class': 'cbi-value-field' }, [
+					candidatesTa,
+					E('div', { 'class': 'cbi-value-description' },
+						_('One candidate IPv4 address per line. Import built-in defaults or fetch the online list.')),
+					E('div', {
+						'style': 'display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;'
+					}, [loadDefaultBtn, importOnlineBtn])
+				])
+			]),
+			E('div', {
+				'style': 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0;'
+			}, [testBtn, autoBtn]),
+			this.speedResultsNode
+		]);
+
+		this.renderSpeedResults(group);
+	},
+
+	syncSpeedInputs: function() {
+		if (!this.speedSlotInputs)
+			return;
+		var group = platformById(this.selectedPlatform);
+		if (!group)
+			return;
+		group.slots.forEach(function(slot) {
+			var input = this.speedSlotInputs && this.speedSlotInputs[slot.key];
+			if (input)
+				input.value = this.data[slot.key] == null ? '' : String(this.data[slot.key]);
+			if (this.platformInputs && this.platformInputs[slot.key])
+				this.platformInputs[slot.key] = input || this.platformInputs[slot.key];
+		}, this);
+	},
+
+	updateSpeedDetails: function() {
+		var group = platformById(this.selectedPlatform);
+		if (!group || !this.testStates)
+			return;
+		var ts = this.testStates[group.id];
+		if (ts && ts.candidatesEl && ts.candidatesEl.value !== ts.candidatesText)
+			ts.candidatesEl.value = ts.candidatesText;
+		this.syncSpeedInputs();
+		this.renderSpeedResults(group);
+	},
+
+	handleImportCandidates: function(source) {
+		var self = this;
+		var group = platformById(this.selectedPlatform);
+		if (!group)
+			return Promise.resolve();
+		var ts = this.testStates[group.id];
+		this.setSpeedBusy(true);
+		return callImportCandidates(group.id, source).then(function(raw) {
+			var res = unwrapResult(raw) || {};
+			self.setSpeedBusy(false);
+			if (res.ok === false)
+				throw new Error(res.error || _('Failed to import candidates'));
+			var items = Array.isArray(res.items) ? res.items : [];
+			if (!items.length) {
+				notify('warning', _('No candidates were imported for this platform.'));
+				return;
+			}
+			ts.notes = {};
+			var ips = [];
+			items.forEach(function(item) {
+				if (!item || !isIpv4(item.ip))
+					return;
+				if (ips.indexOf(item.ip) < 0)
+					ips.push(item.ip);
+				if (item.note)
+					ts.notes[item.ip] = String(item.note);
+			});
+			ts.candidatesText = ips.join('\n');
+			ts.candidatesDirty = true;
+			ts.results = null;
+			if (ts.candidatesEl)
+				ts.candidatesEl.value = ts.candidatesText;
+			self.renderSpeedResults(group);
+			notify('info', res.source === 'builtin' ? _('Loaded built-in candidates.') : _('Imported online candidates.'));
+		}).catch(function(err) {
+			self.setSpeedBusy(false);
+			notify('error', _('Failed to import candidates: ') + errText(err));
 		});
 	},
 
-	runCdnTest: function(group, applyFastest) {
+	setSpeedBusy: function(busy) {
+		(this.speedButtons || []).forEach(function(btn) {
+			if (btn)
+				btn.disabled = !!busy;
+		});
+	},
+
+	runSpeedTest: function(group) {
 		var self = this;
-		var ts = this.testState && this.testState[group.id];
+		var ts = this.testStates && this.testStates[group.id];
 		if (!ts || ts.testing)
 			return Promise.resolve();
 
-		var seen = {};
-		var candidates = String(ts.candidates || '').split(/\r?\n/).map(trim).filter(function(x) {
-			if (!isIpv4(x) || seen[x])
-				return false;
-			seen[x] = true;
-			return true;
-		});
+		var candidates = this.parseCandidateText(ts.candidatesText, ts.notes);
 		if (!candidates.length) {
 			notify('error', _('Enter at least one valid IPv4 address to test.'));
 			return Promise.resolve();
 		}
-
-		var host = trim(ts.host) || group.slots[0].host;
+		var host = group.slots[0].host;
 		if (!/^[A-Za-z0-9._-]+$/.test(host)) {
 			notify('error', _('Enter a valid test hostname.'));
 			return Promise.resolve();
@@ -733,93 +887,185 @@ return view.extend({
 
 		ts.testing = true;
 		ts.results = null;
-		this.setTestButtonsDisabled(ts, true);
-		if (ts.resultNode)
-			dom.content(ts.resultNode, E('div', { 'style': 'opacity:0.8;font-size:90%;margin-top:6px;' }, _('Testing...')));
+		this.setSpeedBusy(true);
+		this.renderSpeedResults(group);
 
 		return callTestCdn(candidates, host).then(function(res) {
-			ts.results = normalizeArray(res);
+			var items = normalizeArray(res);
+			items.forEach(function(item) {
+				if (item && !item.note && ts.notes && ts.notes[item.ip])
+					item.note = ts.notes[item.ip];
+			});
+			ts.results = items;
 			ts.testing = false;
-			self.setTestButtonsDisabled(ts, false);
-			self.renderTestResults(group);
-
-			if (applyFastest) {
-				var best = pickFastest(ts.results);
-				if (!best) {
-					notify('error', _('No reachable target IP found.'));
-					return;
-				}
-				return self.applyFastestIp(group, best.ip);
-			}
-		}, function(err) {
+			self.setSpeedBusy(false);
+			self.renderSpeedResults(group);
+		}).catch(function(err) {
 			ts.testing = false;
-			self.setTestButtonsDisabled(ts, false);
-			self.renderTestResults(group);
+			self.setSpeedBusy(false);
+			self.renderSpeedResults(group);
 			notify('error', _('CDN speed test failed: ') + errText(err));
 		});
 	},
 
-	renderTestResults: function(group) {
-		var ts = this.testState && this.testState[group.id];
-		if (!ts || !ts.resultNode)
+	renderSpeedResults: function(group) {
+		if (!this.speedResultsNode)
+			return;
+		var self = this;
+		var ts = this.testStates && this.testStates[group.id];
+		if (!ts)
 			return;
 
+		var tbody;
 		if (ts.testing) {
-			dom.content(ts.resultNode, E('div', { 'style': 'opacity:0.8;font-size:90%;margin-top:6px;' }, _('Testing...')));
-			return;
-		}
-		if (ts.results == null) {
-			dom.content(ts.resultNode, E('div', { 'style': 'opacity:0.65;font-size:88%;margin-top:6px;' }, _('No test results yet.')));
-			return;
-		}
-		if (!ts.results.length) {
-			dom.content(ts.resultNode, E('div', { 'style': 'opacity:0.75;font-size:88%;margin-top:6px;' }, _('No valid target IP was tested.')));
-			return;
+			tbody = E('tr', {}, E('td', { 'colspan': '7', 'style': 'text-align:center;padding:14px;' },
+				_('Testing...')));
+		} else if (!ts.results) {
+			tbody = E('tr', {}, E('td', { 'colspan': '7', 'style': 'text-align:center;opacity:0.7;padding:14px;' },
+				_('No test results yet.')));
+		} else if (!ts.results.length) {
+			tbody = E('tr', {}, E('td', { 'colspan': '7', 'style': 'text-align:center;opacity:0.7;padding:14px;' },
+				_('No valid target IP was tested.')));
+		} else {
+			var sorted = ts.results.slice().sort(function(a, b) {
+				if (!!a.ok !== !!b.ok)
+					return a.ok ? -1 : 1;
+				return Number(a.latency_ms || 0) - Number(b.latency_ms || 0);
+			});
+			tbody = sorted.map(function(r) {
+				var ok = !!r.ok;
+				var lat = Number(r.latency_ms);
+				var speed = Number(r.speed_kbps);
+				var note = r.note || (ts.notes && ts.notes[r.ip]) || '';
+				var setPrimaryBtn = E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-action',
+					'style': 'padding:2px 8px;',
+					'click': function() { self.assignSpeedIp(group, 0, r.ip); }
+				}, _('Set Primary'));
+				var setBackupBtn = E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-neutral',
+					'style': 'padding:2px 8px;',
+					'click': function() { self.assignSpeedIp(group, 1, r.ip); }
+				}, _('Set Backup'));
+				return E('tr', {}, [
+					E('td', { 'style': 'font-family:monospace;white-space:nowrap;' }, String(r.ip || '-')),
+					E('td', {}, note || '-'),
+					E('td', {}, chordUi.badge(ok ? _('OK') : _('Failed'), ok ? 'ok' : 'error')),
+					E('td', {}, ok && isFinite(lat) ? String(Math.round(lat)) + ' ' + _('ms') : '-'),
+					E('td', {}, isFinite(speed) ? String(Math.round(speed)) + ' ' + _('kbps') : '-'),
+					E('td', {}, setPrimaryBtn),
+					E('td', {}, setBackupBtn)
+				]);
+			});
 		}
 
-		var best = pickFastest(ts.results);
-		var sorted = ts.results.slice().sort(function(a, b) {
-			if (!!a.ok !== !!b.ok)
-				return a.ok ? -1 : 1;
-			return Number(a.latency_ms || 0) - Number(b.latency_ms || 0);
-		});
-
-		var rows = sorted.map(function(r) {
-			var ok = !!r.ok;
-			var lat = Number(r.latency_ms);
-			var cells = [
-				E('td', { 'style': 'font-family:monospace;' }, String(r.ip || '-')),
-				E('td', {}, chordUi.badge(ok ? _('OK') : _('Failed'), ok ? 'ok' : 'error')),
-				E('td', {}, ok && isFinite(lat) ? (Math.round(lat) + ' ' + _('ms')) : '-'),
-				E('td', {}, r.http_code != null ? String(r.http_code) : '-'),
-				E('td', {}, (best && r === best) ? chordUi.badge(_('Fastest'), 'addon') : '')
-			];
-			return E('tr', {}, cells);
-		});
-
-		var table = E('table', { 'class': 'chord-compact-table' }, [
-			E('thead', {}, E('tr', {}, [
-				E('th', {}, _('IP')),
-				E('th', {}, _('Result')),
-				E('th', {}, _('Latency')),
-				E('th', {}, _('HTTP Code')),
-				E('th', {}, _('Best'))
+		var table = E('table', { 'class': 'table cbi-section-table cbi-section-table-titles' }, [
+			E('thead', {}, E('tr', { 'class': 'cbi-section-table-titles' }, [
+				E('th', { 'class': 'cbi-section-table-cell' }, _('IP')),
+				E('th', { 'class': 'cbi-section-table-cell' }, _('Note')),
+				E('th', { 'class': 'cbi-section-table-cell' }, _('Status')),
+				E('th', { 'class': 'cbi-section-table-cell' }, _('Latency (ms)')),
+				E('th', { 'class': 'cbi-section-table-cell' }, _('Speed')),
+				E('th', { 'class': 'cbi-section-table-cell' }, _('Set Primary')),
+				E('th', { 'class': 'cbi-section-table-cell' }, _('Set Backup'))
 			])),
-			E('tbody', {}, rows)
+			E('tbody', {}, tbody)
 		]);
-		dom.content(ts.resultNode, table);
+		dom.content(this.speedResultsNode, table);
 	},
 
-	applyFastestIp: function(group, ip) {
-		var self = this;
-		var slot = group.slots[0];
+	assignSpeedIp: function(group, slotIndex, ip) {
+		var slot = group.slots[slotIndex];
 		this.data[slot.key] = ip;
+		if (this.speedSlotInputs && this.speedSlotInputs[slot.key])
+			this.speedSlotInputs[slot.key].value = ip;
 		if (this.platformInputs && this.platformInputs[slot.key])
 			this.platformInputs[slot.key].value = ip;
-		if (this.testState && this.testState[group.id])
-			this.testState[group.id].candidatesDirty = false;
 		this.syncCandidatesFromConfig(group.id);
-		return this.applyConfig(_('Applied fastest IP ') + ip + _(' to ') + group.title + '.');
+		this.renderPlatformCards();
+		notify('info', _('Assigned IP to ') + group.title + ' (' + slot.label + '). ' + _('Save & Apply to activate.'));
+	},
+
+	syncCandidatesFromConfig: function(groupId) {
+		if (!this.testStates || !this.data)
+			return;
+		var group = platformById(groupId);
+		if (!group)
+			return;
+		var ts = this.testStates[groupId];
+		if (!ts || ts.candidatesDirty)
+			return;
+		ts.candidatesText = this.collectConfiguredIps(group).join('\n');
+		if (ts.candidatesEl)
+			ts.candidatesEl.value = ts.candidatesText;
+	},
+
+	handleAutoSelectAll: function() {
+		var self = this;
+		if (this.applying || this._autoSelecting)
+			return Promise.resolve();
+		this._autoSelecting = true;
+		this.setSpeedBusy(true);
+
+		return this.validateConfig().then(function() {
+			return self.saveConfig();
+		}).then(function() {
+			return callAutoSelect('all');
+		}).then(function(raw) {
+			var res = unwrapResult(raw) || {};
+			if (res.ok === false)
+				throw new Error(res.error || _('Auto-select failed'));
+			var results = Array.isArray(res.results) ? res.results : [];
+			var selected = results.filter(function(r) { return r && r.selected; });
+			if (!selected.length) {
+				notify('warning', _('No enabled platform has an empty IP to auto-select.'));
+				return Promise.resolve(false);
+			}
+			var parts = selected.map(function(r) {
+				return (r.name || r.group || '') + ' -> ' + (r.primary || '-');
+			});
+			notify('info', _('Selected fastest IPs: ') + parts.join('; '));
+			return Promise.resolve(true);
+		}).then(function(didSelect) {
+			return self.reloadConfig().then(function() {
+				self.syncAllInputs();
+				self.renderPlatformCards();
+				self.updateSpeedDetails();
+				if (didSelect)
+					return self.applyConfig(_('Auto-selected fastest CDN IPs and applied configuration.'));
+				return self.refreshStatus(false);
+			});
+		}).catch(function(err) {
+			notify('error', _('Auto-select failed: ') + errText(err));
+			self.refreshStatus(false);
+		}).then(function() {
+			self._autoSelecting = false;
+			self.setSpeedBusy(false);
+			if (self.applyBtn)
+				self.applyBtn.disabled = false;
+		});
+	},
+
+	reloadConfig: function() {
+		var self = this;
+		if (typeof uci.unload === 'function')
+			uci.unload('chord_xbox');
+		return uci.load('chord_xbox').then(function() {
+			self.data = self.readConfig();
+		});
+	},
+
+	syncAllInputs: function() {
+		PLATFORM_GROUPS.forEach(function(group) {
+			group.slots.forEach(function(slot) {
+				var input = this.platformInputs && this.platformInputs[slot.key];
+				if (input)
+					input.value = this.data[slot.key] == null ? '' : String(this.data[slot.key]);
+			}, this);
+		}, this);
+		this.syncSpeedInputs();
 	},
 
 	validateConfig: function() {
@@ -846,7 +1092,7 @@ return view.extend({
 				var slot = group.slots[s];
 				var v = trim(d[slot.key]);
 				if (v && !isIpv4(v))
-					return Promise.reject(new Error(_('Invalid IPv4 address: ') + slot.label + ' (' + v + ')'));
+					return Promise.reject(new Error(_('Invalid IPv4 address: ') + group.title + ' ' + slot.label + ' (' + v + ')'));
 			}
 		}
 		return Promise.resolve();
@@ -866,6 +1112,15 @@ return view.extend({
 			uci.set('chord_xbox', 'main', 'cn_cname_redirect', d.cn_cname_redirect ? '1' : '0');
 
 			PLATFORM_GROUPS.forEach(function(group) {
+				var hasIp = false;
+				group.slots.forEach(function(slot) {
+					var v = trim(d[slot.key]);
+					if (isIpv4(v))
+						hasIp = true;
+				});
+				var enabled = !!d[group.enableKey] || hasIp;
+				d[group.enableKey] = enabled;
+				uci.set('chord_xbox', 'main', group.enableKey, enabled ? '1' : '0');
 				group.slots.forEach(function(slot) {
 					uci.set('chord_xbox', 'main', slot.key, trim(d[slot.key]));
 				});
@@ -893,11 +1148,16 @@ return view.extend({
 				notify('error', _('Apply failed: ') + errText(res));
 			else if (successMessage)
 				notify('info', successMessage);
-			return self.refreshStatus(false);
 		}).catch(function(err) {
 			notify('error', _('Apply failed: ') + errText(err));
-			return self.refreshStatus(false);
 		}).then(function() {
+			return self.reloadConfig().catch(function() {}).then(function() {
+				return self.refreshStatus(false);
+			});
+		}).then(function() {
+			self.syncAllInputs();
+			self.renderPlatformCards();
+			self.updateSpeedDetails();
 			self.applying = false;
 			if (self.applyBtn)
 				self.applyBtn.disabled = false;
@@ -908,14 +1168,26 @@ return view.extend({
 		return this.applyConfig(_('Configuration applied.'));
 	},
 
+	refreshStatus: function(showNotify) {
+		var self = this;
+		return callStatus().then(function(res) {
+			self.status = unwrapResult(res) || {};
+			self.renderPlatformCards();
+			if (showNotify)
+				notify('info', _('Status refreshed.'));
+		}, function(err) {
+			if (showNotify)
+				notify('error', _('Failed to refresh status: ') + errText(err));
+		});
+	},
+
 	buildLogsPane: function() {
 		var self = this;
 		var filterInput = buildTextInput(this.logsFilter, function(v) {
 			self.logsFilter = trim(v);
 			self.logsPage = 1;
 			self.renderLogsTable();
-		}, inputStyle(chordUi.WIDTH.SHORT), _('Filter by domain or client'));
-		filterInput.style.maxWidth = '220px';
+		}, 'width:100%;max-width:' + chordUi.WIDTH.SHORT + ';box-sizing:border-box;', _('Filter by domain or client'));
 
 		if (!this.logsFilter)
 			filterInput.value = '';
@@ -926,17 +1198,18 @@ return view.extend({
 			'click': function() { return self.loadLogs(true); }
 		}, _('Refresh Logs'));
 
-		this.logsCountNode = E('span', { 'style': 'font-size:90%;opacity:0.8;' }, '');
-		this.logsTableNode = E('div', { 'style': 'margin-top:8px;overflow-x:auto;' });
+		this.logsCountNode = E('span', { 'class': 'chord-muted' }, '');
+		this.logsTableNode = E('div', { 'style': 'margin-top:10px;overflow-x:auto;' });
 		this.logsPagerNode = E('div', {}, '');
 
 		this.renderLogsTable();
 
-		return E('div', {}, [
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', { 'style': 'margin-top:0;' }, _('CDN Hit Logs')),
 			E('div', {
 				'style': 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;'
 			}, [filterInput, this.logsRefreshBtn, this.logsCountNode]),
-			E('div', { 'class': 'cbi-value-description', 'style': 'margin-top:4px;' },
+			E('div', { 'class': 'cbi-value-description', 'style': 'margin-top:6px;' },
 				_('Recent DNS queries from the Chord DNS tap filtered to game CDN catalog domains.')),
 			this.logsTableNode,
 			this.logsPagerNode
@@ -1037,7 +1310,7 @@ return view.extend({
 			});
 		}
 
-		var table = E('table', { 'class': 'chord-compact-table' }, [
+		var table = E('table', { 'class': 'table cbi-section-table' }, [
 			E('thead', {}, E('tr', {}, [
 				E('th', {}, _('Time')),
 				E('th', {}, _('Client')),

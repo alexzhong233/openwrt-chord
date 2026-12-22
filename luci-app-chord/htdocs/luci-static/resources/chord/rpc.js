@@ -109,6 +109,12 @@ var callUpdateAdblock = rpc.declare({
 	expect: {}
 });
 
+var callGetIdentifiers = rpc.declare({
+	object: 'luci.chord',
+	method: 'get_identifiers',
+	expect: {}
+});
+
 var callCheckCoreUpdate = rpc.declare({
 	object: 'luci.chord',
 	method: 'check_core_update',
@@ -140,6 +146,7 @@ return baseclass.extend({
 	callDnsDevices: callDnsDevices,
 	callInstallUi: callInstallUi,
 	callUpdateAdblock: callUpdateAdblock,
+	callGetIdentifiers: callGetIdentifiers,
 	callCheckCoreUpdate: callCheckCoreUpdate,
 	callUpdateCore: callUpdateCore
 });

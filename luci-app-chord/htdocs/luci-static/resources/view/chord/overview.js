@@ -4,7 +4,38 @@
 'require poll';
 'require dom';
 'require ui';
+'require uci';
+'require chord.ui as chordUI';
 'require chord.rpc as chordRpc';
+
+var MIRROR_PRESETS = [
+	{ value: '', label: _('Direct (No Mirror)') },
+	{ value: 'https://gh-proxy.org/', label: _('https://gh-proxy.org/') },
+	{ value: 'https://ghfast.top/', label: _('https://ghfast.top/') },
+	{ value: 'https://mirror.ghproxy.com/', label: _('https://mirror.ghproxy.com/') }
+];
+var CUSTOM_MIRROR = '__custom__';
+
+function trim(s) {
+	return String(s == null ? '' : s).trim();
+}
+
+function getScalar(v) {
+	if (Array.isArray(v))
+		return v.length ? v[0] : '';
+	return v;
+}
+
+function toBool(v, def) {
+	if (v == null || v === '')
+		return !!def;
+	if (typeof v === 'boolean')
+		return v;
+	if (Array.isArray(v))
+		v = v.length ? v[0] : '';
+	var s = String(v).trim().toLowerCase();
+	return s === '1' || s === 'true' || s === 'yes' || s === 'on' || s === 'enabled';
+}
 
 function formatKb(kb) {
 	var n = Number(kb);
@@ -29,89 +60,294 @@ function errorText(res, fallback) {
 	return fallback;
 }
 
+function clearNode(node) {
+	if (!node)
+		return;
+	while (node.firstChild)
+		node.removeChild(node.firstChild);
+}
+
+function fieldRow(title, desc, control) {
+	var children = [control];
+	if (desc)
+		children.push(E('div', { 'class': 'cbi-value-description' }, desc));
+	return E('div', { 'class': 'cbi-value' }, [
+		E('label', { 'class': 'cbi-value-title' }, title),
+		E('div', { 'class': 'cbi-value-field' }, children)
+	]);
+}
+
+function applyUciChanges() {
+	if (ui.changes && typeof ui.changes.apply === 'function')
+		return Promise.resolve(ui.changes.apply(true));
+	return Promise.resolve();
+}
+
+function normalizeProfiles(raw) {
+	var list = [];
+	if (raw && Array.isArray(raw.profiles))
+		list = raw.profiles;
+	else if (Array.isArray(raw))
+		list = raw;
+	var names = [];
+	list.forEach(function(p) {
+		var name = '';
+		if (typeof p === 'string')
+			name = trim(p);
+		else if (p && typeof p === 'object')
+			name = trim(p.name || p.profile || '');
+		if (name && names.indexOf(name) < 0)
+			names.push(name);
+	});
+	return names;
+}
+
+function readGlobalState(profiles) {
+	var names = Array.isArray(profiles) ? profiles.slice() : [];
+	var profile = trim(getScalar(uci.get('chord', 'global', 'profile')));
+	var enabled = toBool(uci.get('chord', 'global', 'enabled'), false);
+	var mirror = trim(getScalar(uci.get('chord', 'global', 'github_mirror')));
+	if (profile && names.indexOf(profile) < 0)
+		names.push(profile);
+	return {
+		enabled: enabled,
+		profile: profile,
+		profiles: names,
+		github_mirror: mirror
+	};
+}
+
+function runningBadge(running) {
+	return chordUI.badge(running ? _('Running') : _('Stopped'), running ? 'running' : 'stopped');
+}
+
+function overallHealth(st) {
+	var coreRunning = !!(st.concord_running || st.running);
+	var helperRunning = !!(st.helper_running || st.chord_helper_running);
+	if (coreRunning && helperRunning)
+		return { label: _('Running'), variant: 'running' };
+	if (!coreRunning && !helperRunning)
+		return st.enabled
+			? { label: _('Error'), variant: 'warning' }
+			: { label: _('Stopped'), variant: 'stopped' };
+	return { label: _('Degraded'), variant: 'warning' };
+}
+
 return view.extend({
 	statusData: null,
 	statusNode: null,
+	globalState: null,
 	coreUpdateInfo: null,
 
 	load: function() {
-		return chordRpc.callStatus();
+		return uci.load('chord').catch(function() {
+			return null;
+		}).then(function() {
+			return Promise.all([
+				chordRpc.callStatus().catch(function() { return {}; }),
+				chordRpc.callListProfiles().catch(function() { return {}; })
+			]);
+		}).then(function(res) {
+			var status = (res && res[0]) ? res[0] : {};
+			var profiles = normalizeProfiles(res && res[1]);
+			return {
+				status: status,
+				profiles: profiles,
+				globalState: readGlobalState(profiles)
+			};
+		});
 	},
 
-	render: function(status) {
+	buildActionBar: function() {
 		var self = this;
+		var reloadHint = _('Reload rules via SIGHUP without dropping active connections');
 
-		this.statusData = status || {};
-		this.coreUpdateInfo = null;
+		var openBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-positive',
+			'type': 'button',
+			'style': 'font-size:110%;font-weight:700;padding:8px 18px;',
+			'click': function() { return self.handleOpenUi(); }
+		}, _('Open Zashboard Panel'));
 
-		this.statusNode = E('div', { 'class': 'cbi-section-node' });
-		this.updateStatus(this.statusData);
+		var reloadBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'type': 'button',
+			'title': reloadHint,
+			'click': function() { return self.handleAction('reload'); }
+		}, _('Hot Reload'));
 
-		var buttons = E('div', {
-			'style': 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;'
-		}, [
-			E('button', {
-				'class': 'btn cbi-button cbi-button-positive',
-				'type': 'button',
-				'click': function() { return self.handleAction('start'); }
-			}, _('Start')),
-			E('button', {
-				'class': 'btn cbi-button cbi-button-negative',
-				'type': 'button',
-				'click': function() { return self.handleAction('stop'); }
-			}, _('Stop')),
-			E('button', {
-				'class': 'btn cbi-button cbi-button-action',
-				'type': 'button',
-				'click': function() { return self.handleAction('restart'); }
-			}, _('Restart')),
-			E('button', {
-				'class': 'btn cbi-button cbi-button-action',
-				'type': 'button',
-				'click': function() { return self.handleAction('reload'); }
-			}, _('Hot Reload (SIGHUP)')),
-			E('button', {
-				'class': 'btn cbi-button cbi-button-action',
-				'type': 'button',
-				'click': function() { return self.handleOpenUi(); }
-			}, _('Open Zashboard Dashboard')),
-			E('button', {
-				'class': 'btn cbi-button cbi-button-action',
-				'type': 'button',
-				'click': function() { return self.handleInstallUi(); }
-			}, _('Download / Update Zashboard')),
-			E('button', {
-				'class': 'btn cbi-button cbi-button-action',
-				'type': 'button',
-				'click': function(ev) { return self.handleCheckCoreUpdate(ev.currentTarget); }
-			}, _('Check Concord Update')),
-			E('button', {
-				'class': 'btn cbi-button cbi-button-apply',
-				'type': 'button',
-				'click': function(ev) { return self.handleUpdateCore(ev.currentTarget); }
-			}, _('Update Concord Core'))
-		]);
+		var restartBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'type': 'button',
+			'click': function() { return self.handleAction('restart'); }
+		}, _('Restart Service'));
 
-		poll.add(function() {
-			return chordRpc.callStatus().then(function(st) {
-				self.statusData = st || {};
-				self.updateStatus(self.statusData);
-			}, function() {});
-		}, 5);
-
-		return E('div', { 'class': 'cbi-map' }, [
-			E('h2', {}, _('Chord Overview')),
-			E('div', { 'class': 'cbi-map-descr' }, _('View the status of the Concord proxy core, chord-helper transparent DNS tap, active profile, and firewall.')),
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('Running Status')),
-				this.statusNode
+		return E('div', { 'class': 'cbi-section' }, [
+			E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:10px;align-items:center;' }, [
+				openBtn,
+				reloadBtn,
+				restartBtn
 			]),
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('Service Control')),
-				buttons,
-				E('div', { 'class': 'cbi-value-description', 'style': 'margin-top:8px;' },
-					_('Use "Update Concord Core" above to upgrade concord-net/concord safely (stages in tmpfs, validates config with concord -t -c, and rolls back automatically on failure). Zashboard\'s built-in core updater targets upstream Mihomo and is not applicable here.'))
+			E('div', { 'class': 'cbi-value-description', 'style': 'margin-top:6px;' }, reloadHint)
+		]);
+	},
+
+	buildServiceControlSection: function() {
+		var self = this;
+		var state = this.globalState || { enabled: false, profile: '', profiles: [] };
+
+		var enableCb = E('input', { 'type': 'checkbox', 'class': 'cbi-checkbox' });
+		enableCb.checked = !!state.enabled;
+		enableCb.addEventListener('change', function() {
+			state.enabled = enableCb.checked;
+		});
+
+		var profileSel = E('select', {
+			'class': 'cbi-input-select',
+			'style': 'width:100%;max-width:360px;box-sizing:border-box;'
+		});
+		var autoOpt = E('option', { 'value': '' }, _('Auto (first available profile)'));
+		if (!state.profile)
+			autoOpt.selected = true;
+		profileSel.appendChild(autoOpt);
+		(state.profiles || []).forEach(function(name) {
+			var o = E('option', { 'value': name }, name);
+			if (state.profile === name)
+				o.selected = true;
+			profileSel.appendChild(o);
+		});
+		profileSel.addEventListener('change', function() {
+			state.profile = profileSel.value;
+		});
+
+		var saveBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-apply',
+			'type': 'button',
+			'click': function(ev) { return self.handleSaveService(ev.currentTarget); }
+		}, _('Save & Apply'));
+
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Service Control')),
+			fieldRow(
+				_('Enable Service'),
+				_('Save-to-apply: changes are written to UCI and then the service is started, stopped, or restarted as needed.'),
+				E('label', { 'style': 'display:inline-flex;align-items:center;gap:6px;' }, [
+					enableCb,
+					' ',
+					_('Enable the Chord service on boot')
+				])
+			),
+			fieldRow(
+				_('Active Profile'),
+				_('Profile used when compiling the runtime configuration.'),
+				profileSel
+			),
+			E('div', { 'style': 'margin-top:8px;' }, [saveBtn])
+		]);
+	},
+
+	buildDownloadsSection: function() {
+		var self = this;
+		var state = this.globalState || { github_mirror: '' };
+		var currentMirror = trim(state.github_mirror);
+		var presetValues = MIRROR_PRESETS.map(function(m) { return m.value; });
+		var isPreset = presetValues.indexOf(currentMirror) >= 0;
+		var selected = isPreset ? currentMirror : CUSTOM_MIRROR;
+
+		var mirrorSel = E('select', {
+			'class': 'cbi-input-select',
+			'style': 'width:100%;max-width:360px;box-sizing:border-box;'
+		});
+		MIRROR_PRESETS.forEach(function(m) {
+			var o = E('option', { 'value': m.value }, m.label);
+			if (m.value === selected)
+				o.selected = true;
+			mirrorSel.appendChild(o);
+		});
+		var customOpt = E('option', { 'value': CUSTOM_MIRROR }, _('Custom...'));
+		if (selected === CUSTOM_MIRROR)
+			customOpt.selected = true;
+		mirrorSel.appendChild(customOpt);
+
+		var customInput = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'placeholder': _('https://mirror.example.com/'),
+			'value': isPreset ? '' : currentMirror
+		});
+		customInput.style.width = '100%';
+		customInput.style.maxWidth = '360px';
+		customInput.style.boxSizing = 'border-box';
+		var customWrap = E('div', { 'style': 'margin-top:6px;' }, [customInput]);
+		customWrap.style.display = (selected === CUSTOM_MIRROR) ? '' : 'none';
+
+		function syncMirrorState() {
+			state.github_mirror = (mirrorSel.value === CUSTOM_MIRROR)
+				? trim(customInput.value)
+				: mirrorSel.value;
+		}
+		mirrorSel.addEventListener('change', function() {
+			customWrap.style.display = (mirrorSel.value === CUSTOM_MIRROR) ? '' : 'none';
+			syncMirrorState();
+		});
+		customInput.addEventListener('input', syncMirrorState);
+		customInput.addEventListener('change', syncMirrorState);
+		if (selected === CUSTOM_MIRROR)
+			state.github_mirror = trim(customInput.value);
+
+		var saveMirrorBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-save',
+			'type': 'button',
+			'click': function(ev) { return self.handleSaveMirror(ev.currentTarget); }
+		}, _('Save Mirror'));
+
+		this.uiStatusHost = E('span', {});
+		this.coreVersionHost = E('span', {});
+
+		var uiRow = fieldRow(
+			_('Zashboard UI'),
+			_('Static dashboard served by the Concord core API.'),
+			E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;' }, [
+				this.uiStatusHost,
+				E('button', {
+					'class': 'btn cbi-button cbi-button-action',
+					'type': 'button',
+					'click': function() { return self.handleInstallUi(); }
+				}, _('Download / Update Zashboard'))
 			])
+		);
+
+		var coreRow = fieldRow(
+			_('Concord Core'),
+			_('Updates validate the current runtime configuration and roll back automatically if startup fails.'),
+			E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;' }, [
+				this.coreVersionHost,
+				E('button', {
+					'class': 'btn cbi-button cbi-button-action',
+					'type': 'button',
+					'click': function(ev) { return self.handleCheckCoreUpdate(ev.currentTarget); }
+				}, _('Check Update')),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-apply',
+					'type': 'button',
+					'click': function(ev) { return self.handleUpdateCore(ev.currentTarget); }
+				}, _('Update Core'))
+			])
+		);
+
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Downloads & Updates')),
+			fieldRow(
+				_('Global GitHub Mirror'),
+				_('Applies globally to Zashboard, Concord core, .mrs rules, and addon node imports.'),
+				E('div', {}, [
+					mirrorSel,
+					customWrap,
+					E('div', { 'style': 'margin-top:6px;' }, [saveMirrorBtn])
+				])
+			),
+			uiRow,
+			coreRow
 		]);
 	},
 
@@ -128,11 +364,13 @@ return view.extend({
 		var coreRss = st.concord_rss_kb != null ? st.concord_rss_kb : st.rss_kb;
 		var helperRss = st.helper_rss_kb != null ? st.helper_rss_kb : 0;
 		var totalRss = st.memory_rss_kb != null ? st.memory_rss_kb : ((Number(coreRss) || 0) + (Number(helperRss) || 0));
+		var health = overallHealth(st);
 
 		function row(label, value) {
+			var valNode = (value && typeof value === 'object') ? value : E('strong', {}, String(value == null ? '' : value));
 			return E('div', { 'style': 'margin:2px 0;' }, [
 				E('span', { 'style': 'opacity:0.75;' }, label + _(': ')),
-				E('strong', {}, value)
+				valNode
 			]);
 		}
 
@@ -150,15 +388,10 @@ return view.extend({
 		}
 
 		var cards = [
-			card(_('Proxy Core (concord)'), [
-				row(_('Running Status'), coreRunning ? _('Running') : _('Stopped')),
-				row(_('PID'), st.concord_pid != null ? String(st.concord_pid) : (st.pid != null ? String(st.pid) : '-')),
-				row(_('Memory Usage (RSS)'), formatKb(coreRss))
-			]),
-			card(_('DNS Tap (chord-helper)'), [
-				row(_('Running Status'), helperRunning ? _('Running') : _('Stopped')),
-				row(_('PID'), st.helper_pid != null ? String(st.helper_pid) : '-'),
-				row(_('Memory Usage (RSS)'), formatKb(helperRss))
+			card(_('Service Status'), [
+				row(_('Overall Status'), chordUI.badge(health.label, health.variant)),
+				row(_('Concord Core'), runningBadge(coreRunning)),
+				row(_('DNS Helper'), runningBadge(helperRunning))
 			]),
 			card(_('Version and Resources'), [
 				row(_('Concord Version'), verText),
@@ -170,33 +403,164 @@ return view.extend({
 				row(_('Resolution Mode'), dns.enhanced_mode || st.dns_enhanced_mode || 'fake-ip'),
 				row(_('Proxy Mode'), proxy.mode || st.proxy_mode || 'redirect')
 			]),
+			card(_('Proxy Core (concord)'), [
+				row(_('Running Status'), runningBadge(coreRunning)),
+				row(_('PID'), st.concord_pid != null ? String(st.concord_pid) : (st.pid != null ? String(st.pid) : '-')),
+				row(_('Memory Usage (RSS)'), formatKb(coreRss))
+			]),
+			card(_('DNS Tap (chord-helper)'), [
+				row(_('Running Status'), runningBadge(helperRunning)),
+				row(_('PID'), st.helper_pid != null ? String(st.helper_pid) : '-'),
+				row(_('Memory Usage (RSS)'), formatKb(helperRss))
+			]),
 			card(_('Dashboard and Firewall'), [
-				row(_('Zashboard'), uiReady ? _('Ready') : _('Not Installed')),
-				row(_('Service Enabled'), st.enabled ? _('Enabled') : _('Disabled')),
-				row(_('nftables'), nftActive ? ((st.nft_table || 'inet chord') + ' ' + _('Loaded')) : _('Not Loaded'))
+				row(_('Zashboard'), chordUI.badge(uiReady ? _('Ready') : _('Not Installed'), uiReady ? 'ok' : 'neutral')),
+				row(_('Service Enabled'), chordUI.badge(st.enabled ? _('Enabled') : _('Disabled'), st.enabled ? 'ok' : 'neutral')),
+				row(_('nftables'), chordUI.badge(
+					nftActive ? ((st.nft_table || 'inet chord') + ' ' + _('Loaded')) : _('Not Loaded'),
+					nftActive ? 'ok' : 'warning'
+				))
 			])
 		];
+
+		if (uiSource) {
+			cards[cards.length - 1].appendChild(E('div', { 'class': 'chord-muted', 'style': 'margin-top:4px;' }, uiSource));
+		}
 
 		return E('div', {
 			'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;'
 		}, cards);
 	},
 
+	updateDownloadStatus: function(st) {
+		st = st || {};
+		if (this.uiStatusHost) {
+			clearNode(this.uiStatusHost);
+			var ready = !!st.ui_ready;
+			this.uiStatusHost.appendChild(chordUI.badge(ready ? _('Ready') : _('Not Installed'), ready ? 'ok' : 'neutral'));
+		}
+		if (this.coreVersionHost) {
+			clearNode(this.coreVersionHost);
+			var version = st.concord_version || st.version || '';
+			this.coreVersionHost.appendChild(E('code', {}, version !== '' ? version : _('Unknown')));
+			if (this.coreUpdateInfo && this.coreUpdateInfo.latest_tag) {
+				this.coreVersionHost.appendChild(E('span', {}, ' '));
+				var upd = !!this.coreUpdateInfo.update_available;
+				this.coreVersionHost.appendChild(chordUI.badge(
+					upd ? (_('Latest: ') + this.coreUpdateInfo.latest_tag) : _('Up to date'),
+					upd ? 'warning' : 'ok'
+				));
+			}
+		}
+	},
+
 	updateStatus: function(st) {
-		if (!this.statusNode)
-			return;
-		dom.content(this.statusNode, this.buildStatusCards(st || {}));
+		this.statusData = st || {};
+		if (this.statusNode)
+			dom.content(this.statusNode, this.buildStatusCards(this.statusData));
+		this.updateDownloadStatus(this.statusData);
+	},
+
+	render: function(data) {
+		var self = this;
+		data = data || {};
+
+		chordUI.ensureStyles();
+
+		this.statusData = data.status || {};
+		this.globalState = data.globalState || readGlobalState([]);
+		this.coreUpdateInfo = null;
+		this.statusNode = E('div', { 'class': 'cbi-section-node' });
+
+		var actionBar = this.buildActionBar();
+		var serviceSection = this.buildServiceControlSection();
+		var downloadsSection = this.buildDownloadsSection();
+
+		this.updateStatus(this.statusData);
+
+		poll.add(function() {
+			return chordRpc.callStatus().then(function(st) {
+				self.updateStatus(st || {});
+			}, function() {});
+		}, 5);
+
+		return E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, _('Chord Overview')),
+			E('div', { 'class': 'cbi-map-descr' },
+				_('View the status of the Concord proxy core, chord-helper transparent DNS tap, active profile, and firewall.')),
+			actionBar,
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Running Status')),
+				this.statusNode
+			]),
+			serviceSection,
+			downloadsSection
+		]);
 	},
 
 	refreshStatus: function() {
 		var self = this;
 		return chordRpc.callStatus().then(function(st) {
-			self.statusData = st || {};
-			self.updateStatus(self.statusData);
+			self.updateStatus(st || {});
 			return self.statusData;
 		}, function(err) {
 			notify('error', _('Failed to refresh status: ') + (err && err.message ? err.message : ''));
 			return self.statusData;
+		});
+	},
+
+	handleSaveService: function(btn) {
+		var self = this;
+		var state = this.globalState || {};
+		if (btn)
+			btn.disabled = true;
+		var wasRunning = !!(this.statusData && (this.statusData.running || this.statusData.concord_running));
+
+		uci.set('chord', 'global', 'enabled', state.enabled ? '1' : '0');
+		uci.set('chord', 'global', 'profile', trim(state.profile));
+
+		return uci.save().then(function() {
+			return applyUciChanges();
+		}).then(function() {
+			var action = !state.enabled ? 'stop' : (wasRunning ? 'restart' : 'start');
+			return chordRpc.callServiceAction(action).then(function(res) {
+				res = res || {};
+				if (res.ok === false || res.error)
+					notify('error', _('Service action failed: ') + errorText(res, action));
+				else
+					notify('info', _('Service settings applied: ') + action);
+				return self.refreshStatus();
+			});
+		}, function(err) {
+			notify('error', _('Failed to apply service settings: ') + (err && err.message ? err.message : ''));
+			return self.refreshStatus();
+		}).then(function() {
+			if (btn)
+				btn.disabled = false;
+		});
+	},
+
+	handleSaveMirror: function(btn) {
+		var self = this;
+		var state = this.globalState || {};
+		var mirror = trim(state.github_mirror);
+		if (mirror !== '' && !/^https?:\/\/[^\s]+$/i.test(mirror)) {
+			notify('warning', _('GitHub mirror must start with http:// or https://'));
+			return Promise.resolve();
+		}
+		if (btn)
+			btn.disabled = true;
+		uci.set('chord', 'global', 'github_mirror', mirror);
+		return uci.save().then(function() {
+			return applyUciChanges();
+		}).then(function() {
+			state.github_mirror = mirror;
+			notify('info', _('GitHub mirror saved.'));
+		}, function(err) {
+			notify('error', _('Failed to save GitHub mirror: ') + (err && err.message ? err.message : ''));
+		}).then(function() {
+			if (btn)
+				btn.disabled = false;
 		});
 	},
 
@@ -365,7 +729,6 @@ return view.extend({
 		}).then(function(next) {
 			if (!next)
 				return self.refreshStatus();
-			self.statusData = next;
 			self.updateStatus(next);
 			if (next.ui_ready) {
 				self.openUi(next);
