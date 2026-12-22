@@ -754,47 +754,47 @@ return view.extend({
 			var speedKbps = (entry && entry.ip === ip) ? Number(entry.speed_kbps || 0) : 0;
 			var latMs = (entry && entry.ip === ip) ? Number(entry.latency_ms || 0) : 0;
 			var isTesting = !!(self.cardTesting && self.cardTesting[group.id]);
+			var anyTesting = self.isAnyCardTesting() || !!self._autoSelecting || !!self.applying;
 
-			var mainSpeedText = '-';
-			var subSpeedText = '';
-			if (isTesting) {
-				mainSpeedText = _('Testing') + '...';
-				subSpeedText = _('Please wait');
-			} else if (!enabled) {
-				mainSpeedText = '-';
-				subSpeedText = _('Disabled');
+			var mainSpeedText = '';
+			var speedColor = '#2e7d32';
+			if (!enabled) {
+				mainSpeedText = '';
+			} else if (isTesting) {
+				mainSpeedText = '...';
+				speedColor = '#2e7d32';
 			} else if (isIpv4(ip)) {
 				var mbsStr = formatSpeedMBs(speedKbps);
 				if (mbsStr) {
 					mainSpeedText = mbsStr;
-					subSpeedText = (isFinite(latMs) && latMs > 0)
-						? (String(Math.round(latMs)) + ' ' + _('ms') + ' · ' + _('Click to retest'))
-						: _('Click to retest');
 				} else if (isFinite(latMs) && latMs > 0) {
 					mainSpeedText = String(Math.round(latMs)) + ' ' + _('ms');
-					subSpeedText = _('Click to retest');
 				} else {
-					mainSpeedText = _('Click to test');
-					subSpeedText = _('MB/s');
+					mainSpeedText = '-- ' + _('MB/s');
+					speedColor = 'rgba(46,125,50,0.65)';
 				}
 			} else {
-				mainSpeedText = _('Click to test');
-				subSpeedText = _('Auto-Fastest');
+				mainSpeedText = '-- ' + _('MB/s');
+				speedColor = 'rgba(46,125,50,0.65)';
 			}
 
-			var speedTile = E('button', {
+			var tooltipParts = [];
+			if (enabled) {
+				if (isFinite(latMs) && latMs > 0)
+					tooltipParts.push(String(Math.round(latMs)) + ' ' + _('ms'));
+				tooltipParts.push(_('Click to benchmark this platform'));
+			}
+
+			var speedTile = enabled ? E('button', {
 				'type': 'button',
-				'disabled': (!enabled || isTesting) ? 'disabled' : null,
-				'title': enabled ? _('Click to benchmark this platform') : '',
-				'style': 'text-align:right;padding:6px 10px;border-radius:8px;min-width:96px;flex-shrink:0;' +
-					'border:1px solid rgba(128,128,128,0.32);background:rgba(128,128,128,0.08);color:inherit;' +
-					'line-height:1.25;transition:background 0.15s;' +
-					(enabled && !isTesting ? 'cursor:pointer;' : 'cursor:default;opacity:0.65;'),
+				'disabled': anyTesting ? 'disabled' : null,
+				'title': tooltipParts.join(' · '),
+				'style': 'background:none;border:none;padding:2px 4px;margin:0;flex-shrink:0;text-align:right;' +
+					'font-family:monospace;font-weight:700;font-size:135%;line-height:1.2;white-space:nowrap;' +
+					'color:' + speedColor + ';' +
+					(anyTesting ? 'cursor:default;opacity:0.55;' : 'cursor:pointer;'),
 				'click': function() { return self.testCardSpeed(group); }
-			}, [
-				E('div', { 'style': 'font-family:monospace;font-weight:700;font-size:102%;white-space:nowrap;' }, mainSpeedText),
-				subSpeedText ? E('div', { 'class': 'chord-muted', 'style': 'font-size:78%;margin-top:2px;white-space:nowrap;' }, subSpeedText) : E('span', {})
-			]);
+			}, mainSpeedText) : E('span', {});
 
 			var toggle = buildCheckbox(enabled, function(checked) {
 				self.setPlatformEnabled(group, checked);
@@ -835,17 +835,23 @@ return view.extend({
 		}));
 	},
 
+	isAnyCardTesting: function() {
+		var map = this.cardTesting || {};
+		return Object.keys(map).some(function(k) { return !!map[k]; });
+	},
+
 	testCardSpeed: function(group) {
 		var self = this;
 		if (!group || !this.isPlatformEnabled(group))
 			return Promise.resolve();
-		this.cardTesting = this.cardTesting || {};
-		if (this.cardTesting[group.id])
+		if (this.applying || this._autoSelecting || this.isAnyCardTesting())
 			return Promise.resolve();
+		this.cardTesting = this.cardTesting || {};
 
 		var entry = this.platformStatusEntry(group.id);
 		var ip = (entry && entry.ip) || trim(this.data[group.slots[0].key]);
 		this.cardTesting[group.id] = true;
+		this.setSpeedBusy(true);
 		this.renderPlatformCards();
 
 		if (isIpv4(ip)) {
@@ -867,6 +873,7 @@ return view.extend({
 				notify('error', _('Speed test failed: ') + errText(err));
 			}).then(function() {
 				self.cardTesting[group.id] = false;
+				self.setSpeedBusy(false);
 				self.renderPlatformCards();
 			});
 		}
@@ -886,6 +893,7 @@ return view.extend({
 			notify('error', _('Auto-select failed: ') + errText(err));
 		}).then(function() {
 			self.cardTesting[group.id] = false;
+			self.setSpeedBusy(false);
 			self.renderPlatformCards();
 		});
 	},
@@ -1297,7 +1305,7 @@ return view.extend({
 
 	handleAutoSelectAll: function() {
 		var self = this;
-		if (this.applying || this._autoSelecting)
+		if (this.applying || this._autoSelecting || this.isAnyCardTesting())
 			return Promise.resolve();
 
 		var enabledGroups = PLATFORM_GROUPS.filter(function(g) {

@@ -11,17 +11,23 @@ XBOX_SPEED_CACHE="$XBOX_RUNTIME_DIR/speed-cache.tsv"
 
 xbox_cache_speed() {
 	local grp="$1" ip="$2" spd="${3:-0}" lat="${4:-0}"
-	local now tmp
+	local now tmp lock_file
 	[ -n "$grp" ] && [ -n "$ip" ] || return 0
 	mkdir -p "$XBOX_RUNTIME_DIR" 2>/dev/null || true
 	now=$(date +%s 2>/dev/null || printf '0')
-	tmp="${XBOX_SPEED_CACHE}.tmp.$$"
-	{
-		if [ -r "$XBOX_SPEED_CACHE" ]; then
-			awk -F '\t' -v g="$grp" -v ip="$ip" 'NF >= 4 && !($1 == g && $2 == ip)' "$XBOX_SPEED_CACHE"
+	lock_file="$XBOX_RUNTIME_DIR/speed-cache.lock"
+	(
+		if command -v flock >/dev/null 2>&1; then
+			flock -w 3 8 2>/dev/null || true
 		fi
-		printf '%s\t%s\t%s\t%s\t%s\n' "$grp" "$ip" "$spd" "$lat" "$now"
-	} > "$tmp" 2>/dev/null && mv -f "$tmp" "$XBOX_SPEED_CACHE" 2>/dev/null || rm -f "$tmp"
+		tmp="${XBOX_SPEED_CACHE}.tmp.$$"
+		{
+			if [ -r "$XBOX_SPEED_CACHE" ]; then
+				awk -F '\t' -v g="$grp" -v ip="$ip" 'NF >= 4 && !($1 == g && $2 == ip)' "$XBOX_SPEED_CACHE"
+			fi
+			printf '%s\t%s\t%s\t%s\t%s\n' "$grp" "$ip" "$spd" "$lat" "$now"
+		} > "$tmp" 2>/dev/null && mv -f "$tmp" "$XBOX_SPEED_CACHE" 2>/dev/null || rm -f "$tmp"
+	) 8>"$lock_file"
 }
 
 xbox_lookup_speed() {
@@ -159,12 +165,12 @@ rpc_apply() {
 			if command -v flock >/dev/null 2>&1; then
 				exec 9>"$lock_file" 2>/dev/null || exit 0
 				flock -n 9 2>/dev/null || exit 0
-				rpc_auto_select '{"group":"all"}' >/dev/null 2>&1 || true
+				XBOX_AUTO_LOCKED=1 rpc_auto_select '{"group":"all"}' >/dev/null 2>&1 || true
 				/etc/init.d/chord-xbox restart >/dev/null 2>&1 || true
 			else
 				mkdir "$lock_dir" 2>/dev/null || exit 0
 				trap 'rmdir "$lock_dir" 2>/dev/null || true' EXIT INT TERM
-				rpc_auto_select '{"group":"all"}' >/dev/null 2>&1 || true
+				XBOX_AUTO_LOCKED=1 rpc_auto_select '{"group":"all"}' >/dev/null 2>&1 || true
 				/etc/init.d/chord-xbox restart >/dev/null 2>&1 || true
 			fi
 		) </dev/null >/dev/null 2>&1 &
@@ -678,7 +684,19 @@ rpc_auto_select() {
 	local rows='' gname cip note best1_ip='' best1_lat='' best1_spd=0 best2_ip='' best2_lat='' best2_spd=0
 	local p_opt='' b_opt='' changed=0 oknum work idx running i
 	local r_ip r_note r_ok r_lat r_spd r_code better
-	local tab max_cands=18 batch_size=6
+	local tab max_cands=18 batch_size=6 lock_file="$XBOX_RUNTIME_DIR/auto_select.lock"
+
+	if [ "${XBOX_AUTO_LOCKED:-0}" != "1" ] && command -v flock >/dev/null 2>&1; then
+		mkdir -p "$XBOX_RUNTIME_DIR" 2>/dev/null || true
+		exec 9>"$lock_file" 2>/dev/null || true
+		if ! flock -n 9 2>/dev/null; then
+			json_init
+			json_add_boolean ok 0
+			json_add_string error "Another auto-select task is already running, please wait."
+			json_dump
+			return 0
+		fi
+	fi
 
 	if [ -n "$input" ]; then
 		json_init
