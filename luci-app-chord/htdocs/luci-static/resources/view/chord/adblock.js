@@ -1131,14 +1131,34 @@ return view.extend({
 		var start = (this.logPage - 1) * pageSize;
 		var pageItems = items.slice(start, start + pageSize);
 
+		function summarizeAnswers(raw) {
+			var arr = Array.isArray(raw)
+				? raw.map(function(x) { return trim(x); }).filter(Boolean)
+				: (raw ? String(raw).split(/,\s*/).map(trim).filter(Boolean) : []);
+			if (!arr.length)
+				return { short: '—', full: '' };
+			var full = arr.join(', ');
+			var ipFirst = null;
+			for (var i = 0; i < arr.length; i++) {
+				if (/^(\d{1,3}\.){3}\d{1,3}$/.test(arr[i]) || arr[i].indexOf(':') >= 0) {
+					ipFirst = arr[i];
+					break;
+				}
+			}
+			var head = ipFirst || arr[0];
+			var extra = arr.length - 1;
+			var shortText = extra > 0 ? (head + ' (+' + extra + ')') : head;
+			return { short: shortText, full: full, hasMore: extra > 0 || head.length > 32 };
+		}
+
 		pageItems.forEach(function(item) {
 			var domain = trim(item.domain) || '—';
-			var answers = Array.isArray(item.answers) ? item.answers.join(', ') : (item.answers ? String(item.answers) : '');
+			var ansInfo = summarizeAnswers(item.answers);
 			var clientText = item.client_name
 				? String(item.client_name) + ' (' + String(item.client_ip || '') + ')'
 				: String(item.client_ip || '—');
 
-			var btnGroup = E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 4px;' });
+			var btnGroup = E('div', { 'style': 'display: inline-flex; flex-wrap: nowrap; gap: 4px;' });
 			[
 				['direct', 'cbi-button-action'],
 				['proxy', 'cbi-button-neutral'],
@@ -1147,23 +1167,45 @@ return view.extend({
 			].forEach(function(def) {
 				btnGroup.appendChild(E('button', {
 					'class': 'btn cbi-button ' + def[1],
-					'style': 'padding: 2px 6px; font-size: 85%;',
+					'style': 'padding: 2px 6px; font-size: 85%; white-space: nowrap;',
 					'click': function() {
 						self.doQuickOverride(def[0], domain, btnGroup);
 					}
 				}, shortActionLabel(def[0])));
 			});
 
+			var ansCell = E('td', {
+				'title': ansInfo.full || '—',
+				'style': 'max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace;' + (ansInfo.hasMore ? ' cursor: pointer;' : '')
+			}, ansInfo.short);
+			if (ansInfo.hasMore) {
+				var expanded = false;
+				ansCell.addEventListener('click', function() {
+					expanded = !expanded;
+					if (expanded) {
+						ansCell.style.whiteSpace = 'normal';
+						ansCell.style.overflow = 'visible';
+						ansCell.style.wordBreak = 'break-all';
+						ansCell.textContent = ansInfo.full;
+					} else {
+						ansCell.style.whiteSpace = 'nowrap';
+						ansCell.style.overflow = 'hidden';
+						ansCell.style.wordBreak = '';
+						ansCell.textContent = ansInfo.short;
+					}
+				});
+			}
+
 			self.logBody.appendChild(E('tr', {}, [
 				E('td', { 'style': 'white-space: nowrap;' }, formatTime(item.ts)),
-				E('td', { 'style': 'word-break: break-all;' }, clientText),
-				E('td', { 'style': 'font-family: monospace; word-break: break-all;' }, domain),
-				E('td', {}, item.qtype || '—'),
+				E('td', { 'title': clientText, 'style': 'max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;' }, clientText),
+				E('td', { 'title': domain, 'style': 'max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace;' }, domain),
+				E('td', { 'style': 'white-space: nowrap;' }, item.qtype || '—'),
 				E('td', { 'style': 'color: ' + statusColor(item.status) + '; font-weight: 600; white-space: nowrap;' }, statusLabel(item.status)),
-				E('td', {}, item.rcode || '—'),
-				E('td', { 'style': 'max-width: 260px; word-break: break-all; font-family: monospace;' }, answers || '—'),
+				E('td', { 'style': 'white-space: nowrap;' }, item.rcode || '—'),
+				ansCell,
 				E('td', { 'style': 'white-space: nowrap;' }, formatLatency(item.latency_us)),
-				E('td', {}, btnGroup)
+				E('td', { 'style': 'white-space: nowrap;' }, btnGroup)
 			]));
 		});
 
