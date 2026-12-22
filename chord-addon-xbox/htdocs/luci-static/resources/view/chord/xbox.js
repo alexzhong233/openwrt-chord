@@ -156,10 +156,8 @@ var PLATFORM_GROUPS = [
 		],
 		domains: [
 			'blzddist1-a.akamaihd.net',
-			'downloader.battle.net',
-			'us.cdn.blizzard.com',
-			'eu.cdn.blizzard.com',
-			'kr.cdn.blizzard.com'
+			'blzddistkr1-a.akamaihd.net',
+			'downloader.battle.net'
 		]
 	}
 ];

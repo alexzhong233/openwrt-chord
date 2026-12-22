@@ -34,7 +34,5 @@ nintendo	ns_ip	ctest-ul-lp1.cdn.nintendo.net
 nintendo	ns_ip	ctest-dl-lp1.cdn.nintendo.net
 ea	ea_ip	origin-a.akamaihd.net
 battlenet	battle_ip	blzddist1-a.akamaihd.net
+battlenet	battle_ip	blzddistkr1-a.akamaihd.net
 battlenet	battle_ip	downloader.battle.net
-battlenet	battle_ip	us.cdn.blizzard.com
-battlenet	battle_ip	eu.cdn.blizzard.com
-battlenet	battle_ip	kr.cdn.blizzard.com
