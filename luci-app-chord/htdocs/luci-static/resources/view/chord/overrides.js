@@ -39,7 +39,7 @@ function unwrapResult(res) {
 
 function errText(e) {
 	if (!e)
-		return _('未知错误');
+		return _('Unknown error');
 	if (typeof e === 'string')
 		return e;
 	if (e.message)
@@ -54,19 +54,19 @@ function errText(e) {
 }
 
 function notifyError(e) {
-	ui.addNotification(null, E('p', {}, _('操作失败：') + errText(e)), 'error');
+	ui.addNotification(null, E('p', {}, _('Operation failed: ') + errText(e)), 'error');
 }
 
 function actionLabel(action) {
 	switch (action) {
 	case 'proxy':
-		return _('Proxy（代理）');
+		return _('Proxy');
 	case 'block':
-		return _('Block（拦截）');
+		return _('Block');
 	case 'allow':
-		return _('Allow（放行）');
+		return _('Allow');
 	default:
-		return _('Direct（直连）');
+		return _('Direct');
 	}
 }
 
@@ -129,7 +129,7 @@ function confirmModal(title, message, okLabel, okClass, onOk) {
 	buttons.push(E('button', {
 		'class': 'btn',
 		'click': function() { ui.hideModal(); }
-	}, _('取消')));
+	}, _('Cancel')));
 
 	var okBtn = E('button', {
 		'class': 'btn cbi-button ' + (okClass || 'cbi-button-apply'),
@@ -138,7 +138,7 @@ function confirmModal(title, message, okLabel, okClass, onOk) {
 			ui.hideModal();
 			Promise.resolve().then(onOk).catch(notifyError);
 		}
-	}, okLabel || _('确定'));
+	}, okLabel || _('OK'));
 
 	buttons.push(okBtn);
 
@@ -155,7 +155,7 @@ return view.extend({
 			return (profile ? callListGroupsProfile(profile) : callListGroups()).then(function(raw) {
 				var res = unwrapResult(raw);
 				if (res && res.ok === false)
-					throw new Error(res.error || _('无法读取策略组'));
+					throw new Error(res.error || _('Unable to read policy groups'));
 				res = res || {};
 				return {
 					groups: Array.isArray(res.groups) ? res.groups.map(function(g) { return trim(g); }).filter(function(g) { return g.length > 0; }) : [],
@@ -209,7 +209,7 @@ return view.extend({
 	},
 
 	statusTextForMissing: function(group) {
-		return _('目标组不存在，编译时将回退到 MATCH 目标组：') + (this.matchTarget || _('（未知）'));
+		return _('Target group does not exist; compile will fall back to the MATCH target group: ') + (this.matchTarget || _('(unknown)'));
 	},
 
 	buildGroupSelect: function(current, placeholder, onSelect, disabled) {
@@ -218,7 +218,7 @@ return view.extend({
 		if (disabled)
 			sel.disabled = true;
 
-		var def = E('option', { 'value': '' }, placeholder || _('默认（使用 MATCH 目标组）'));
+		var def = E('option', { 'value': '' }, placeholder || _('Default (use MATCH target group)'));
 		if (!current)
 			def.selected = true;
 		sel.appendChild(def);
@@ -231,7 +231,7 @@ return view.extend({
 		});
 
 		if (current && this.isMissingGroup(current)) {
-			var o = E('option', { 'value': current }, current + ' ' + _('（不存在，将回退 MATCH）'));
+			var o = E('option', { 'value': current }, current + ' ' + _('(missing, fallback to MATCH)'));
 			o.selected = true;
 			sel.appendChild(o);
 		}
@@ -249,7 +249,7 @@ return view.extend({
 			'class': 'cbi-input-text',
 			'style': 'width: 100%; min-width: 140px;',
 			'value': current || '',
-			'placeholder': _('输入目标策略组名称'),
+			'placeholder': _('Enter target policy group name'),
 			'disabled': disabled ? 'disabled' : null
 		});
 		input.addEventListener('input', function() { onInput(trim(input.value)); });
@@ -268,26 +268,26 @@ return view.extend({
 
 		return this.buildGroupSelect(
 			row.target_group,
-			_('默认（MATCH 目标组：') + (this.matchTarget || _('自动')) + _('）'),
+			_('Default (MATCH target group: ') + (this.matchTarget || _('auto')) + _(')'),
 			function(v) { row.target_group = v; }
 		);
 	},
 
 	buildStatusCell: function(row) {
 		if (row.action !== 'proxy')
-			return E('span', { 'style': 'opacity: 0.7;' }, _('不适用'));
+			return E('span', { 'style': 'opacity: 0.7;' }, _('N/A'));
 
 		if (this.groupsData.error)
-			return E('span', { 'style': 'color: #b45309;' }, _('策略组列表不可用，无法校验目标组'));
+			return E('span', { 'style': 'color: #b45309;' }, _('Policy group list unavailable; cannot verify target group'));
 
 		if (row.target_group) {
 			if (this.isMissingGroup(row.target_group))
 				return E('span', { 'style': 'color: #b45309;' }, this.statusTextForMissing(row.target_group));
-			return E('span', { 'style': 'color: #2e7d32;' }, _('已匹配策略组'));
+			return E('span', { 'style': 'color: #2e7d32;' }, _('Matched policy group'));
 		}
 
 		return E('span', { 'style': 'opacity: 0.85;' },
-			_('使用 MATCH 目标组：') + (this.matchTarget || _('（自动）')));
+			_('Using MATCH target group: ') + (this.matchTarget || _('(auto)')));
 	},
 
 	buildRow: function(row) {
@@ -324,7 +324,7 @@ return view.extend({
 					self.rows.splice(idx, 1);
 				self.rerender();
 			}
-		}, _('删除'));
+		}, _('Delete'));
 
 		return E('tr', {}, [
 			E('td', { 'style': 'vertical-align: top;' }, actionSel),
@@ -346,7 +346,7 @@ return view.extend({
 			ACTIONS.map(function(a) {
 				return E('span', {
 					'style': 'padding: 2px 10px; border: 1px solid rgba(128,128,128,0.4); border-radius: 12px; font-size: 90%;'
-				}, actionLabel(a) + '：' + counts[a]);
+				}, actionLabel(a) + _(': ') + counts[a]);
 			}));
 	},
 
@@ -357,7 +357,7 @@ return view.extend({
 		if (!this.rows.length) {
 			tbody.appendChild(E('tr', {}, [
 				E('td', { 'colspan': '5', 'style': 'text-align: center; opacity: 0.7; padding: 16px;' },
-					_('暂无置顶覆盖规则，可在下方添加。'))
+					_('No top override rules yet. Add one below.'))
 			]));
 		} else {
 			this.rows.forEach(function(row) {
@@ -367,11 +367,11 @@ return view.extend({
 
 		return E('table', { 'class': 'table', 'style': 'width: 100%; border-collapse: collapse;' }, [
 			E('thead', {}, E('tr', {}, [
-				E('th', { 'style': 'text-align: left;' }, _('动作')),
-				E('th', { 'style': 'text-align: left;' }, _('域名 / 匹配条件')),
-				E('th', { 'style': 'text-align: left;' }, _('目标策略组')),
-				E('th', { 'style': 'text-align: left;' }, _('状态与回退提示')),
-				E('th', { 'style': 'text-align: left;' }, _('操作'))
+				E('th', { 'style': 'text-align: left;' }, _('Action')),
+				E('th', { 'style': 'text-align: left;' }, _('Domain / Match condition')),
+				E('th', { 'style': 'text-align: left;' }, _('Target Policy Group')),
+				E('th', { 'style': 'text-align: left;' }, _('Status / Fallback')),
+				E('th', { 'style': 'text-align: left;' }, _('Actions'))
 			])),
 			tbody
 		]);
@@ -400,7 +400,7 @@ return view.extend({
 			'class': 'cbi-input-text',
 			'style': 'width: 100%; min-width: 220px; font-family: monospace;',
 			'value': f.domains || '',
-			'placeholder': _('多个域名以逗号或换行分隔')
+			'placeholder': _('Separate multiple domains with commas or newlines')
 		});
 		domainInput.addEventListener('input', function() { f.domains = domainInput.value; });
 		domainInput.addEventListener('change', function() { f.domains = domainInput.value; });
@@ -413,7 +413,7 @@ return view.extend({
 		} else {
 			targetControl = this.buildGroupSelect(
 				f.target_group,
-				_('默认（MATCH 目标组：') + (this.matchTarget || _('自动')) + _('）'),
+				_('Default (MATCH target group: ') + (this.matchTarget || _('auto')) + _(')'),
 				function(v) { f.target_group = v; }
 			);
 		}
@@ -423,7 +423,7 @@ return view.extend({
 			'click': function() {
 				var parts = String(f.domains || '').split(/[\s,]+/).map(trim).filter(function(x) { return x.length > 0; });
 				if (!parts.length) {
-					ui.addNotification(null, E('p', {}, _('请输入至少一个域名。')), 'warning');
+					ui.addNotification(null, E('p', {}, _('Enter at least one domain.')), 'warning');
 					return;
 				}
 				parts.forEach(function(domain) {
@@ -440,34 +440,34 @@ return view.extend({
 					f.target_group = '';
 				self.rerender();
 			}
-		}, _('添加覆盖规则'));
+		}, _('Add Override Rule'));
 
 		var warning = '';
 		if (f.action === 'proxy' && f.target_group && this.isMissingGroup(f.target_group))
 			warning = this.statusTextForMissing(f.target_group);
 
 		return E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('添加置顶覆盖')),
+			E('h3', {}, _('Add Top Override')),
 			E('div', { 'class': 'cbi-value' }, [
-				E('label', { 'class': 'cbi-value-title' }, _('动作')),
+				E('label', { 'class': 'cbi-value-title' }, _('Action')),
 				E('div', { 'class': 'cbi-value-field' }, actionSel)
 			]),
 			E('div', { 'class': 'cbi-value' }, [
-				E('label', { 'class': 'cbi-value-title' }, _('域名 / 匹配条件')),
+				E('label', { 'class': 'cbi-value-title' }, _('Domain / Match condition')),
 				E('div', { 'class': 'cbi-value-field' }, [
 					domainInput,
 					E('div', { 'class': 'cbi-value-description' },
-						_('支持 PassWall 风格匹配：domain.tld、full:domain.tld、domain:domain.tld、keyword:foo。'))
+						_('Supports PassWall-style matching: domain.tld, full:domain.tld, domain:domain.tld, keyword:foo.'))
 				])
 			]),
 			E('div', { 'class': 'cbi-value' }, [
-				E('label', { 'class': 'cbi-value-title' }, _('目标策略组')),
+				E('label', { 'class': 'cbi-value-title' }, _('Target Policy Group')),
 				E('div', { 'class': 'cbi-value-field' }, [
 					targetControl,
 					E('div', { 'class': 'cbi-value-description' },
 						f.action === 'proxy'
-							? _('仅 Proxy 动作使用目标策略组；所选组不存在时编译阶段自动回退到 MATCH 目标组。')
-							: _('仅 Proxy 动作可指定目标策略组。')),
+							? _('Only the Proxy action uses a target policy group; missing groups fall back to the MATCH target group at compile time.')
+							: _('Only the Proxy action can specify a target policy group.')),
 					warning ? E('div', { 'style': 'color: #b45309; margin-top: 4px;' }, warning) : ''
 				])
 			]),
@@ -480,27 +480,27 @@ return view.extend({
 		var gd = this.groupsData;
 		var children = [];
 
-		children.push(E('h2', {}, _('Chord 置顶覆盖')));
+		children.push(E('h2', {}, _('Chord Top Overrides')));
 		children.push(E('div', { 'class': 'cbi-map-descr' },
-			_('兼容 PassWall 风格的置顶覆写。规则会在编译阶段注入配置顶部，优先于内置规则：Allow 豁免广告拦截并走正常路由；Direct 强制 real-ip 直连；Proxy 强制 fake-ip 代理并置于 geosite_cn 之前；Block 强制 real-ip 以落入 DNS 拒绝策略。')));
+			_('PassWall-style top overrides. Rules are injected at the top of the config during compile, ahead of built-in rules: Allow exempts adblock and routes normally; Direct forces real-ip direct; Proxy forces fake-ip proxy ahead of geosite_cn; Block forces real-ip to hit the DNS reject policy.')));
 
 		if (gd.error) {
 			children.push(E('div', {
 				'style': 'margin: 8px 0; padding: 8px 12px; border-left: 4px solid #d9534f;'
 			}, [
-				E('strong', {}, _('无法读取策略组列表：')),
+				E('strong', {}, _('Unable to read policy group list: ')),
 				' ',
 				E('span', {}, gd.error),
 				E('div', { 'style': 'margin-top: 4px; opacity: 0.85;' },
-					_('仍可编辑覆盖规则，但暂时无法校验目标策略组是否存在；缺失的目标组将在编译时回退到 MATCH 目标组。'))
+					_('You can still edit overrides, but target policy groups cannot be verified; missing groups fall back to the MATCH target group at compile time.'))
 			]));
 		} else {
 			children.push(E('div', {
 				'style': 'margin: 8px 0; padding: 8px 12px; border-left: 4px solid #3b82f6;'
 			}, [
-				E('span', {}, _('已读取策略组：') + this.groups.length + _(' 个；MATCH 目标组：') + (this.matchTarget || _('未检测到'))),
+				E('span', {}, _('Loaded policy groups: ') + this.groups.length + _('; MATCH target group: ') + (this.matchTarget || _('Not detected'))),
 				this.groupsData.rule_providers.length
-					? E('span', {}, '；' + _('规则提供者：') + this.groupsData.rule_providers.join(', '))
+					? E('span', {}, _('; ') + _('Rule providers: ') + this.groupsData.rule_providers.join(', '))
 					: ''
 			]));
 		}
@@ -508,7 +508,7 @@ return view.extend({
 		children.push(this.buildSummary());
 
 		children.push(E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('覆盖规则表')),
+			E('h3', {}, _('Override Rules')),
 			this.buildTable()
 		]));
 
@@ -519,15 +519,15 @@ return view.extend({
 				E('button', {
 					'class': 'btn cbi-button cbi-button-apply',
 					'click': function(ev) { self.handleSaveApply(ev, '0'); }
-				}, _('保存并应用')),
+				}, _('Save & Apply')),
 				E('button', {
 					'class': 'btn cbi-button cbi-button-save',
 					'click': function(ev) { self.handleSave(ev); }
-				}, _('保存')),
+				}, _('Save')),
 				E('button', {
 					'class': 'btn cbi-button cbi-button-reset',
 					'click': function(ev) { self.handleReset(ev); }
-				}, _('放弃修改'))
+				}, _('Revert Changes'))
 			])
 		]));
 
@@ -554,9 +554,9 @@ return view.extend({
 			var row = this.rows[i];
 			row.domain = trim(row.domain);
 			if (!row.domain)
-				return Promise.reject(new Error(_('覆盖域名不能为空。')));
+				return Promise.reject(new Error(_('Override domain cannot be empty.')));
 			if (ACTIONS.indexOf(row.action) < 0)
-				return Promise.reject(new Error(_('无效的覆盖动作：') + row.action));
+				return Promise.reject(new Error(_('Invalid override action: ') + row.action));
 			row.target_group = row.action === 'proxy' ? trim(row.target_group) : '';
 		}
 		return Promise.resolve();
@@ -610,7 +610,7 @@ return view.extend({
 			(profile ? callListGroupsProfile(profile) : callListGroups()).then(function(raw) {
 				var res = unwrapResult(raw);
 				if (res && res.ok === false)
-					throw new Error(res.error || _('无法读取策略组'));
+					throw new Error(res.error || _('Unable to read policy groups'));
 				res = res || {};
 				return {
 					groups: Array.isArray(res.groups) ? res.groups.map(function(g) { return trim(g); }).filter(function(g) { return g.length > 0; }) : [],
@@ -635,7 +635,7 @@ return view.extend({
 		return this.saveSettings().then(function() {
 			return self.reloadFromUci();
 		}).then(function() {
-			ui.addNotification(null, E('p', {}, _('置顶覆盖规则已保存。')), 'info');
+			ui.addNotification(null, E('p', {}, _('Top override rules saved.')), 'info');
 		}).catch(notifyError);
 	},
 
@@ -654,7 +654,7 @@ return view.extend({
 			return uci.revert('chord').then(function() {
 				return self.reloadFromUci();
 			}).then(function() {
-				ui.addNotification(null, E('p', {}, _('已放弃未保存的修改。')), 'info');
+				ui.addNotification(null, E('p', {}, _('Unsaved changes discarded.')), 'info');
 			}).catch(notifyError);
 		}
 		window.location.reload();

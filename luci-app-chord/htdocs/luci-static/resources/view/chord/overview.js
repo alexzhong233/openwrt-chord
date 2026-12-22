@@ -52,32 +52,32 @@ return view.extend({
 				'class': 'btn cbi-button cbi-button-positive',
 				'type': 'button',
 				'click': function() { return self.handleAction('start'); }
-			}, _('启动')),
+			}, _('Start')),
 			E('button', {
 				'class': 'btn cbi-button cbi-button-negative',
 				'type': 'button',
 				'click': function() { return self.handleAction('stop'); }
-			}, _('停止')),
+			}, _('Stop')),
 			E('button', {
 				'class': 'btn cbi-button cbi-button-action',
 				'type': 'button',
 				'click': function() { return self.handleAction('restart'); }
-			}, _('重启')),
+			}, _('Restart')),
 			E('button', {
 				'class': 'btn cbi-button cbi-button-action',
 				'type': 'button',
 				'click': function() { return self.handleAction('reload'); }
-			}, _('热重载 (SIGHUP)')),
+			}, _('Hot Reload (SIGHUP)')),
 			E('button', {
 				'class': 'btn cbi-button cbi-button-action',
 				'type': 'button',
 				'click': function() { return self.handleOpenUi(); }
-			}, _('打开 Zashboard 面板')),
+			}, _('Open Zashboard Dashboard')),
 			E('button', {
 				'class': 'btn cbi-button cbi-button-action',
 				'type': 'button',
 				'click': function() { return self.handleInstallUi(); }
-			}, _('下载 / 更新 Zashboard'))
+			}, _('Download / Update Zashboard'))
 		]);
 
 		poll.add(function() {
@@ -88,14 +88,14 @@ return view.extend({
 		}, 5);
 
 		return E('div', { 'class': 'cbi-map' }, [
-			E('h2', {}, _('Chord 概览')),
-			E('div', { 'class': 'cbi-map-descr' }, _('查看 Concord 代理内核、chord-helper 透明 DNS 探针、当前配置及防火墙运行状态。')),
+			E('h2', {}, _('Chord Overview')),
+			E('div', { 'class': 'cbi-map-descr' }, _('View the status of the Concord proxy core, chord-helper transparent DNS tap, active profile, and firewall.')),
 			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('运行状态')),
+				E('h3', {}, _('Running Status')),
 				this.statusNode
 			]),
 			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('服务控制')),
+				E('h3', {}, _('Service Control')),
 				buttons
 			])
 		]);
@@ -114,7 +114,7 @@ return view.extend({
 
 		function row(label, value) {
 			return E('div', { 'style': 'margin:2px 0;' }, [
-				E('span', { 'style': 'opacity:0.75;' }, label + '：'),
+				E('span', { 'style': 'opacity:0.75;' }, label + _(': ')),
 				E('strong', {}, value)
 			]);
 		}
@@ -126,30 +126,30 @@ return view.extend({
 		}
 
 		var cards = [
-			card(_('代理内核 (concord)'), [
-				row(_('运行状态'), coreRunning ? _('运行中') : _('已停止')),
+			card(_('Proxy Core (concord)'), [
+				row(_('Running Status'), coreRunning ? _('Running') : _('Stopped')),
 				row(_('PID'), st.concord_pid != null ? String(st.concord_pid) : (st.pid != null ? String(st.pid) : '-')),
-				row(_('内存占用 (RSS)'), formatKb(st.concord_rss_kb != null ? st.concord_rss_kb : st.rss_kb))
+				row(_('Memory Usage (RSS)'), formatKb(st.concord_rss_kb != null ? st.concord_rss_kb : st.rss_kb))
 			]),
-			card(_('DNS 探针 (chord-helper)'), [
-				row(_('运行状态'), helperRunning ? _('运行中') : _('已停止')),
+			card(_('DNS Tap (chord-helper)'), [
+				row(_('Running Status'), helperRunning ? _('Running') : _('Stopped')),
 				row(_('PID'), st.helper_pid != null ? String(st.helper_pid) : '-'),
-				row(_('内存占用 (RSS)'), formatKb(st.helper_rss_kb))
+				row(_('Memory Usage (RSS)'), formatKb(st.helper_rss_kb))
 			]),
-			card(_('版本与配置'), [
-				row(_('Concord 版本'), version !== '' ? version : _('未知')),
-				row(_('当前配置'), activeProfile !== '' ? activeProfile : _('未选择')),
-				row(_('启用开关'), st.enabled ? _('已启用') : _('已禁用'))
+			card(_('Version and Configuration'), [
+				row(_('Concord Version'), version !== '' ? version : _('Unknown')),
+				row(_('Active Profile'), activeProfile !== '' ? activeProfile : _('Not Selected')),
+				row(_('Service Enabled'), st.enabled ? _('Enabled') : _('Disabled'))
 			]),
-			card(_('DNS 与透明代理'), [
-				row(_('DNS 模式'), (dns.access_mode || st.dns_access_mode || 'dnat') + ' / ' + (dns.mode || 'managed')),
-				row(_('代理模式'), proxy.mode || st.proxy_mode || 'redirect'),
-				row(_('总内存占用 (RSS)'), formatKb(st.memory_rss_kb))
+			card(_('DNS and Transparent Proxy'), [
+				row(_('DNS Mode'), (dns.access_mode || st.dns_access_mode || 'dnat') + ' / ' + (dns.mode || 'managed')),
+				row(_('Proxy Mode'), proxy.mode || st.proxy_mode || 'redirect'),
+				row(_('Total Memory Usage (RSS)'), formatKb(st.memory_rss_kb))
 			]),
-			card(_('面板与防火墙'), [
-				row(_('Zashboard 面板'), uiReady ? _('已就绪') : _('未安装')),
-				row(_('面板目录'), uiSource !== '' ? uiSource : '-'),
-				row(_('nftables'), nftActive ? ((st.nft_table || 'inet chord') + ' ' + _('已加载')) : _('未加载'))
+			card(_('Dashboard and Firewall'), [
+				row(_('Zashboard'), uiReady ? _('Ready') : _('Not Installed')),
+				row(_('Dashboard Directory'), uiSource !== '' ? uiSource : '-'),
+				row(_('nftables'), nftActive ? ((st.nft_table || 'inet chord') + ' ' + _('Loaded')) : _('Not Loaded'))
 			])
 		];
 

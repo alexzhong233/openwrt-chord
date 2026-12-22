@@ -5,130 +5,130 @@
 
 return view.extend({
 	render: function() {
-		var m = new form.Map('chord', _('Chord 透明代理'),
-			_('配置 nftables 透明代理模式（Redirect / TPROXY）、IPv4/IPv6 双栈、LAN / WireGuard 入站接口、@china_ip 旁路、cgroupv2 排除及设备访问控制。'));
+		var m = new form.Map('chord', _('Chord Transparent Proxy'),
+			_('Configure nftables transparent proxy mode (Redirect / TPROXY), IPv4/IPv6 dual stack, LAN / WireGuard inbound interfaces, @china_ip bypass, cgroupv2 exclusions, and device access control.'));
 
-		var s = m.section(form.NamedSection, 'proxy', 'proxy', _('透明代理数据面'));
+		var s = m.section(form.NamedSection, 'proxy', 'proxy', _('Transparent Proxy Data Plane'));
 		s.addremove = false;
 
-		var o = s.option(form.ListValue, 'mode', _('转发模式'),
-			_('Redirect（推荐，TCP-only）：原生兼容高通 NSS 硬件加速、UU 加速器与 WireGuard；TPROXY：支持 TCP+UDP 透明代理，需要策略路由。'));
-		o.value('redirect', _('Redirect（NAT，推荐）'));
-		o.value('tproxy', _('TPROXY（TCP+UDP）'));
+		var o = s.option(form.ListValue, 'mode', _('Forwarding Mode'),
+			_('Redirect (recommended, TCP-only): natively compatible with Qualcomm NSS hardware acceleration, UU accelerator, and WireGuard. TPROXY: supports TCP+UDP transparent proxy and requires policy routing.'));
+		o.value('redirect', _('Redirect (NAT, recommended)'));
+		o.value('tproxy', _('TPROXY (TCP+UDP)'));
 		o.default = 'redirect';
 		o.rmempty = false;
 
-		o = s.option(form.Value, 'redir_port', _('Redirect 端口'));
+		o = s.option(form.Value, 'redir_port', _('Redirect Port'));
 		o.datatype = 'port';
 		o.placeholder = '7891';
 		o.default = '7891';
 		o.depends('mode', 'redirect');
 
-		o = s.option(form.Value, 'tproxy_port', _('TPROXY 端口'));
+		o = s.option(form.Value, 'tproxy_port', _('TPROXY Port'));
 		o.datatype = 'port';
 		o.placeholder = '7892';
 		o.default = '7892';
 		o.depends('mode', 'tproxy');
 
-		o = s.option(form.Value, 'mixed_port', _('混合代理端口 (HTTP/SOCKS5)'));
+		o = s.option(form.Value, 'mixed_port', _('Mixed Proxy Port (HTTP/SOCKS5)'));
 		o.datatype = 'port';
 		o.placeholder = '7890';
 		o.default = '7890';
 
-		o = s.option(form.DynamicList, 'lan_inbound_interface', _('入站接口（LAN / WireGuard）'),
-			_('留空则默认仅代理 lan（br-lan）。如需让 WireGuard（如 wg0）或其他内网接口也走透明代理，在此手动添加逻辑网络名或网卡名（注意同时保留 lan）。'));
+		o = s.option(form.DynamicList, 'lan_inbound_interface', _('Inbound Interfaces (LAN / WireGuard)'),
+			_('Leave empty to proxy only lan (br-lan) by default. To include WireGuard (e.g. wg0) or other internal interfaces, add logical network or device names here (keep lan as well).'));
 		o.placeholder = 'lan / wg0';
 		o.rmempty = true;
 
-		o = s.option(form.Flag, 'ipv4_proxy', _('代理 IPv4'),
-			_('启用 IPv4 透明代理规则。'));
+		o = s.option(form.Flag, 'ipv4_proxy', _('Proxy IPv4'),
+			_('Enable IPv4 transparent proxy rules.'));
 		o.default = '1';
 		o.rmempty = false;
 
-		o = s.option(form.Flag, 'ipv6_proxy', _('代理 IPv6'),
-			_('启用 IPv6 透明代理规则（内核已默认 allow-lan 双栈监听）。'));
+		o = s.option(form.Flag, 'ipv6_proxy', _('Proxy IPv6'),
+			_('Enable IPv6 transparent proxy rules (the core listens dual-stack with allow-lan by default).'));
 		o.default = '1';
 		o.rmempty = false;
 
-		o = s.option(form.Flag, 'china_ip_bypass', _('中国 IP 旁路 (@china_ip)'),
-			_('目标命中本地 @china_ip / @china_ip6 集合时直接绕过代理走 WAN 直连，保留硬件加速满速体验。'));
+		o = s.option(form.Flag, 'china_ip_bypass', _('China IP Bypass (@china_ip)'),
+			_('Targets matching local @china_ip / @china_ip6 sets bypass the proxy and go direct via WAN, preserving full-speed hardware acceleration.'));
 		o.default = '1';
 		o.rmempty = false;
 
-		o = s.option(form.Flag, 'sniffer', _('启用流量嗅探 (Sniffer)'),
-			_('嗅探 HTTP Host 与 TLS SNI 域名，提高透明代理分流准确度。'));
+		o = s.option(form.Flag, 'sniffer', _('Enable Traffic Sniffer'),
+			_('Sniff HTTP Host and TLS SNI domains to improve transparent proxy routing accuracy.'));
 		o.default = '1';
 		o.rmempty = false;
 
-		o = s.option(form.Flag, 'router_proxy', _('代理路由器本机流量'),
-			_('路由器自身发起的非豁免流量也走透明代理（已自动排除 bypass_cgroup 中的服务）。'));
+		o = s.option(form.Flag, 'router_proxy', _('Proxy Router Local Traffic'),
+			_('Non-exempt traffic from the router itself also goes through the transparent proxy (services in bypass_cgroup are excluded automatically).'));
 		o.default = '1';
 		o.rmempty = false;
 
-		o = s.option(form.Value, 'tproxy_mark', _('TPROXY 防火墙标记 (fwmark)'));
+		o = s.option(form.Value, 'tproxy_mark', _('TPROXY Firewall Mark (fwmark)'));
 		o.placeholder = '0x2334';
 		o.default = '0x2334';
-		o.description = _('TPROXY 数据包与策略路由使用的 fwmark。');
+		o.description = _('fwmark used by TPROXY packets and policy routing.');
 		o.depends('mode', 'tproxy');
 
-		o = s.option(form.Value, 'tproxy_table', _('TPROXY 路由表编号'));
+		o = s.option(form.Value, 'tproxy_table', _('TPROXY Routing Table Number'));
 		o.datatype = 'range(1,252)';
 		o.placeholder = '233';
 		o.default = '233';
 		o.depends('mode', 'tproxy');
 
-		o = s.option(form.DynamicList, 'bypass_cgroup', _('排除本机服务 (cgroupv2)'),
-			_('以下 cgroupv2 路径下的路由器本机服务不走透明代理与 DNS 劫持（如 services/chord、services/tailscale、services/uuplugin/uuplugin）。'));
+		o = s.option(form.DynamicList, 'bypass_cgroup', _('Exclude Local Services (cgroupv2)'),
+			_('Router services under these cgroupv2 paths bypass the transparent proxy and DNS hijacking (e.g. services/chord, services/tailscale, services/uuplugin/uuplugin).'));
 		o.placeholder = 'services/chord';
 		o.rmempty = true;
 
-		o = s.option(form.ListValue, 'access_control_mode', _('设备访问控制模式'),
-			_('全部代理：所有局域网设备均走代理；白名单：仅列表内设备走代理；黑名单：列表内设备绕过代理直连。'));
-		o.value('all', _('全部设备'));
-		o.value('whitelist', _('白名单（仅代理列表内设备）'));
-		o.value('blacklist', _('黑名单（列表内设备绕过代理）'));
+		o = s.option(form.ListValue, 'access_control_mode', _('Device Access Control Mode'),
+			_('All: all LAN devices use the proxy. Whitelist: only listed devices use the proxy. Blacklist: listed devices bypass the proxy and go direct.'));
+		o.value('all', _('All Devices'));
+		o.value('whitelist', _('Whitelist (only listed devices)'));
+		o.value('blacklist', _('Blacklist (listed devices bypass proxy)'));
 		o.default = 'all';
 		o.rmempty = false;
 
-		o = s.option(form.DynamicList, 'access_control_mac', _('设备 MAC 列表'),
-			_('白名单 / 黑名单匹配的 MAC 地址。'));
+		o = s.option(form.DynamicList, 'access_control_mac', _('Device MAC List'),
+			_('MAC addresses matched by whitelist / blacklist.'));
 		o.placeholder = 'aa:bb:cc:dd:ee:ff';
 		o.rmempty = true;
 
-		o = s.option(form.DynamicList, 'access_control_ip', _('设备 IPv4 列表'),
-			_('白名单 / 黑名单匹配的 IPv4 地址或网段。'));
-		o.placeholder = _('IPv4 地址或 CIDR');
+		o = s.option(form.DynamicList, 'access_control_ip', _('Device IPv4 List'),
+			_('IPv4 addresses or subnets matched by whitelist / blacklist.'));
+		o.placeholder = _('IPv4 address or CIDR');
 		o.rmempty = true;
 
-		o = s.option(form.DynamicList, 'access_control_ip6', _('设备 IPv6 列表'),
-			_('白名单 / 黑名单匹配的 IPv6 地址或前缀。'));
-		o.placeholder = _('IPv6 地址或前缀');
+		o = s.option(form.DynamicList, 'access_control_ip6', _('Device IPv6 List'),
+			_('IPv6 addresses or prefixes matched by whitelist / blacklist.'));
+		o.placeholder = _('IPv6 address or prefix');
 		o.rmempty = true;
 
-		var acl = m.section(form.GridSection, 'acl', _('按设备精细 ACL 规则'));
+		var acl = m.section(form.GridSection, 'acl', _('Per-Device Fine-Grained ACL Rules'));
 		acl.addremove = true;
 		acl.anonymous = true;
 		acl.sortable = true;
 		acl.nodescriptions = true;
 
-		o = acl.option(form.Flag, 'enabled', _('启用'));
+		o = acl.option(form.Flag, 'enabled', _('Enable'));
 		o.default = '1';
 		o.rmempty = false;
 
-		o = acl.option(form.ListValue, 'mode', _('动作'));
-		o.value('allow', _('代理 (Allow)'));
-		o.value('deny', _('绕过 (Deny)'));
+		o = acl.option(form.ListValue, 'mode', _('Action'));
+		o.value('allow', _('Proxy (Allow)'));
+		o.value('deny', _('Bypass (Deny)'));
 		o.default = 'allow';
 		o.rmempty = false;
 
-		o = acl.option(form.Value, 'mac', _('MAC 地址'),
-			_('多个 MAC 地址用空格分隔。'));
+		o = acl.option(form.Value, 'mac', _('MAC Address'),
+			_('Separate multiple MAC addresses with spaces.'));
 		o.placeholder = 'aa:bb:cc:dd:ee:ff';
 		o.rmempty = true;
 
-		o = acl.option(form.Value, 'ip', _('IP 地址 / 网段'),
-			_('多个 IPv4/IPv6 地址或网段用空格分隔。'));
-		o.placeholder = _('IPv4/IPv6 地址或 CIDR');
+		o = acl.option(form.Value, 'ip', _('IP Address / Subnet'),
+			_('Separate multiple IPv4/IPv6 addresses or subnets with spaces.'));
+		o.placeholder = _('IPv4/IPv6 address or CIDR');
 		o.rmempty = true;
 
 		return m.render();

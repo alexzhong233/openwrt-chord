@@ -32,18 +32,18 @@ var callQuickOverride = rpc.declare({
 var PRESET_CATALOG = [
 	{
 		id: 'anti_ad',
-		title: _('基础反广告预设'),
-		desc: _('映射到 MetaCubeX 的 category-ads-all 规则集，覆盖常见广告与追踪域名。')
+		title: _('Basic Anti-Ad Preset'),
+		desc: _('Maps to the MetaCubeX category-ads-all rule-set, covering common ad and tracking domains.')
 	},
 	{
 		id: 'category-ads',
-		title: _('常规广告分类'),
-		desc: _('使用 category-ads 规则集，体积更小、覆盖面适中。')
+		title: _('Standard Ad Categories'),
+		desc: _('Uses the category-ads rule-set: smaller size, moderate coverage.')
 	},
 	{
 		id: 'category-ads-all',
-		title: _('全量广告分类'),
-		desc: _('使用 category-ads-all 规则集，覆盖全部广告子分类。')
+		title: _('Full Ad Categories'),
+		desc: _('Uses the category-ads-all rule-set, covering all ad subcategories.')
 	}
 ];
 
@@ -68,7 +68,7 @@ function unwrapResult(res) {
 
 function errText(e) {
 	if (!e)
-		return _('未知错误');
+		return _('Unknown error');
 	if (typeof e === 'string')
 		return e;
 	if (e.message)
@@ -128,7 +128,7 @@ function fetchStats() {
 	return callDnsStats().then(function(raw) {
 		var res = unwrapResult(raw);
 		if (res && res.ok === false)
-			throw new Error(res.error || _('统计接口返回错误'));
+			throw new Error(res.error || _('Stats API returned an error'));
 		if (res && res.stats && typeof res.stats === 'object')
 			res = res.stats;
 		return { data: res || null, error: null };
@@ -144,7 +144,7 @@ function fetchLogs(filters) {
 	return callDnsLogs(limit, trim(filters.q), trim(filters.client), trim(filters.status)).then(function(raw) {
 		var res = unwrapResult(raw);
 		if (res && res.ok === false)
-			throw new Error(res.error || _('日志接口返回错误'));
+			throw new Error(res.error || _('Log API returned an error'));
 		var items = Array.isArray(res) ? res : (res && Array.isArray(res.items) ? res.items : []);
 		return { items: items, error: null };
 	}).catch(function(e) {
@@ -155,11 +155,11 @@ function fetchLogs(filters) {
 function statusLabel(status) {
 	var s = trim(status).toLowerCase();
 	if (s === 'blocked')
-		return _('已拦截');
+		return _('Blocked');
 	if (s === 'ok')
-		return _('正常');
+		return _('Normal');
 	if (s === 'error')
-		return _('错误');
+		return _('Error');
 	return status || '—';
 }
 
@@ -176,12 +176,12 @@ function statusColor(status) {
 
 function shortActionLabel(action) {
 	if (action === 'proxy')
-		return _('代理');
+		return _('Use Proxy');
 	if (action === 'block')
-		return _('拉黑');
+		return _('Block');
 	if (action === 'allow')
-		return _('放行');
-	return _('直连');
+		return _('Allow');
+	return _('Direct');
 }
 
 function formatTime(ts) {
@@ -306,23 +306,23 @@ return view.extend({
 		var enabledCb = this.buildCheckbox(
 			function() { return s.enabled; },
 			function(v) { s.enabled = v; },
-			_('启用 DNS 层去广告')
+			_('Enable DNS-Level Adblock')
 		);
 
 		var blockActionSel = this.buildSelect(
 			function() { return s.block_action; },
 			function(v) { s.block_action = v; },
 			[
-				['nxdomain', _('NXDOMAIN（域名不存在）')],
-				['refused', _('REFUSED（拒绝解析）')],
-				['success', _('空响应（零地址 / 成功）')]
+				['nxdomain', _('NXDOMAIN (domain does not exist)')],
+				['refused', _('REFUSED (query refused)')],
+				['success', _('Empty response (zero address / success)')]
 			]
 		);
 
 		var autoUpdateCb = this.buildCheckbox(
 			function() { return s.auto_update; },
 			function(v) { s.auto_update = v; },
-			_('按间隔自动更新 .mrs 预设')
+			_('Auto-update .mrs presets on schedule')
 		);
 
 		var intervalInput = E('input', {
@@ -348,14 +348,14 @@ return view.extend({
 		ringInput.addEventListener('change', function() { s.ring_capacity = ringInput.value; });
 
 		return E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('去广告设置')),
+			E('h3', {}, _('Adblock Settings')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('广告拦截完全在 DNS 层由 concord 完成：启用的 .mrs 规则集被注入 fake-ip-filter 并落下 rcode 响应，不增加数据面转发开销，也不运行额外的去广告核心。')),
-			this.fieldRow(_('总开关'), _('关闭后不再把 .mrs 预设注入 DNS 规则。'), enabledCb),
-			this.fieldRow(_('拦截动作'), _('命中广告规则时由 nameserver-policy 返回的 rcode 响应。'), blockActionSel),
-			this.fieldRow(_('自动更新'), _('由后端按间隔检查并更新预设，仅在显式触发或到达间隔时写入持久化目录。'), autoUpdateCb),
-			this.fieldRow(_('更新间隔（小时）'), _('允许范围 1–8760 小时。'), intervalInput),
-			this.fieldRow(_('内存日志环容量（条）'), _('DNS 查询日志仅保存在 tmpfs 内存环形缓冲中，重启后清空；修改后需重启服务生效。'), ringInput)
+				_('Ad blocking is performed entirely at the DNS layer by concord: enabled .mrs rule-sets are injected into fake-ip-filter and return rcode responses, with no data-plane forwarding overhead and no extra adblock core.')),
+			this.fieldRow(_('Master Switch'), _('When off, .mrs presets are no longer injected into DNS rules.'), enabledCb),
+			this.fieldRow(_('Block Action'), _('rcode returned by nameserver-policy when an ad rule matches.'), blockActionSel),
+			this.fieldRow(_('Auto Update'), _('The backend checks and updates presets on schedule, writing to the persistent directory only on explicit trigger or when the interval is due.'), autoUpdateCb),
+			this.fieldRow(_('Update Interval (hours)'), _('Allowed range: 1–8760 hours.'), intervalInput),
+			this.fieldRow(_('In-Memory Log Ring Size (entries)'), _('DNS query logs are kept only in a tmpfs in-memory ring buffer and cleared on reboot; restart the service after changing this.'), ringInput)
 		]);
 	},
 
@@ -384,11 +384,11 @@ return view.extend({
 		var children = [
 			E('label', { 'style': 'display: flex; align-items: center; gap: 8px; cursor: pointer;' }, [
 				cb,
-				E('strong', {}, catalog ? catalog.title : _('自定义预设')),
+				E('strong', {}, catalog ? catalog.title : _('Custom Preset')),
 				E('code', { 'style': 'margin-left: auto; font-size: 85%;' }, id)
 			]),
 			E('div', { 'style': 'margin-top: 6px; font-size: 88%; opacity: 0.8;' },
-				catalog ? catalog.desc : _('自定义 .mrs 预设，文件位于 /etc/chord/geodata/。'))
+				catalog ? catalog.desc : _('Custom .mrs preset stored in /etc/chord/geodata/.'))
 		];
 
 		if (!catalog) {
@@ -401,7 +401,7 @@ return view.extend({
 						self.presetIds = self.presetIds.filter(function(x) { return x !== id; });
 						self.rerenderPresets();
 					}
-				}, _('移除'))
+				}, _('Remove'))
 			]));
 		}
 
@@ -425,7 +425,7 @@ return view.extend({
 			'type': 'text',
 			'class': 'cbi-input-text',
 			'style': 'width: 16em; font-family: monospace;',
-			'placeholder': _('输入自定义预设标识'),
+			'placeholder': _('Enter custom preset ID'),
 			'value': this.customPresetInput || ''
 		});
 		customInput.addEventListener('input', function() {
@@ -437,7 +437,7 @@ return view.extend({
 			'click': function() {
 				var id = trim(self.customPresetInput);
 				if (!/^[A-Za-z0-9._-]+$/.test(id) || id.length > 128 || id.indexOf('..') >= 0) {
-					ui.addNotification(null, E('p', {}, _('预设标识仅允许字母、数字、点、下划线和连字符，且不能包含连续的点。')), 'warning');
+					ui.addNotification(null, E('p', {}, _('Preset IDs may contain only letters, digits, dots, underscores, and hyphens, with no consecutive dots.')), 'warning');
 					return;
 				}
 				if (self.presetIds.indexOf(id) < 0)
@@ -447,12 +447,12 @@ return view.extend({
 				self.customPresetInput = '';
 				self.rerenderPresets();
 			}
-		}, _('添加预设'));
+		}, _('Add Preset'));
 
 		var updateBtn = E('button', {
 			'class': 'btn cbi-button cbi-button-apply',
 			'click': function() { self.updateAdblock(updateBtn); }
-		}, _('一键更新 .mrs 预设'));
+		}, _('Update .mrs Presets'));
 
 		this.presetsBox = E('div', {}, [
 			grid,
@@ -464,11 +464,11 @@ return view.extend({
 
 		return E('div', { 'class': 'cbi-section' }, [
 			E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 10px;' }, [
-				E('h3', { 'style': 'margin: 0;' }, _('.mrs 广告预设')),
+				E('h3', { 'style': 'margin: 0;' }, _('.mrs Ad Presets')),
 				E('div', { 'style': 'margin-left: auto;' }, updateBtn)
 			]),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('预设以 .mrs 规则集保存到 /etc/chord/geodata/，下载采用临时文件后原子替换。点击“一键更新 .mrs 预设”会先保存当前勾选，再触发后端更新。')),
+				_('Presets are stored as .mrs rule-sets in /etc/chord/geodata/ and atomically replaced after downloading to a temp file. Clicking "Update .mrs Presets" saves the current selection first, then triggers the backend update.')),
 			E('div', {}, this.presetsBox)
 		]);
 	},
@@ -487,7 +487,7 @@ return view.extend({
 			'type': 'text',
 			'class': 'cbi-input-text',
 			'style': 'width: 16em; font-family: monospace;',
-			'placeholder': _('输入自定义预设标识'),
+			'placeholder': _('Enter custom preset ID'),
 			'value': this.customPresetInput || ''
 		});
 		customInput.addEventListener('input', function() { self.customPresetInput = customInput.value; });
@@ -496,7 +496,7 @@ return view.extend({
 			'click': function() {
 				var id = trim(self.customPresetInput);
 				if (!/^[A-Za-z0-9._-]+$/.test(id) || id.length > 128 || id.indexOf('..') >= 0) {
-					ui.addNotification(null, E('p', {}, _('预设标识仅允许字母、数字、点、下划线和连字符，且不能包含连续的点。')), 'warning');
+					ui.addNotification(null, E('p', {}, _('Preset IDs may contain only letters, digits, dots, underscores, and hyphens, with no consecutive dots.')), 'warning');
 					return;
 				}
 				if (self.presetIds.indexOf(id) < 0)
@@ -506,7 +506,7 @@ return view.extend({
 				self.customPresetInput = '';
 				self.rerenderPresets();
 			}
-		}, _('添加预设'));
+		}, _('Add Preset'));
 		this.presetsBox.appendChild(E('div', {
 			'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px;'
 		}, [customInput, addBtn]));
@@ -515,9 +515,9 @@ return view.extend({
 	buildStatsSection: function() {
 		this.statsBox = E('div', {});
 		return E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('拦截统计')),
+			E('h3', {}, _('Blocking Statistics')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('统计数据来自 chord-helper 的内存环形缓冲与本地只读 API，每 5 秒自动刷新。')),
+				_('Stats come from the chord-helper in-memory ring buffer and local read-only API, refreshed every 5 seconds.')),
 			this.statsBox
 		]);
 	},
@@ -534,20 +534,20 @@ return view.extend({
 			this.statsBox.appendChild(E('div', {
 				'style': 'padding: 8px 12px; border-left: 4px solid #d9534f;'
 			}, [
-				E('span', {}, _('统计接口不可用：') + res.error),
+				E('span', {}, _('Stats API unavailable: ') + res.error),
 				' ',
 				E('button', {
 					'class': 'btn cbi-button cbi-button-action',
 					'style': 'padding: 2px 8px;',
 					'click': function() { self.refreshStats(); }
-				}, _('重试'))
+				}, _('Retry'))
 			]));
 			return;
 		}
 
 		var stats = res.data;
 		if (!stats) {
-			this.statsBox.appendChild(E('div', { 'style': 'opacity: 0.7;' }, _('暂无统计数据。')));
+			this.statsBox.appendChild(E('div', { 'style': 'opacity: 0.7;' }, _('No statistics available.')));
 			return;
 		}
 
@@ -565,11 +565,11 @@ return view.extend({
 		this.statsBox.appendChild(E('div', {
 			'style': 'display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px;'
 		}, [
-			statCard(_('总查询数'), total),
-			statCard(_('已拦截'), blocked),
-			statCard(_('拦截率'), (rate * 100).toFixed(1) + '%'),
-			statCard(_('客户端（Top 10）'), topClients.length),
-			statCard(_('Top 拦截域名'), topBlockedText)
+			statCard(_('Total Queries'), total),
+			statCard(_('Blocked'), blocked),
+			statCard(_('Block Rate'), (rate * 100).toFixed(1) + '%'),
+			statCard(_('Clients (Top 10)'), topClients.length),
+			statCard(_('Top Blocked Domains'), topBlockedText)
 		]));
 	},
 
@@ -580,7 +580,7 @@ return view.extend({
 		var qInput = E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'placeholder': _('域名关键字'),
+			'placeholder': _('Domain keyword'),
 			'style': 'width: 14em;',
 			'value': f.q || ''
 		});
@@ -595,7 +595,7 @@ return view.extend({
 		var clientInput = E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'placeholder': _('客户端 IP 或名称'),
+			'placeholder': _('Client IP or name'),
 			'style': 'width: 14em;',
 			'value': f.client || ''
 		});
@@ -609,10 +609,10 @@ return view.extend({
 
 		var statusSel = E('select', { 'class': 'cbi-input-select' });
 		[
-			['', _('全部状态')],
-			['blocked', _('已拦截')],
-			['ok', _('正常')],
-			['error', _('错误')]
+			['', _('All statuses')],
+			['blocked', _('Blocked')],
+			['ok', _('Normal')],
+			['error', _('Error')]
 		].forEach(function(opt) {
 			var o = E('option', { 'value': opt[0] }, opt[1]);
 			if (String(f.status || '') === opt[0])
@@ -639,39 +639,39 @@ return view.extend({
 		var filterBtn = E('button', {
 			'class': 'btn cbi-button cbi-button-action',
 			'click': function() { self.applyFilters(); }
-		}, _('筛选'));
+		}, _('Filter'));
 
 		this.logErrorBox = E('div', {});
 		this.logBody = E('tbody', {});
 
 		var table = E('table', { 'class': 'table', 'style': 'width: 100%; border-collapse: collapse; font-size: 92%;' }, [
 			E('thead', {}, E('tr', {}, [
-				E('th', { 'style': 'text-align: left;' }, _('时间')),
-				E('th', { 'style': 'text-align: left;' }, _('客户端')),
-				E('th', { 'style': 'text-align: left;' }, _('域名')),
-				E('th', { 'style': 'text-align: left;' }, _('类型')),
-				E('th', { 'style': 'text-align: left;' }, _('状态')),
-				E('th', { 'style': 'text-align: left;' }, _('响应码')),
-				E('th', { 'style': 'text-align: left;' }, _('解析结果')),
-				E('th', { 'style': 'text-align: left;' }, _('延迟')),
-				E('th', { 'style': 'text-align: left;' }, _('快捷覆写'))
+				E('th', { 'style': 'text-align: left;' }, _('Time')),
+				E('th', { 'style': 'text-align: left;' }, _('Client')),
+				E('th', { 'style': 'text-align: left;' }, _('Domain')),
+				E('th', { 'style': 'text-align: left;' }, _('Type')),
+				E('th', { 'style': 'text-align: left;' }, _('Status')),
+				E('th', { 'style': 'text-align: left;' }, _('RCODE')),
+				E('th', { 'style': 'text-align: left;' }, _('Answer')),
+				E('th', { 'style': 'text-align: left;' }, _('Latency')),
+				E('th', { 'style': 'text-align: left;' }, _('Quick Override'))
 			])),
 			this.logBody
 		]);
 
 		return E('div', { 'class': 'cbi-section' }, [
 			E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 10px;' }, [
-				E('h3', { 'style': 'margin: 0;' }, _('实时 DNS 查询日志')),
-				E('span', { 'style': 'font-size: 85%; opacity: 0.7;' }, _('每 5 秒自动刷新'))
+				E('h3', { 'style': 'margin: 0;' }, _('Live DNS Query Log')),
+				E('span', { 'style': 'font-size: 85%; opacity: 0.7;' }, _('Auto-refresh every 5 seconds'))
 			]),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('日志来自 DNS Tap 内存环形缓冲，保留真实客户端源 IP。对任一域名可一键添加直连、代理、拉黑或放行置顶覆写，后端会编译校验并热重载。')),
+				_('Logs come from the DNS Tap in-memory ring buffer and keep the real client source IP. Add a direct, proxy, block, or allow top override for any domain in one click; the backend compiles, validates, and hot-reloads.')),
 			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0;' }, [
 				qInput,
 				clientInput,
 				statusSel,
 				E('label', { 'style': 'display: inline-flex; align-items: center; gap: 4px;' }, [
-					_('条数'),
+					_('Limit'),
 					limitSel
 				]),
 				filterBtn
@@ -695,13 +695,13 @@ return view.extend({
 				this.logErrorBox.appendChild(E('div', {
 					'style': 'padding: 8px 12px; border-left: 4px solid #d9534f; margin-bottom: 8px;'
 				}, [
-					E('span', {}, _('日志接口不可用：') + this.logsResult.error),
+					E('span', {}, _('Log API unavailable: ') + this.logsResult.error),
 					' ',
 					E('button', {
 						'class': 'btn cbi-button cbi-button-action',
 						'style': 'padding: 2px 8px;',
 						'click': function() { self.applyFilters(); }
-					}, _('重试'))
+					}, _('Retry'))
 				]));
 			}
 		}
@@ -710,8 +710,8 @@ return view.extend({
 
 		if (!items.length) {
 			var emptyText = (this.logsResult && this.logsResult.error)
-				? _('无法获取 DNS 查询日志。')
-				: _('暂无匹配的 DNS 查询日志。');
+				? _('Unable to fetch DNS query logs.')
+				: _('No matching DNS query logs.');
 			this.logBody.appendChild(E('tr', {}, [
 				E('td', { 'colspan': '9', 'style': 'text-align: center; opacity: 0.7; padding: 16px;' }, emptyText)
 			]));
@@ -762,7 +762,7 @@ return view.extend({
 		while (this.logBody.firstChild)
 			this.logBody.removeChild(this.logBody.firstChild);
 		this.logBody.appendChild(E('tr', {}, [
-			E('td', { 'colspan': '9', 'style': 'text-align: center; opacity: 0.7; padding: 16px;' }, _('正在加载…'))
+			E('td', { 'colspan': '9', 'style': 'text-align: center; opacity: 0.7; padding: 16px;' }, _('Loading...'))
 		]));
 		return fetchLogs(this.filters).then(function(res) {
 			self.logsResult = res;
@@ -797,11 +797,11 @@ return view.extend({
 		callQuickOverride(action, domain, '').then(function(raw) {
 			var res = unwrapResult(raw);
 			if (res && res.ok === false)
-				throw new Error(res.error || _('快捷覆写失败'));
-			ui.addNotification(null, E('p', {}, _('已添加置顶覆写：') + shortActionLabel(action) + ' - ' + domain), 'success');
+				throw new Error(res.error || _('Quick override failed'));
+			ui.addNotification(null, E('p', {}, _('Top override added: ') + shortActionLabel(action) + ' - ' + domain), 'success');
 			return self.refreshStats();
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, _('快捷覆写失败：') + errText(e)), 'error');
+			ui.addNotification(null, E('p', {}, _('Quick override failed: ') + errText(e)), 'error');
 		}).then(function() {
 			self._quickBusy = false;
 			btns.forEach(function(b) { b.disabled = false; });
@@ -815,23 +815,23 @@ return view.extend({
 		this._updating = true;
 		var original = btn.textContent;
 		btn.disabled = true;
-		btn.textContent = _('正在更新…');
+		btn.textContent = _('Updating...');
 
 		this.saveSettings().then(function() {
 			return callUpdateAdblock();
 		}).then(function(raw) {
 			var res = unwrapResult(raw);
 			if (res === false || (res && res.ok === false))
-				throw new Error((res && res.error) || _('预设更新失败'));
-			var msg = _('.mrs 预设更新完成。');
+				throw new Error((res && res.error) || _('Preset update failed'));
+			var msg = _('.mrs presets updated.');
 			if (res && res.warning)
 				msg += ' ' + String(res.warning);
 			if (res && Array.isArray(res.warnings) && res.warnings.length)
-				msg += ' ' + _('警告：') + res.warnings.join('；');
+				msg += ' ' + _('Warning: ') + res.warnings.join(_('; '));
 			ui.addNotification(null, E('p', {}, msg), 'success');
 			return self.refreshStats();
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, _('.mrs 预设更新失败：') + errText(e)), 'error');
+			ui.addNotification(null, E('p', {}, _('.mrs preset update failed: ') + errText(e)), 'error');
 		}).then(function() {
 			self._updating = false;
 			btn.disabled = false;
@@ -843,9 +843,9 @@ return view.extend({
 		var self = this;
 
 		return E('div', { 'class': 'cbi-map' }, [
-			E('h2', {}, _('Chord 去广告与查询日志')),
+			E('h2', {}, _('Chord Adblock and Query Logs')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('管理单核 DNS 层去广告的 .mrs 预设、拦截统计，以及来自 DNS Tap 的实时查询日志。')),
+				_('Manage single-core DNS-level adblock .mrs presets, blocking statistics, and live query logs from the DNS Tap.')),
 			this.buildSettingsSection(),
 			this.buildPresetsSection(),
 			this.buildStatsSection(),
@@ -855,15 +855,15 @@ return view.extend({
 					E('button', {
 						'class': 'btn cbi-button cbi-button-apply',
 						'click': function(ev) { self.handleSaveApply(ev, '0'); }
-					}, _('保存并应用')),
+					}, _('Save & Apply')),
 					E('button', {
 						'class': 'btn cbi-button cbi-button-save',
 						'click': function(ev) { self.handleSave(ev); }
-					}, _('保存')),
+					}, _('Save')),
 					E('button', {
 						'class': 'btn cbi-button cbi-button-reset',
 						'click': function(ev) { self.handleReset(ev); }
-					}, _('放弃修改'))
+					}, _('Revert Changes'))
 				])
 			])
 		]);
@@ -895,23 +895,23 @@ return view.extend({
 		var s = this.settings;
 
 		if (s.enabled && (!Array.isArray(s.presets) || !s.presets.length))
-			return Promise.reject(new Error(_('至少启用一个 .mrs 预设，或关闭广告拦截总开关。')));
+			return Promise.reject(new Error(_('Enable at least one .mrs preset, or turn off the adblock master switch.')));
 
 		if (['nxdomain', 'refused', 'success'].indexOf(s.block_action) < 0)
-			return Promise.reject(new Error(_('无效的拦截动作。')));
+			return Promise.reject(new Error(_('Invalid block action.')));
 
 		var interval = trim(s.update_interval_hours);
 		if (!/^\d+$/.test(interval) || parseInt(interval, 10) < 1 || parseInt(interval, 10) > 8760)
-			return Promise.reject(new Error(_('更新间隔必须为 1–8760 之间的整数小时。')));
+			return Promise.reject(new Error(_('Update interval must be an integer from 1 to 8760 hours.')));
 
 		var ring = trim(s.ring_capacity);
 		if (!/^\d+$/.test(ring) || parseInt(ring, 10) < 100 || parseInt(ring, 10) > 100000)
-			return Promise.reject(new Error(_('环形缓冲容量必须为 100–100000 之间的整数。')));
+			return Promise.reject(new Error(_('Ring buffer capacity must be an integer from 100 to 100000.')));
 
 		for (var i = 0; i < s.presets.length; i++) {
 			var id = trim(s.presets[i]);
 			if (!/^[A-Za-z0-9._-]+$/.test(id) || id.length > 128 || id.indexOf('..') >= 0)
-				return Promise.reject(new Error(_('预设标识仅允许字母、数字、点、下划线和连字符，且不能包含连续的点：') + id));
+				return Promise.reject(new Error(_('Preset IDs may contain only letters, digits, dots, underscores, and hyphens, with no consecutive dots: ') + id));
 		}
 
 		return Promise.resolve();
@@ -933,9 +933,9 @@ return view.extend({
 
 	handleSave: function() {
 		return this.saveSettings().then(function() {
-			ui.addNotification(null, E('p', {}, _('去广告设置已保存。')), 'info');
+			ui.addNotification(null, E('p', {}, _('Adblock settings saved.')), 'info');
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, _('操作失败：') + errText(e)), 'error');
+			ui.addNotification(null, E('p', {}, _('Operation failed: ') + errText(e)), 'error');
 		});
 	},
 
@@ -943,7 +943,7 @@ return view.extend({
 		return this.saveSettings().then(function() {
 			return ui.changes.apply(mode == '0');
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, _('操作失败：') + errText(e)), 'error');
+			ui.addNotification(null, E('p', {}, _('Operation failed: ') + errText(e)), 'error');
 			return Promise.resolve();
 		});
 	},

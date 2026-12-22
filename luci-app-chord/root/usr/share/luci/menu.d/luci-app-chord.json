@@ -12,7 +12,7 @@
 		}
 	},
 	"admin/services/chord/overview": {
-		"title": "概览",
+		"title": "Overview",
 		"order": 10,
 		"action": {
 			"type": "view",
@@ -36,7 +36,7 @@
 		}
 	},
 	"admin/services/chord/overrides": {
-		"title": "置顶覆盖",
+		"title": "Overrides",
 		"order": 30,
 		"action": {
 			"type": "view",
@@ -48,7 +48,7 @@
 		}
 	},
 	"admin/services/chord/adblock": {
-		"title": "广告与日志",
+		"title": "Adblock & Logs",
 		"order": 40,
 		"action": {
 			"type": "view",
@@ -60,7 +60,7 @@
 		}
 	},
 	"admin/services/chord/profiles": {
-		"title": "配置文件",
+		"title": "Profiles",
 		"order": 50,
 		"action": {
 			"type": "view",
@@ -72,7 +72,7 @@
 		}
 	},
 	"admin/services/chord/proxy": {
-		"title": "透明代理",
+		"title": "Proxy",
 		"order": 60,
 		"action": {
 			"type": "view",

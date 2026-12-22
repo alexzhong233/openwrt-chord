@@ -29,7 +29,31 @@ define Package/luci-app-chord/description
   managing the Chord transparent proxy and DNS stack.
 endef
 
+define Package/luci-i18n-chord-zh-cn
+  SECTION:=luci
+  CATEGORY:=LuCI
+  SUBMENU:=3. Applications
+  TITLE:=Translation for luci-app-chord - Chinese Simplified
+  URL:=https://github.com/concord-net/concord
+  DEPENDS:=+luci-app-chord
+  PKGARCH:=all
+endef
+
+define Package/luci-i18n-chord-zh-cn/description
+  Simplified Chinese (zh-cn) LMO translation catalog for luci-app-chord.
+endef
+
+PO2LMO_PY:=$(firstword $(wildcard $(CURDIR)/../tools/po2lmo.py $(CURDIR)/../../tools/po2lmo.py))
+
 define Build/Compile
+	mkdir -p $(PKG_BUILD_DIR)
+	if command -v po2lmo >/dev/null 2>&1; then \
+		po2lmo ./po/zh_Hans/chord.po $(PKG_BUILD_DIR)/chord.zh-cn.lmo; \
+	elif [ -f "$(PO2LMO_PY)" ]; then \
+		python3 "$(PO2LMO_PY)" ./po/zh_Hans/chord.po $(PKG_BUILD_DIR)/chord.zh-cn.lmo; \
+	else \
+		echo "ERROR: neither po2lmo nor tools/po2lmo.py found" >&2; exit 1; \
+	fi
 endef
 
 define Package/luci-app-chord/install
@@ -49,4 +73,10 @@ define Package/luci-app-chord/install
 	$(INSTALL_DATA) ./htdocs/luci-static/resources/view/chord/*.js $(1)/www/luci-static/resources/view/chord/
 endef
 
+define Package/luci-i18n-chord-zh-cn/install
+	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/i18n
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/chord.zh-cn.lmo $(1)/usr/lib/lua/luci/i18n/chord.zh-cn.lmo
+endef
+
 $(eval $(call BuildPackage,luci-app-chord))
+$(eval $(call BuildPackage,luci-i18n-chord-zh-cn))

@@ -221,6 +221,8 @@ jobs:
             rm -rf "$SDK_ROOT/package/$pkg"
             cp -a "$pkg" "$SDK_ROOT/package/$pkg"
           done
+          rm -rf "$SDK_ROOT/package/tools"
+          cp -a tools "$SDK_ROOT/package/tools"
 
           chmod 0755 "prebuilt-helper/chord-helper-${RUST_TARGET}"
           install -Dm755 "prebuilt-helper/chord-helper-${RUST_TARGET}" \
@@ -235,7 +237,7 @@ jobs:
           set -euo pipefail
           HELPER_ABS="$(realpath "prebuilt-helper/chord-helper-${RUST_TARGET}")"
           cd "$SDK_ROOT"
-          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord; do
+          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord luci-i18n-chord-zh-cn; do
             echo "CONFIG_PACKAGE_${pkg}=y" >> .config
           done
           if [ "$PKG_EXT" = "apk" ]; then
@@ -258,7 +260,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord; do
+          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord luci-i18n-chord-zh-cn; do
             found=0
             while IFS= read -r -d '' pkg_file; do
               cp "$pkg_file" "dist/${RELEASE}-${TARGET_TAG}-$(basename "$pkg_file")"

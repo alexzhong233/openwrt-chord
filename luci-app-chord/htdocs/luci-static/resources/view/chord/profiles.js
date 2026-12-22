@@ -69,7 +69,7 @@ function unwrapResult(res) {
 
 function errText(e) {
 	if (!e)
-		return _('未知错误');
+		return _('Unknown error');
 	if (typeof e === 'string')
 		return e;
 	if (e.message)
@@ -84,7 +84,7 @@ function errText(e) {
 }
 
 function notifyError(e) {
-	ui.addNotification(null, E('p', {}, _('操作失败：') + errText(e)), 'error');
+	ui.addNotification(null, E('p', {}, _('Operation failed: ') + errText(e)), 'error');
 }
 
 function toBool(v, def) {
@@ -122,13 +122,13 @@ function validateYamlLocal(text) {
 	var errors = [];
 	var content = String(text == null ? '' : text);
 	if (!trim(content)) {
-		errors.push(_('YAML 内容不能为空。'));
+		errors.push(_('YAML content cannot be empty.'));
 		return errors;
 	}
 	if (/\t/.test(content))
-		errors.push(_('YAML 缩进不能包含 Tab，请使用空格。'));
+		errors.push(_('YAML indentation cannot contain tabs; use spaces.'));
 	if (!/^[A-Za-z0-9_.-]+\s*:/m.test(content))
-		errors.push(_('未检测到顶层 YAML 键，请检查 YAML 内容格式。'));
+		errors.push(_('No top-level YAML key detected; check the YAML format.'));
 	return errors;
 }
 
@@ -231,7 +231,7 @@ function validateWithServer(name) {
 	return callListGroupsProfile(name).then(function(raw) {
 		var res = unwrapResult(raw);
 		if (res && res.ok === false)
-			throw new Error(res.error || _('YAML 校验失败'));
+			throw new Error(res.error || _('YAML validation failed'));
 		res = res || {};
 		return {
 			groups: Array.isArray(res.groups) ? res.groups : [],
@@ -244,7 +244,7 @@ function readFileText(file) {
 	return new Promise(function(resolve, reject) {
 		var reader = new FileReader();
 		reader.onload = function() { resolve(String(reader.result || '')); };
-		reader.onerror = function() { reject(new Error(_('读取文件失败。'))); };
+		reader.onerror = function() { reject(new Error(_('Failed to read file.'))); };
 		reader.readAsText(file);
 	});
 }
@@ -255,7 +255,7 @@ function confirmModal(title, message, okLabel, okClass, onOk) {
 	buttons.push(E('button', {
 		'class': 'btn',
 		'click': function() { ui.hideModal(); }
-	}, _('取消')));
+	}, _('Cancel')));
 
 	var okBtn = E('button', {
 		'class': 'btn cbi-button ' + (okClass || 'cbi-button-apply'),
@@ -264,7 +264,7 @@ function confirmModal(title, message, okLabel, okClass, onOk) {
 			ui.hideModal();
 			Promise.resolve().then(onOk).catch(notifyError);
 		}
-	}, okLabel || _('确定'));
+	}, okLabel || _('OK'));
 
 	buttons.push(okBtn);
 
@@ -318,7 +318,7 @@ return view.extend({
 		return callGetProfile(name).then(function(raw) {
 			var res = unwrapResult(raw);
 			if (res && res.ok === false)
-				throw new Error(res.error || _('读取 Profile 失败'));
+				throw new Error(res.error || _('Failed to read profile'));
 			if (typeof res === 'string')
 				return res;
 			if (res && typeof res.content === 'string')
@@ -390,25 +390,25 @@ return view.extend({
 					return;
 				}
 				if (!isValidProfileName(name)) {
-					setResult('error', _('Profile 文件名需以 .yaml 结尾，且仅包含字母、数字、点、下划线和连字符。'));
+					setResult('error', _('Profile file name must end with .yaml and contain only letters, digits, dots, underscores, and hyphens.'));
 					return;
 				}
 				if (isNew || textarea.value !== initialContent) {
-					setResult('info', _('本地基础校验通过。保存后将由后端执行完整 YAML 解析校验。'));
+					setResult('info', _('Local basic validation passed. Full YAML parsing validation runs on the backend after saving.'));
 					return;
 				}
 				validateBtn.disabled = true;
-				setResult('info', _('正在校验 YAML…'));
+				setResult('info', _('Validating YAML...'));
 				validateWithServer(name).then(function(info) {
-					setResult('success', _('YAML 校验通过：策略组数量 ') + info.groups.length +
-						(info.match_target ? _('，MATCH 目标组：') + info.match_target : ''));
+					setResult('success', _('YAML valid: policy group count ') + info.groups.length +
+						(info.match_target ? _(', MATCH target group: ') + info.match_target : ''));
 				}).catch(function(e) {
-					setResult('error', _('YAML 校验失败：') + errText(e));
+					setResult('error', _('YAML validation failed: ') + errText(e));
 				}).then(function() {
 					validateBtn.disabled = false;
 				});
 			}
-		}, _('校验 YAML'));
+		}, _('Validate YAML'));
 
 		var saveBtn = E('button', {
 			'class': 'btn cbi-button cbi-button-apply',
@@ -416,7 +416,7 @@ return view.extend({
 				var name = currentName();
 				var errors = validateYamlLocal(textarea.value);
 				if (!isValidProfileName(name)) {
-					setResult('error', _('Profile 文件名需以 .yaml 结尾，且仅包含字母、数字、点、下划线和连字符。'));
+					setResult('error', _('Profile file name must end with .yaml and contain only letters, digits, dots, underscores, and hyphens.'));
 					return;
 				}
 				if (errors.length) {
@@ -429,37 +429,37 @@ return view.extend({
 				callSaveProfile(name, textarea.value).then(function(raw) {
 					var res = unwrapResult(raw);
 					if (res && res.ok === false)
-						throw new Error(res.error || _('保存失败'));
+						throw new Error(res.error || _('Save failed'));
 					ui.hideModal();
-					ui.addNotification(null, E('p', {}, _('Profile 已保存：') + name), 'success');
+					ui.addNotification(null, E('p', {}, _('Profile saved: ') + name), 'success');
 					return validateWithServer(name).then(function(info) {
-						ui.addNotification(null, E('p', {}, _('YAML 校验通过：') + name + _('，策略组数量：') + info.groups.length), 'success');
+						ui.addNotification(null, E('p', {}, _('YAML valid: ') + name + _('; policy group count: ') + info.groups.length), 'success');
 					}).catch(function(e) {
-						ui.addNotification(null, E('p', {}, _('Profile 已保存，但 YAML 校验未通过：') + errText(e)), 'warning');
+						ui.addNotification(null, E('p', {}, _('Profile saved, but YAML validation failed: ') + errText(e)), 'warning');
 					}).then(function() {
 						return self.refreshProfiles();
 					});
 				}).catch(function(e) {
-					setResult('error', _('保存失败：') + errText(e));
+					setResult('error', _('Save failed: ') + errText(e));
 					saveBtn.disabled = false;
 					validateBtn.disabled = false;
 				});
 			}
-		}, _('保存'));
+		}, _('Save'));
 
-		ui.showModal(isNew ? _('新建 Profile') : _('编辑 Profile'), [
+		ui.showModal(isNew ? _('New Profile') : _('Edit Profile'), [
 			E('div', { 'class': 'cbi-value' }, [
-				E('label', { 'class': 'cbi-value-title' }, _('Profile 文件名')),
+				E('label', { 'class': 'cbi-value-title' }, _('Profile File Name')),
 				E('div', { 'class': 'cbi-value-field' }, [
 					nameNode,
 					E('div', { 'class': 'cbi-value-description' },
-						_('保存到 /etc/chord/profiles/，仅允许字母、数字、点、下划线和连字符，且以 .yaml 结尾。'))
+						_('Saved to /etc/chord/profiles/; letters, digits, dots, underscores, and hyphens only, ending with .yaml.'))
 				])
 			]),
 			E('div', { 'style': 'margin-top: 8px;' }, textarea),
 			resultBox,
 			E('div', { 'class': 'right', 'style': 'margin-top: 1em; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end;' }, [
-				E('button', { 'class': 'btn', 'click': function() { ui.hideModal(); } }, _('取消')),
+				E('button', { 'class': 'btn', 'click': function() { ui.hideModal(); } }, _('Cancel')),
 				validateBtn,
 				saveBtn
 			])
@@ -486,10 +486,10 @@ return view.extend({
 			return callServiceAction('reload').then(function(raw) {
 				var res = unwrapResult(raw);
 				if (res && res.ok === false)
-					throw new Error(res.error || _('服务重载失败'));
-				ui.addNotification(null, E('p', {}, _('已切换当前 Profile：') + name), 'success');
+					throw new Error(res.error || _('Service reload failed'));
+				ui.addNotification(null, E('p', {}, _('Switched active profile: ') + name), 'success');
 			}).catch(function(e) {
-				ui.addNotification(null, E('p', {}, _('Profile 已切换，但服务重载失败：') + errText(e)), 'warning');
+				ui.addNotification(null, E('p', {}, _('Profile switched, but service reload failed: ') + errText(e)), 'warning');
 			});
 		}).then(function() {
 			return self.refreshProfiles();
@@ -503,15 +503,15 @@ return view.extend({
 	requestDeleteProfile: function(name) {
 		var self = this;
 		var active = this.isActiveProfile(name);
-		var message = _('确定要删除 Profile：') + name + _('？此操作不可恢复。') +
-			(active ? _(' 这是当前正在使用的 Profile，删除后请切换到其它 Profile 并重新应用。') : '');
+		var message = _('Delete profile: ') + name + _('? This action cannot be undone.') +
+			(active ? _('  This is the active profile. After deleting it, switch to another profile and apply again.') : '');
 
-		confirmModal(_('删除 Profile'), message, _('删除'), 'cbi-button-remove', function() {
+		confirmModal(_('Delete Profile'), message, _('Delete'), 'cbi-button-remove', function() {
 			return callDeleteProfile(name).then(function(raw) {
 				var res = unwrapResult(raw);
 				if (res && res.ok === false)
-					throw new Error(res.error || _('删除失败'));
-				ui.addNotification(null, E('p', {}, _('已删除 Profile：') + name), 'success');
+					throw new Error(res.error || _('Delete failed'));
+				ui.addNotification(null, E('p', {}, _('Profile deleted: ') + name), 'success');
 				return self.refreshProfiles();
 			});
 		});
@@ -521,11 +521,11 @@ return view.extend({
 		if (btn)
 			btn.disabled = true;
 		return validateWithServer(name).then(function(info) {
-			ui.addNotification(null, E('p', {}, _('YAML 校验通过：') + name +
-				_('，策略组数量：') + info.groups.length +
-				(info.match_target ? _('，MATCH 目标组：') + info.match_target : '')), 'success');
+			ui.addNotification(null, E('p', {}, _('YAML valid: ') + name +
+				_('; policy group count: ') + info.groups.length +
+				(info.match_target ? _(', MATCH target group: ') + info.match_target : '')), 'success');
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, _('YAML 校验失败：') + name + ' — ' + errText(e)), 'error');
+			ui.addNotification(null, E('p', {}, _('YAML validation failed: ') + name + ' — ' + errText(e)), 'error');
 		}).then(function() {
 			if (btn)
 				btn.disabled = false;
@@ -548,13 +548,13 @@ return view.extend({
 				this.profilesErrorBox.appendChild(E('div', {
 					'style': 'padding: 8px 12px; border-left: 4px solid #d9534f; margin-bottom: 8px;'
 				}, [
-					E('span', {}, _('无法读取 Profile 列表：') + this.profilesError),
+					E('span', {}, _('Unable to read profile list: ') + this.profilesError),
 					' ',
 					E('button', {
 						'class': 'btn cbi-button cbi-button-action',
 						'style': 'padding: 2px 8px;',
 						'click': function() { self.refreshProfiles(); }
-					}, _('重试'))
+					}, _('Retry'))
 				]));
 			}
 		}
@@ -562,7 +562,7 @@ return view.extend({
 		if (!this.profiles.length) {
 			body.appendChild(E('tr', {}, [
 				E('td', { 'colspan': '4', 'style': 'text-align: center; opacity: 0.7; padding: 16px;' },
-					_('暂无 Profile，请上传或新建 YAML 配置。'))
+					_('No profiles yet. Upload or create a YAML configuration.'))
 			]));
 			return;
 		}
@@ -579,25 +579,25 @@ return view.extend({
 						return;
 					self.activateProfile(profile.name, activateBtn);
 				}
-			}, active ? _('当前使用中') : _('设为当前'));
+			}, active ? _('In Use') : _('Set Active'));
 
 			var editBtn = E('button', {
 				'class': 'btn cbi-button cbi-button-action',
 				'style': 'padding: 2px 8px;',
 				'click': function() { self.openEditor(profile.name); }
-			}, _('编辑'));
+			}, _('Edit'));
 
 			var validateBtn = E('button', {
 				'class': 'btn cbi-button',
 				'style': 'padding: 2px 8px;',
 				'click': function() { self.validateNamedProfile(profile.name, validateBtn); }
-			}, _('校验 YAML'));
+			}, _('Validate YAML'));
 
 			var deleteBtn = E('button', {
 				'class': 'btn cbi-button cbi-button-remove',
 				'style': 'padding: 2px 8px;',
 				'click': function() { self.requestDeleteProfile(profile.name); }
-			}, _('删除'));
+			}, _('Delete'));
 
 			body.appendChild(E('tr', {}, [
 				E('td', { 'style': 'word-break: break-all;' }, [
@@ -605,7 +605,7 @@ return view.extend({
 					' ',
 					active ? E('span', {
 						'style': 'margin-left: 6px; padding: 1px 8px; border-radius: 10px; background: rgba(46,125,50,0.15); color: #2e7d32; font-size: 85%;'
-					}, _('当前生效')) : ''
+					}, _('Active')) : ''
 				]),
 				E('td', { 'style': 'white-space: nowrap;' }, formatSize(profile.size)),
 				E('td', { 'style': 'white-space: nowrap;' }, formatMtime(profile.mtime)),
@@ -655,17 +655,17 @@ return view.extend({
 				var file = self.upload.file || (fileInput.files && fileInput.files[0]);
 				var name = trim(nameInput.value);
 				if (!file) {
-					ui.addNotification(null, E('p', {}, _('请选择要上传的 YAML 文件。')), 'warning');
+					ui.addNotification(null, E('p', {}, _('Select a YAML file to upload.')), 'warning');
 					return;
 				}
 				if (!isValidProfileName(name)) {
-					ui.addNotification(null, E('p', {}, _('Profile 文件名需以 .yaml 结尾，且仅包含字母、数字、点、下划线和连字符。')), 'error');
+					ui.addNotification(null, E('p', {}, _('Profile file name must end with .yaml and contain only letters, digits, dots, underscores, and hyphens.')), 'error');
 					return;
 				}
 
 				var original = uploadBtn.textContent;
 				uploadBtn.disabled = true;
-				uploadBtn.textContent = _('正在上传…');
+				uploadBtn.textContent = _('Uploading...');
 
 				readFileText(file).then(function(content) {
 					var errors = validateYamlLocal(content);
@@ -674,7 +674,7 @@ return view.extend({
 					return callSaveProfile(name, content).then(function(raw) {
 						var res = unwrapResult(raw);
 						if (res && res.ok === false)
-							throw new Error(res.error || _('上传失败'));
+							throw new Error(res.error || _('Upload failed'));
 					});
 				}).then(function() {
 					self.upload.file = null;
@@ -684,34 +684,34 @@ return view.extend({
 					fileInput.value = '';
 					return self.refreshProfiles().then(function() {
 						return validateWithServer(name).then(function(info) {
-							ui.addNotification(null, E('p', {}, _('Profile 已上传并保存：') + name + _('，策略组数量：') + info.groups.length), 'success');
+							ui.addNotification(null, E('p', {}, _('Profile uploaded and saved: ') + name + _('; policy group count: ') + info.groups.length), 'success');
 						}).catch(function(e) {
-							ui.addNotification(null, E('p', {}, _('Profile 已上传，但 YAML 校验未通过：') + errText(e)), 'warning');
+							ui.addNotification(null, E('p', {}, _('Profile uploaded, but YAML validation failed: ') + errText(e)), 'warning');
 						});
 					});
 				}).catch(function(e) {
-					ui.addNotification(null, E('p', {}, _('上传失败：') + errText(e)), 'error');
+					ui.addNotification(null, E('p', {}, _('Upload failed: ') + errText(e)), 'error');
 				}).then(function() {
 					uploadBtn.disabled = false;
 					uploadBtn.textContent = original;
 				});
 			}
-		}, _('上传并保存'));
+		}, _('Upload and Save'));
 
 		return E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('上传 Profile')),
+			E('h3', {}, _('Upload Profile')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('在线上传 YAML 配置到 /etc/chord/profiles/。上传内容会先做本地基础检查，保存后由后端执行完整 YAML 解析校验；原始 Profile 不会被编译流程修改。')),
+				_('Upload a YAML configuration to /etc/chord/profiles/. Content is first checked locally, then fully parsed and validated by the backend after saving; the original profile is never modified by the compile flow.')),
 			E('div', { 'class': 'cbi-value' }, [
-				E('label', { 'class': 'cbi-value-title' }, _('选择 YAML 文件')),
+				E('label', { 'class': 'cbi-value-title' }, _('Select YAML File')),
 				E('div', { 'class': 'cbi-value-field' }, fileInput)
 			]),
 			E('div', { 'class': 'cbi-value' }, [
-				E('label', { 'class': 'cbi-value-title' }, _('目标文件名')),
+				E('label', { 'class': 'cbi-value-title' }, _('Target File Name')),
 				E('div', { 'class': 'cbi-value-field' }, [
 					nameInput,
 					E('div', { 'class': 'cbi-value-description' },
-						_('仅允许字母、数字、点、下划线和连字符，且必须以 .yaml 结尾。'))
+						_('Letters, digits, dots, underscores, and hyphens only; must end with .yaml.'))
 				])
 			]),
 			E('div', { 'style': 'margin-top: 8px;' }, uploadBtn)
@@ -724,16 +724,16 @@ return view.extend({
 		sub.interval_hours = trim(sub.interval_hours);
 
 		if (!sub.url || !/^https?:\/\//i.test(sub.url) || /\s/.test(sub.url))
-			return Promise.reject(new Error(_('订阅 URL 必须以 http:// 或 https:// 开头且不能包含空白字符。')));
+			return Promise.reject(new Error(_('Subscription URL must start with http:// or https:// and contain no whitespace.')));
 
 		if (!sub.profile && sub.section)
 			sub.profile = sub.section + '.yaml';
 
 		if (!sub.profile || !isValidProfileName(sub.profile))
-			return Promise.reject(new Error(_('目标 Profile 文件名需以 .yaml 结尾，且仅包含字母、数字、点、下划线和连字符。')));
+			return Promise.reject(new Error(_('Target profile file name must end with .yaml and contain only letters, digits, dots, underscores, and hyphens.')));
 
 		if (!/^\d+$/.test(sub.interval_hours) || parseInt(sub.interval_hours, 10) < 1 || parseInt(sub.interval_hours, 10) > 8760)
-			return Promise.reject(new Error(_('定时更新间隔必须为 1–8760 之间的整数小时。')));
+			return Promise.reject(new Error(_('Scheduled update interval must be an integer from 1 to 8760 hours.')));
 
 		return Promise.resolve();
 	},
@@ -788,7 +788,7 @@ return view.extend({
 		var original = btn ? btn.textContent : '';
 		if (btn) {
 			btn.disabled = true;
-			btn.textContent = _('正在拉取…');
+			btn.textContent = _('Pulling...');
 		}
 
 		this.saveSettings().then(function() {
@@ -796,8 +796,8 @@ return view.extend({
 		}).then(function(raw) {
 			var res = unwrapResult(raw);
 			if (res && res.ok === false)
-				throw new Error(res.error || _('订阅更新失败'));
-			var msg = _('订阅更新完成：') + (sub.profile || sub.section);
+				throw new Error(res.error || _('Subscription update failed'));
+			var msg = _('Subscription updated: ') + (sub.profile || sub.section);
 			if (res && res.message)
 				msg += ' — ' + String(res.message);
 			ui.addNotification(null, E('p', {}, msg), 'success');
@@ -830,7 +830,7 @@ return view.extend({
 		if (!this.subs.length) {
 			body.appendChild(E('tr', {}, [
 				E('td', { 'colspan': '6', 'style': 'text-align: center; opacity: 0.7; padding: 16px;' },
-					_('暂无订阅，请在下方添加订阅 URL。'))
+					_('No subscriptions yet. Add a subscription URL below.'))
 			]));
 			return;
 		}
@@ -874,7 +874,7 @@ return view.extend({
 				'class': 'btn cbi-button cbi-button-apply',
 				'style': 'padding: 2px 8px;',
 				'click': function() { self.pullSubscription(sub, pullBtn); }
-			}, _('立即拉取'));
+			}, _('Pull Now'));
 
 			var removeBtn = E('button', {
 				'class': 'btn cbi-button cbi-button-remove',
@@ -885,7 +885,7 @@ return view.extend({
 						self.subs.splice(idx, 1);
 					self.renderSubs();
 				}
-			}, _('删除'));
+			}, _('Delete'));
 
 			body.appendChild(E('tr', {}, [
 				E('td', { 'style': 'vertical-align: top;' }, enabledCb),
@@ -909,7 +909,7 @@ return view.extend({
 			'type': 'text',
 			'class': 'cbi-input-text',
 			'style': 'width: 18em; font-family: monospace;',
-			'placeholder': _('订阅 URL（http:// 或 https://）'),
+			'placeholder': _('Subscription URL (http:// or https://)'),
 			'value': this.newSub.url || ''
 		});
 		newUrlInput.addEventListener('input', function() { self.newSub.url = newUrlInput.value; });
@@ -952,28 +952,28 @@ return view.extend({
 					newProfileInput.value = '';
 					newIntervalInput.value = '24';
 					self.renderSubs();
-					ui.addNotification(null, E('p', {}, _('订阅已添加，点击“保存并应用”后生效。')), 'info');
+					ui.addNotification(null, E('p', {}, _('Subscription added; click "Save & Apply" to take effect.')), 'info');
 				}).catch(function(e) {
-					ui.addNotification(null, E('p', {}, _('添加订阅失败：') + errText(e)), 'error');
+					ui.addNotification(null, E('p', {}, _('Failed to add subscription: ') + errText(e)), 'error');
 				});
 			}
-		}, _('添加订阅'));
+		}, _('Add Subscription'));
 
 		return E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('订阅 URL 定时更新与手动拉取')),
+			E('h3', {}, _('Scheduled Subscription Updates and Manual Pull')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('订阅由后端下载到暂存文件，经 concord 校验通过后原子替换目标 Profile；失败时保留原有 Profile。保存后可按间隔定时更新，也可对任意订阅点击“立即拉取”。')),
+				_('The backend downloads subscriptions to a temp file, validates with concord, then atomically replaces the target profile; on failure the original profile is kept. After saving, updates run on schedule, and any subscription can be pulled with "Pull Now".')),
 			E('div', { 'style': 'overflow-x: auto;' }, E('table', {
 				'class': 'table',
 				'style': 'width: 100%; border-collapse: collapse;'
 			}, [
 				E('thead', {}, E('tr', {}, [
-					E('th', { 'style': 'text-align: left;' }, _('启用')),
-					E('th', { 'style': 'text-align: left;' }, _('订阅 URL')),
-					E('th', { 'style': 'text-align: left;' }, _('目标 Profile')),
-					E('th', { 'style': 'text-align: left;' }, _('间隔（小时）')),
-					E('th', { 'style': 'text-align: left;' }, _('最近更新')),
-					E('th', { 'style': 'text-align: left;' }, _('操作'))
+					E('th', { 'style': 'text-align: left;' }, _('Enable')),
+					E('th', { 'style': 'text-align: left;' }, _('Subscription URL')),
+					E('th', { 'style': 'text-align: left;' }, _('Target Profile')),
+					E('th', { 'style': 'text-align: left;' }, _('Interval (hours)')),
+					E('th', { 'style': 'text-align: left;' }, _('Last Updated')),
+					E('th', { 'style': 'text-align: left;' }, _('Actions'))
 				])),
 				this.subBody
 			])),
@@ -981,7 +981,7 @@ return view.extend({
 				'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px;'
 			}, [newUrlInput, newProfileInput, newIntervalInput, addBtn]),
 			E('div', { 'class': 'cbi-value-description', 'style': 'margin-top: 6px;' },
-				_('新增订阅后需保存才会写入 UCI；立即拉取会自动先保存当前订阅设置。'))
+				_('New subscriptions are written to UCI only after saving; Pull Now saves current subscription settings first.'))
 		]);
 	},
 
@@ -992,26 +992,26 @@ return view.extend({
 		this.profilesBody = E('tbody', {});
 
 		return E('div', { 'class': 'cbi-map' }, [
-			E('h2', {}, _('Chord Profile 与订阅管理')),
+			E('h2', {}, _('Chord Profiles and Subscriptions')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('Profile 保存在 /etc/chord/profiles/*.yaml，编译过程只读解析，绝不原地改写。切换 Profile 或保存订阅后会校验配置并热重载。')),
+				_('Profiles are stored in /etc/chord/profiles/*.yaml and parsed read-only during compile, never rewritten in place. Switching profiles or saving subscriptions validates and hot-reloads the configuration.')),
 			E('div', {
 				'style': 'margin: 8px 0; padding: 8px 12px; border-left: 4px solid #3b82f6;'
 			}, [
-				E('strong', {}, _('当前生效 Profile：')),
+				E('strong', {}, _('Active Profile: ')),
 				' ',
-				E('code', {}, this.activeSetting || _('（自动选择）')),
+				E('code', {}, this.activeSetting || _('(auto-selected)')),
 				' ',
-				E('span', { 'style': 'opacity: 0.75;' }, _('共 ') + this.profiles.length + _(' 个 Profile'))
+				E('span', { 'style': 'opacity: 0.75;' }, _('Total ') + this.profiles.length + _(' profiles'))
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 8px;' }, [
-					E('h3', { 'style': 'margin: 0;' }, _('Profile 列表')),
+					E('h3', { 'style': 'margin: 0;' }, _('Profile List')),
 					E('div', { 'style': 'margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px;' }, [
 						E('button', {
 							'class': 'btn cbi-button cbi-button-add',
 							'click': function() { self.openEditor(null); }
-						}, _('新建 Profile')),
+						}, _('New Profile')),
 						E('button', {
 							'class': 'btn cbi-button',
 							'click': function() {
@@ -1019,7 +1019,7 @@ return view.extend({
 								btn.disabled = true;
 								self.refreshProfiles().then(function() { btn.disabled = false; });
 							}
-						}, _('刷新列表'))
+						}, _('Refresh'))
 					])
 				]),
 				this.profilesErrorBox,
@@ -1028,10 +1028,10 @@ return view.extend({
 					'style': 'width: 100%; border-collapse: collapse;'
 				}, [
 					E('thead', {}, E('tr', {}, [
-						E('th', { 'style': 'text-align: left;' }, _('名称')),
-						E('th', { 'style': 'text-align: left;' }, _('大小')),
-						E('th', { 'style': 'text-align: left;' }, _('修改时间')),
-						E('th', { 'style': 'text-align: left;' }, _('操作'))
+						E('th', { 'style': 'text-align: left;' }, _('Name')),
+						E('th', { 'style': 'text-align: left;' }, _('Size')),
+						E('th', { 'style': 'text-align: left;' }, _('Modified')),
+						E('th', { 'style': 'text-align: left;' }, _('Actions'))
 					])),
 					this.profilesBody
 				]))
@@ -1043,15 +1043,15 @@ return view.extend({
 					E('button', {
 						'class': 'btn cbi-button cbi-button-apply',
 						'click': function(ev) { self.handleSaveApply(ev, '0'); }
-					}, _('保存并应用')),
+					}, _('Save & Apply')),
 					E('button', {
 						'class': 'btn cbi-button cbi-button-save',
 						'click': function(ev) { self.handleSave(ev); }
-					}, _('保存订阅设置')),
+					}, _('Save Subscription Settings')),
 					E('button', {
 						'class': 'btn cbi-button cbi-button-reset',
 						'click': function(ev) { self.handleReset(ev); }
-					}, _('放弃修改'))
+					}, _('Revert Changes'))
 				])
 			])
 		]);
@@ -1069,7 +1069,7 @@ return view.extend({
 	handleSave: function() {
 		var self = this;
 		return this.saveSettings().then(function() {
-			ui.addNotification(null, E('p', {}, _('订阅设置已保存。')), 'info');
+			ui.addNotification(null, E('p', {}, _('Subscription settings saved.')), 'info');
 			self.renderSubs();
 		}).catch(notifyError);
 	},
