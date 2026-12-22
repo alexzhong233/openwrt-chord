@@ -588,17 +588,33 @@ fn merge_tailscale_mesh(root: &mut Mapping, cfg: &ChordConfig, warnings: &mut Ve
     yaml_map_set(root, "mesh", Value::Mapping(mesh));
 }
 
-/// Inject enabled custom `.mrs` rule-providers into `rule-providers:`.
-fn merge_custom_mrs_providers(root: &mut Mapping, cfg: &ChordConfig) {
-    let entries = cfg.custom_mrs_entries();
-    if entries.is_empty() {
+/// Inject enabled adblock preset & custom `.mrs` rule-providers into `rule-providers:`.
+fn merge_adblock_providers(root: &mut Mapping, cfg: &ChordConfig) {
+    let preset_entries = cfg.adblock_preset_entries();
+    let custom_entries = cfg.custom_mrs_entries();
+    if preset_entries.is_empty() && custom_entries.is_empty() {
         return;
     }
     let mut providers = yaml_map_get(root, "rule-providers")
         .and_then(Value::as_mapping)
         .cloned()
         .unwrap_or_default();
-    for entry in entries {
+    let interval_secs = (cfg.adblock.update_interval_hours.max(1) as u64) * 3600;
+    for entry in preset_entries {
+        let mut provider = Mapping::new();
+        yaml_map_set(&mut provider, "type", Value::String("http".into()));
+        yaml_map_set(&mut provider, "behavior", Value::String("domain".into()));
+        yaml_map_set(&mut provider, "format", Value::String("mrs".into()));
+        yaml_map_set(&mut provider, "path", Value::String(entry.path));
+        yaml_map_set(&mut provider, "url", Value::String(entry.url));
+        yaml_map_set(&mut provider, "interval", Value::Number(interval_secs.into()));
+        yaml_map_set(
+            &mut providers,
+            &entry.provider_name,
+            Value::Mapping(provider),
+        );
+    }
+    for entry in custom_entries {
         let mut provider = Mapping::new();
         yaml_map_set(&mut provider, "type", Value::String("file".into()));
         yaml_map_set(&mut provider, "behavior", Value::String("domain".into()));
@@ -702,7 +718,7 @@ pub fn compile_yaml(
             .as_mapping_mut()
             .ok_or(CompileError::RootNotMapping)?;
         merge_addon_proxy_objects(root, cfg);
-        merge_custom_mrs_providers(root, cfg);
+        merge_adblock_providers(root, cfg);
     }
     let graph = graph::analyze(&compiled);
     if graph.has_cycles() {
@@ -1338,7 +1354,11 @@ dns:
         ));
         assert!(has("nameserver_policy", "addon", "+.addon-proxy.test"));
         assert!(has("nameserver_policy", "user_override", "+.user-direct.test"));
-        assert!(has("fake_ip_filter", "adblock", "RULE-SET,anti_ad"));
+        assert!(has(
+            "fake_ip_filter",
+            "adblock",
+            "RULE-SET,chord_adblock_anti_ad"
+        ));
         assert!(has(
             "fake_ip_filter",
             "profile_builtin",
@@ -1419,6 +1439,17 @@ dns:
         let providers = yaml_map_get(root, "rule-providers")
             .and_then(Value::as_mapping)
             .unwrap();
+        let preset = yaml_map_get(providers, "chord_adblock_anti_ad")
+            .and_then(Value::as_mapping)
+            .unwrap();
+        assert_eq!(
+            yaml_map_get(preset, "type").and_then(Value::as_str),
+            Some("http")
+        );
+        assert_eq!(
+            yaml_map_get(preset, "path").and_then(Value::as_str),
+            Some("/etc/chord/geodata/anti_ad.mrs")
+        );
         let custom = yaml_map_get(providers, "custom_my_rules")
             .and_then(Value::as_mapping)
             .unwrap();

@@ -69,6 +69,7 @@ pub struct GlobalConfig {
     pub home_dir: String,
     pub run_dir: String,
     pub routing_mark: String,
+    pub github_mirror: String,
 }
 
 #[derive(Debug, Clone)]
@@ -206,6 +207,7 @@ impl Default for GlobalConfig {
             home_dir: "/tmp/chord/home".into(),
             run_dir: "/tmp/chord/run".into(),
             routing_mark: "9011".into(),
+            github_mirror: String::new(),
         }
     }
 }
@@ -366,16 +368,56 @@ impl ChordConfig {
             return Vec::new();
         }
         let mut out = Vec::new();
-        for p in &self.adblock.presets {
-            let p = p.trim();
-            if !p.is_empty() && !out.iter().any(|x: &String| x == p) {
-                out.push(p.to_string());
+        for entry in self.adblock_preset_entries() {
+            if !out.iter().any(|x: &String| x == &entry.provider_name) {
+                out.push(entry.provider_name);
             }
         }
         for entry in self.custom_mrs_entries() {
             if !out.iter().any(|x: &String| x == &entry.provider_name) {
                 out.push(entry.provider_name);
             }
+        }
+        out
+    }
+
+    /// Resolve `adblock.preset` entries into deterministic `chord_adblock_<slug>`
+    /// rule-provider definitions so they never collide with user profile providers
+    /// such as `anti_ad`. Must stay in sync with `geo.uc`'s preset downloader.
+    pub fn adblock_preset_entries(&self) -> Vec<AdblockPresetRule> {
+        if !self.adblock.enabled {
+            return Vec::new();
+        }
+        let mut out: Vec<AdblockPresetRule> = Vec::new();
+        for raw in &self.adblock.presets {
+            let preset = raw.trim();
+            if preset.is_empty()
+                || preset.contains("..")
+                || preset.contains('/')
+                || preset.contains('\\')
+            {
+                continue;
+            }
+            let slug = safe_slug(preset);
+            let provider_name = if slug.starts_with("chord_adblock_") {
+                slug
+            } else {
+                format!("chord_adblock_{slug}")
+            };
+            if out.iter().any(|x| x.provider_name == provider_name) {
+                continue;
+            }
+            let remote = resolve_adblock_preset_remote(preset);
+            let raw_url = format!(
+                "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/{remote}.mrs"
+            );
+            let url = apply_github_mirror(&raw_url, &self.global.github_mirror);
+            out.push(AdblockPresetRule {
+                preset: preset.to_string(),
+                provider_name,
+                path: format!("/etc/chord/geodata/{preset}.mrs"),
+                url,
+            });
         }
         out
     }
@@ -460,6 +502,41 @@ impl ChordConfig {
         }
         out
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdblockPresetRule {
+    pub preset: String,
+    pub provider_name: String,
+    pub path: String,
+    pub url: String,
+}
+
+fn resolve_adblock_preset_remote(preset: &str) -> &str {
+    match preset {
+        "anti_ad" | "anti-ad" | "adblock" | "ads" | "adguard" => "category-ads-all",
+        other => other,
+    }
+}
+
+fn apply_github_mirror(url: &str, mirror: &str) -> String {
+    let m = mirror.trim();
+    if m.is_empty() || !m.starts_with("https://") {
+        return url.to_string();
+    }
+    if !(url.starts_with("https://github.com/")
+        || url.starts_with("https://raw.githubusercontent.com/"))
+    {
+        return url.to_string();
+    }
+    if m.contains("{url}") {
+        return m.replace("{url}", url);
+    }
+    let trimmed = m.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return url.to_string();
+    }
+    format!("{trimmed}/{url}")
 }
 
 /// Deterministic filesystem/provider slug shared with `chord/files/lib/geo.uc`.
@@ -940,6 +1017,7 @@ fn parse_global(opts: &Map<String, JsonValue>) -> GlobalConfig {
         home_dir: get_str(opts, &["home_dir"]).unwrap_or(d.home_dir),
         run_dir: get_str(opts, &["run_dir"]).unwrap_or(d.run_dir),
         routing_mark: get_str(opts, &["routing_mark"]).unwrap_or(d.routing_mark),
+        github_mirror: get_str(opts, &["github_mirror"]).unwrap_or(d.github_mirror),
     }
 }
 
@@ -1674,8 +1752,14 @@ mod tests {
         assert_eq!(entries[2].provider_name, "custom_ads_list");
         assert_eq!(entries[2].path, "/etc/chord/geodata/custom_ads_list.mrs");
         let sets = cfg.adblock_rule_sets();
-        assert!(sets.contains(&"anti_ad".to_string()));
+        assert!(sets.contains(&"chord_adblock_anti_ad".to_string()));
         assert!(sets.contains(&"custom_my_rules".to_string()));
+
+        let presets = cfg.adblock_preset_entries();
+        assert_eq!(presets.len(), 1);
+        assert_eq!(presets[0].provider_name, "chord_adblock_anti_ad");
+        assert_eq!(presets[0].path, "/etc/chord/geodata/anti_ad.mrs");
+        assert!(presets[0].url.ends_with("/category-ads-all.mrs"));
 
         let mut disabled = cfg.clone();
         disabled.adblock.enabled = false;

@@ -231,7 +231,7 @@ DNS 模式支持 `fake-ip` 与 `real-ip` 两种：
 
 在 `fake-ip` 模式下，`fake-ip-filter` 严格按以下优先级生成，确保覆写与拦截语义正确：
 
-1. 用户 `Allow` 覆写：跳过广告拦截并遵循正常路由；直连/本地目标直接 `real-ip`。
+1. 用户 `Allow` 覆写：跳过广告拦截并遵循正常路由；直连/本地目标直接 `real-ip`，其余目标在广告规则集前写入 `fake-ip` 避免被广告集误锁为真实 IP。
 2. 用户 `Direct` 覆写：`real-ip`。
 3. 用户 `Proxy` 覆写：`fake-ip`，且位于 `geosite_cn` 之前，防止被国内直连规则截获。
 4. 用户 `Block` 覆写与启用的广告规则集（`RULE-SET,<adblock>,real-ip`）：`real-ip`，使请求继续落入 `nameserver-policy` 的 `rcode://...` 响应，而不是分配 Fake-IP。
@@ -257,7 +257,7 @@ LuCI 中的“快速覆写”会在校验 `concord -t -c` 通过后原子替换�
 
 广告拦截不依赖额外的去广告内核或独立进程，而是复用 `concord` 的 DNS 规则能力：
 
-- 以 `.mrs` 规则集承载广告域名预设（默认启用 `anti_ad` 预设），并支持 `adblock.custom_mrs` 添加自定义 HTTPS `.mrs` URL（走全局 GitHub 镜像站下载）或路由器本地 `.mrs` 路径。
+- 以 `.mrs` 规则集承载广告域名预设（默认启用 `anti_ad` 预设，编译期以隔离前缀 `chord_adblock_<preset>` 自动注册进 `rule-providers:`，避免与用户 Profile 中的同名规则集冲突），并支持 `adblock.custom_mrs` 添加自定义 HTTPS `.mrs` URL（走全局 GitHub 镜像站下载）或路由器本地 `.mrs` 路径。
 - 编译时把启用的规则集合并进 `fake-ip-filter` 的 `RULE-SET,<adblock>,real-ip` 分支，使命中域名进入 `nameserver-policy` 的 `rcode` 拦截响应。
 - 支持 `nxdomain` 等拦截动作、按需更新与可配置更新间隔；规则更新仅在显式触发或到达间隔时写入持久化目录。
 - 拦截在 DNS 层完成，不增加数据面转发开销，也不额外占用常驻内存。

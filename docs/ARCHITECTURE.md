@@ -23,7 +23,7 @@
 3. **Fake-IP + DNS-Layer Adblock Ordering**:
    - In `fake-ip` mode, `fake-ip-filter` runs **before** `nameserver-policy`.
    - `fake-ip-filter-mode: rule` must be ordered:
-     1. User `Allow` overrides -> follow normal routing (exempt from adblock; if direct/local -> `real-ip`, otherwise omitted from block rule)
+     1. User `Allow` overrides -> follow normal routing (exempt from adblock; if direct/local -> `real-ip`, otherwise `fake-ip` ahead of `Block`/Adblock rules so allowed domains are not trapped by `RULE-SET,chord_adblock_*,real-ip`)
      2. User `Direct` overrides -> `real-ip`
      3. User `Proxy` overrides -> `fake-ip` (placed BEFORE `geosite_cn` so CN domains forced to proxy are not intercepted)
      4. User `Block` overrides & enabled Adblock rule-sets (`RULE-SET,<adblock>,real-ip`) -> **`real-ip`** (so they fall through to `nameserver-policy` `rcode://...` instead of getting Fake-IP!)

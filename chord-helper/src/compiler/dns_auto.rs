@@ -776,8 +776,7 @@ fn build_fake_ip_filter_tagged(
     let mut out: Vec<(String, RuleSource)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
-    // 1. User Allow overrides -> follow normal routing (exempt from adblock;
-    //    direct/local targets become real-ip, others are omitted from block rules).
+    // 1. User Allow overrides (local/direct targets) -> real-ip
     for o in &grouped.allow {
         if let Some(m) = parse_domain_spec(&o.rule.domain) {
             if is_local_or_direct_matcher(&m, &cfg.dns.local_domain, direct_matchers) {
@@ -792,6 +791,7 @@ fn build_fake_ip_filter_tagged(
     }
 
     // 2. User Direct overrides -> real-ip
+    let mut direct_override_matchers: Vec<DomainMatcher> = Vec::new();
     for o in &grouped.direct {
         if let Some(m) = parse_domain_spec(&o.rule.domain) {
             push_tagged(
@@ -800,6 +800,7 @@ fn build_fake_ip_filter_tagged(
                 rule_for_matcher(&m, "real-ip"),
                 o.source,
             );
+            direct_override_matchers.push(m);
         }
     }
 
@@ -812,6 +813,23 @@ fn build_fake_ip_filter_tagged(
                 rule_for_matcher(&m, "fake-ip"),
                 o.source,
             );
+        }
+    }
+
+    // 3.5 User Allow overrides (non-local/non-direct) -> fake-ip before Block/Adblock
+    //     so allowed domains in adblock rule-sets do not get trapped as real-ip.
+    for o in &grouped.allow {
+        if let Some(m) = parse_domain_spec(&o.rule.domain) {
+            if !is_local_or_direct_matcher(&m, &cfg.dns.local_domain, direct_matchers)
+                && !direct_override_matchers.contains(&m)
+            {
+                push_tagged(
+                    &mut out,
+                    &mut seen,
+                    rule_for_matcher(&m, "fake-ip"),
+                    o.source,
+                );
+            }
         }
     }
 
@@ -1447,14 +1465,14 @@ dns:
                 .unwrap_or_else(|| panic!("missing rule {needle} in {filter:#?}"))
         };
 
-        // Allow direct/local -> real-ip; allow proxy is omitted (falls through).
+        // Allow direct/local -> real-ip; allow non-direct -> fake-ip ahead of Block/Adblock.
         let allow_local = idx("DOMAIN-SUFFIX,allow-local.lan,real-ip");
-        assert!(!filter.iter().any(|r| r.contains("allow-proxy.example")));
+        let allow_proxy = idx("DOMAIN-SUFFIX,allow-proxy.example,fake-ip");
 
         let direct = idx("DOMAIN-SUFFIX,forced-direct.example,real-ip");
         let proxy = idx("DOMAIN-SUFFIX,forced-proxy.example,fake-ip");
         let block = idx("DOMAIN-SUFFIX,blocked.example,real-ip");
-        let adblock = idx("RULE-SET,anti_ad,real-ip");
+        let adblock = idx("RULE-SET,chord_adblock_anti_ad,real-ip");
         let geosite = idx("GEOSITE,cn,real-ip");
         let geosite_cn = idx("RULE-SET,geosite_cn,real-ip");
         let game_cdn = idx("RULE-SET,Game_Download_CDN,real-ip");
@@ -1463,7 +1481,8 @@ dns:
 
         assert!(allow_local < direct);
         assert!(direct < proxy);
-        assert!(proxy < block);
+        assert!(proxy < allow_proxy);
+        assert!(allow_proxy < block);
         assert!(block < adblock);
         assert!(adblock < geosite);
         assert!(geosite < geosite_cn);
@@ -1519,7 +1538,9 @@ dns:
         );
         let policy = outcome.preview.nameserver_policy;
         assert_eq!(
-            policy.get("rule-set:anti_ad").and_then(|v| v.as_str()),
+            policy
+                .get("rule-set:chord_adblock_anti_ad")
+                .and_then(|v| v.as_str()),
             Some("rcode://name_error")
         );
         assert_eq!(
@@ -1658,7 +1679,7 @@ dns:
         assert!(!outcome
             .preview
             .nameserver_policy
-            .contains_key("rule-set:anti_ad"));
+            .contains_key("rule-set:chord_adblock_anti_ad"));
     }
 
     #[test]
@@ -1693,7 +1714,7 @@ dns:
             target_group: None,
         }];
         let outcome = compile_dns(&profile, None, &cfg, &graph, &overrides, None);
-        // explicit key present to bypass rule-set:anti_ad
+        // explicit key present to bypass rule-set:chord_adblock_anti_ad
         assert!(outcome
             .preview
             .nameserver_policy
@@ -1701,7 +1722,11 @@ dns:
         assert!(outcome
             .preview
             .nameserver_policy
-            .contains_key("rule-set:anti_ad"));
+            .contains_key("rule-set:chord_adblock_anti_ad"));
+        assert!(outcome
+            .preview
+            .fake_ip_filter
+            .contains(&"DOMAIN-SUFFIX,good.example,fake-ip".to_string()));
     }
 
     #[test]
