@@ -13,7 +13,8 @@
 					"dns_stats",
 					"dns_devices",
 					"get_identifiers",
-					"check_core_update"
+					"check_core_update",
+					"tailscale_status"
 				]
 			},
 			"uci": ["chord"]
@@ -29,7 +30,8 @@
 					"quick_override",
 					"install_ui",
 					"update_adblock",
-					"update_core"
+					"update_core",
+					"tailscale_clear_state"
 				]
 			},
 			"uci": ["chord"]

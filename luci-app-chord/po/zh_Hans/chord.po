@@ -2139,3 +2139,213 @@ msgstr "拉取订阅时发送的 User-Agent。部分订阅会拦截默认请求�
 
 msgid "Top overrides inspired by PassWall. Overrides work in both Fake-IP and Real-IP modes. Rules are injected at the top of the config during compile, ahead of built-in rules. Allow exempts the domain from DNS-level Adblock (including .mrs presets) and lets it follow normal routing; this list is shared with Adblock's manual list, so there is no need to configure it twice. Direct forces a real IP and sends traffic direct. Proxy forces a fake IP and routes traffic through the proxy ahead of geosite_cn. Block returns a real IP so the DNS reject policy blocks the domain."
 msgstr "灵感来自 PassWall 的置顶域名覆写（Fake-IP 与 Real-IP 模式均生效）。编译时自动注入到规则最顶部，优先于订阅自带规则：放行（Allow）同时豁免广告拦截并走正常分流，与广告页手动清单共享；直连（Direct）强制直连；代理（Proxy）强制走代理；拦截（Block）由 DNS 层直接拒绝。"
+
+msgid "Tailscale"
+msgstr "Tailscale"
+
+msgid "Tailscale Userspace Access"
+msgstr "Tailscale 用户态接入"
+
+msgid "Configure tailnet access through chord-tsnet, including authentication, exit node, dialer proxy, and inbound ports."
+msgstr "通过 chord-tsnet 配置用户态 Tailnet 接入，支持预授权/交互登录、出口节点、前置代理与入站端口放行。"
+
+msgid "Tailscale Status"
+msgstr "Tailscale 状态"
+
+msgid "Tailscale Settings"
+msgstr "Tailscale 设置"
+
+msgid "Basic Settings"
+msgstr "基本设置"
+
+msgid "Advanced & Inbound"
+msgstr "高级与入站"
+
+msgid "Tsnet Library"
+msgstr "tsnet 运行库"
+
+msgid "Tailnet State"
+msgstr "Tailnet 状态"
+
+msgid "TAILSCALE Outbound"
+msgstr "TAILSCALE 内置出站"
+
+msgid "State Persistence"
+msgstr "状态持久化"
+
+msgid "Installed"
+msgstr "已安装"
+
+msgid "Missing Library"
+msgstr "缺少运行库"
+
+msgid "Starting"
+msgstr "启动中"
+
+msgid "Needs Login"
+msgstr "等待登录"
+
+msgid "Needs Approval"
+msgstr "等待审批"
+
+msgid "Not logged in"
+msgstr "尚未登录"
+
+msgid "State saved in /etc/chord/tsnet"
+msgstr "已持久化于 /etc/chord/tsnet"
+
+msgid "Ephemeral in-memory"
+msgstr "临时模式（仅内存）"
+
+msgid "chord-tsnet is not installed. Install it with:"
+msgstr "尚未安装 chord-tsnet，请先安装："
+
+msgid "or"
+msgstr "或"
+
+msgid "Interactive Login Required"
+msgstr "需要交互授权登录"
+
+msgid "Open the login URL in a new tab, or copy it into a browser to authenticate this node."
+msgstr "点击在新标签页打开授权链接，或复制链接到浏览器完成当前节点认证。"
+
+msgid "Select and copy the login URL"
+msgstr "选中并复制授权登录链接"
+
+msgid "Open Login Page"
+msgstr "打开授权登录页"
+
+msgid "Copy URL"
+msgstr "复制链接"
+
+msgid "Login URL copied to clipboard."
+msgstr "授权登录链接已复制到剪贴板。"
+
+msgid "Login URL is not a valid HTTP(S) URL."
+msgstr "授权登录链接不是有效的 HTTP(S) 地址。"
+
+msgid "Refresh Status"
+msgstr "刷新状态"
+
+msgid "Reset Node State"
+msgstr "清除节点状态"
+
+msgid "Reset Tailscale Node State"
+msgstr "清除 Tailscale 节点状态"
+
+msgid "This clears the saved Tailscale node state and login session in /etc/chord/tsnet. The node will need to log in again and be re-approved on your tailnet."
+msgstr "此操作会清空 /etc/chord/tsnet 中保存的节点密钥与登录会话，并在启用时重启服务以重新登录/审批。"
+
+msgid "Tailscale status refreshed."
+msgstr "Tailscale 状态已刷新。"
+
+msgid "Failed to refresh Tailscale status: "
+msgstr "刷新 Tailscale 状态失败："
+
+msgid "Tailscale node state cleared."
+msgstr "Tailscale 节点状态已清除。"
+
+msgid "Reset Tailscale node state failed: "
+msgstr "清除 Tailscale 节点状态失败："
+
+msgid "Recent [Tailscale] Logs"
+msgstr "最近 [Tailscale] 运行日志"
+
+msgid "No [Tailscale] runtime logs."
+msgstr "暂无 [Tailscale] 运行日志。"
+
+msgid "Enable Tailscale"
+msgstr "启用 Tailscale 接入"
+
+msgid "Enable userspace Tailscale access through chord-tsnet."
+msgstr "通过 chord-tsnet 启用 Concord 内置用户态 Tailscale 接入（无需内核 tun 设备）。"
+
+msgid "Hostname"
+msgstr "节点主机名"
+
+msgid "Hostname advertised on the tailnet. Leave empty to use the router default."
+msgstr "在 Tailnet 中显示的设备主机名，留空使用系统默认主机名。"
+
+msgid "Authentication Key"
+msgstr "预授权密钥 (Auth Key)"
+
+msgid "Pre-auth key for unattended login. Leave empty to authenticate through the interactive login URL shown after the service starts."
+msgstr "Tailscale / Headscale 预授权密钥，可免交互自动加入；留空则启动后通过上方授权链接交互登录。"
+
+msgid "Control Server URL"
+msgstr "控制服务器地址 (Control URL)"
+
+msgid "Optional custom control server URL for Headscale or self-hosted control planes. Leave empty to use the default Tailscale control server."
+msgstr "可选的 Headscale 或自建控制面地址；留空使用官方 Tailscale 服务器。"
+
+msgid "Control URL must not contain whitespace."
+msgstr "控制服务器地址不能包含空白字符。"
+
+msgid "Control URL must be empty or start with http:// or https://."
+msgstr "控制服务器地址必须为空，或以 http:// / https:// 开头。"
+
+msgid "Accept Routes"
+msgstr "接收子网路由"
+
+msgid "Accept subnet routes advertised by other nodes on the tailnet."
+msgstr "接收其他 Tailnet 节点广播的局域网子网路由。"
+
+msgid "Exit Node"
+msgstr "出口节点 (Exit Node)"
+
+msgid "Exit node to route traffic through, for example auto:any or a node name. Leave empty to disable exit node use."
+msgstr "将流量转发到的 Tailnet 出口节点（例如 auto:any、节点名或 Tailnet IP）；留空不启用。"
+
+msgid "Allow LAN Access with Exit Node"
+msgstr "出口节点允许访问局域网"
+
+msgid "Allow access to local LAN devices while routing traffic through a Tailscale exit node."
+msgstr "使用 Tailscale 出口节点时仍允许访问本地局域网设备。"
+
+msgid "Ephemeral Node"
+msgstr "临时节点模式 (Ephemeral)"
+
+msgid "Use an ephemeral node that keeps state only in memory and does not persist across restarts."
+msgstr "纯内存运行、不写入 /etc/chord/tsnet 闪存，停止或重启后不保留节点登录态。"
+
+msgid "Dialer Proxy"
+msgstr "前置代理出站 (Dialer Proxy)"
+
+msgid "Outbound proxy group used by the Tailscale dialer. Direct connects without the Chord proxy."
+msgstr "承载 Tailscale 控制面与 DERP TCP 连接的前置代理组；选直连则不经代理（直连 UDP 始终从本机发出）。"
+
+msgid "Inbound TCP Ports"
+msgstr "入站放行 TCP 端口"
+
+msgid "TCP ports exposed on the Tailnet interface to router loopback. Port range 2-65535; TCP port 1 is reserved for Tailscale PeerAPI."
+msgstr "允许 Tailnet 对端访问本机回环的 TCP 端口（范围 2–65535；端口 1 为 PeerAPI 保留）。"
+
+msgid "TCP port must be an integer between 2 and 65535."
+msgstr "TCP 端口必须是 2 到 65535 之间的整数。"
+
+msgid "TCP port must be between 2 and 65535 (port 1 is reserved for Tailscale PeerAPI)."
+msgstr "TCP 端口必须在 2 到 65535 之间（端口 1 为 Tailscale PeerAPI 保留）。"
+
+msgid "Inbound UDP Ports"
+msgstr "入站放行 UDP 端口"
+
+msgid "UDP ports exposed on the Tailnet interface to router loopback. Port range 1-65535."
+msgstr "允许 Tailnet 对端访问本机回环的 UDP 端口（范围 1–65535）。"
+
+msgid "UDP port must be an integer between 1 and 65535."
+msgstr "UDP 端口必须是 1 到 65535 之间的整数。"
+
+msgid "UDP port must be between 1 and 65535."
+msgstr "UDP 端口必须在 1 到 65535 之间。"
+
+msgid "Egress Interface Name"
+msgstr "出站网卡名称"
+
+msgid "Optional router outbound interface name for Tailscale traffic (leave empty to follow default routing)."
+msgstr "可选指定 Tailscale 底层出站网卡（留空跟随系统默认路由）。"
+
+msgid "Routing Mark"
+msgstr "路由标记覆盖"
+
+msgid "Optional firewall routing mark override for Tailscale traffic (leave empty to inherit Chord global mark)."
+msgstr "可选覆盖 Tailscale 的防火墙路由标记（留空继承 Chord 全局标记）。"

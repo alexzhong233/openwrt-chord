@@ -38,7 +38,7 @@
 - **原子热更新**：新配置经 `concord -t -c` 校验通过后才原子替换并发送 `SIGHUP`；校验失败时旧配置继续生效。
 - **低资源占用**：`chord-helper` 使用 Rust 编写并静态链接 musl，发布二进制体积严格小于 3 MB。
 - **完整 Web 管理**：LuCI 原生界面负责配置、订阅、分流预览、实时日志与统计；Zashboard 面板既可离线预装，也可按需下载更新。
-- **Tailscale 用户态接入**：`chord-tsnet` 基于用户态 `tsnet` 提供 Tailnet 接入，无需内核 `tun` 设备。
+- **Tailscale 用户态接入**：安装可选运行库 `chord-tsnet` 后，可在 LuCI `Tailscale` 页面完整配置 Concord 原生 `mesh.tailscale`（支持官方 Tailscale 与 Headscale 自建控制面、预授权密钥或一键交互登录链接、Exit Node、Dialer Proxy 前置代理、入站 TCP/UDP 端口放行、自动将 `/etc/chord/tsnet` 持久化绑定挂载进 tmpfs 主目录，并可直接在覆写中路由至内置 `TAILSCALE` 出站），无需内核 `tun` 设备。
 
 ## 架构拓扑
 
@@ -99,7 +99,7 @@ flowchart TB
 | 包名 | 定位 | 主要内容 |
 | --- | --- | --- |
 | `chord` | 核心整合包 | UCI 配置 `/etc/config/chord`、服务脚本 `/etc/init.d/chord`、nftables 转发与 bypass 规则、`chord-helper` 二进制（YAML 编译器、DNS Tap 与采集 API）、`/tmp/chord` 运行时目录编排、`concord` 生命周期管理 |
-| `chord-tsnet` | Tailnet 用户态接入 | 基于 `tsnet` 的 Tailscale 接入能力，无需内核 `tun` 设备，可与 Chord 代理/分流策略协同工作 |
+| `chord-tsnet` | Tailnet 用户态运行库（可选） | 提供 Concord 内置用户态 `tsnet` 所需的 `/usr/bin/libconcord_tsnet.so`，与 Chord 的 UCI `tailscale` 配置、`/etc/chord/tsnet` 持久化挂载及 LuCI `Tailscale` 页面配合，实现无需内核 `tun` 设备的 Tailnet/Headscale 接入 |
 | `chord-ui-zashboard` | 预打包前端资源 | 将 Zashboard 静态资源安装到 `/usr/share/chord/ui`，断网或纯内网环境也可直接使用面板；同时支持在 LuCI 中按需更新到 `/etc/chord/ui` |
 | `luci-app-chord` | 管理界面与后端 | LuCI 菜单/视图/ACL（标准英文源 `msgid`、原生主题标签页、全局 GitHub 镜像与下载更新、大白话双轴 DNS、内核最终路由 `rules:` 分色预览、自定义 `.mrs` 与手动拉黑/放行管理、单页配置管理、拆分 TCP/UDP 与设备 ACL）与 `rpcd` 后端 `luci.chord` |
 | `luci-i18n-chord-zh-cn` | 简体中文语言包 | 由 `po/zh_Hans/chord.po` 编译生成的 `/usr/lib/lua/luci/i18n/chord.zh-cn.lmo`，与 `luci-app-chord` 配合实现中/英双语自动切换 |
@@ -113,6 +113,7 @@ flowchart TB
 - `/etc/chord/geodata/`：持久化 `GeoSite.dat`、`geoip.metadb` 与广告规则 `.mrs` 预设。
 - `/etc/chord/ui/` 与 `/usr/share/chord/ui/`：按需下载或预打包的 Zashboard 静态资源。
 - `/etc/chord/overrides.d/*.json` 与 `/etc/chord/nft.d/*.nft`：供可选扩展插件挂载的覆写/静态 hosts 与防火墙 drop-in 目录（sysupgrade 保留）。
+- `/etc/chord/tsnet/`：Tailscale 用户态节点持久化目录（权限 `0700`，sysupgrade 保留）；启用非临时模式时以 `mount --bind` 映射到 `/tmp/chord/home/tsnet`，兼顾零磨损与重启不掉登录态。
 
 主要运行时路径（全部位于 tmpfs）：
 
@@ -248,7 +249,8 @@ LuCI 中的“快速覆写”会在校验 `concord -t -c` 通过后原子替换�
 ## 发展规划（Roadmap）
 
 - [x] 单 `concord` 核心双栈透明代理（独立 TCP/UDP 转发模式）、双轴 DNS、单核 `.mrs` 去广告与实时 DNS Tap
-- [x] LuCI 原生主题双语界面、全局 GitHub 镜像站、安全内核在线更新（HTTPS 白名单 + SHA-256 + tar 路径校验）
+- [x] Tailscale 用户态接入（`chord-tsnet` + `mesh.tailscale` 编译器注入 + `/etc/chord/tsnet` 持久化挂载 + LuCI 配置/交互登录/状态日志页）
+- [x] LuCI 原生主题双语界面、全局 GitHub 镜像站、安全内核在线更新（HTTPS 白名单 + SHA-256 + tar 路径校验 + 自动同步 `libconcord_tsnet.so`）
 - [x] 模块化扩展机制（`/etc/chord/overrides.d/` + `/etc/chord/nft.d/`）及首批官方插件：`chord-addon-xbox`、`chord-addon-cleanip`
 - [ ] **内置 Clash / 订阅规则转换**：支持将常见机场/通用订阅按模板自动转换为适配 Concord 与双轴 DNS 的标准配置，免去外部转换服务依赖
 - [ ] **更精细的本机分流规则**：支持按服务独立控制“仅绕过代理 / 仅绕过 DNS”

@@ -5,3 +5,4 @@
 /etc/chord/ui
 /etc/chord/overrides.d
 /etc/chord/nft.d
+/etc/chord/tsnet

@@ -45,6 +45,9 @@ dnsmasq_backup_port=5354
 dns_mode=managed
 ipv6_dns=1
 ring_capacity=2000
+tailscale_enabled=0
+tailscale_ephemeral=0
+tailscale_state_dir='tsnet'
 
 log_msg() {
 	local level="$1"
@@ -86,6 +89,11 @@ load_settings() {
 
 	config_get ring_capacity adblock ring_capacity '2000'
 
+	config_get_bool tailscale_enabled tailscale enabled 0
+	config_get_bool tailscale_ephemeral tailscale ephemeral 0
+	config_get tailscale_state_dir tailscale state_dir 'tsnet'
+	tailscale_state_dir="$(sanitize_tsnet_state_dir "$tailscale_state_dir")"
+
 	[ -n "$home_dir" ] || home_dir='/tmp/chord/home'
 	[ -n "$run_dir" ] || run_dir='/tmp/chord/run'
 	[ -n "$tap_port" ] || tap_port=1053
@@ -111,6 +119,28 @@ bool_01() {
 	else
 		printf '0'
 	fi
+}
+
+sanitize_tsnet_state_dir() {
+	local raw="$1"
+	case "$raw" in
+		''|/*|..|*/..|../*|*/../*|*/*)
+			printf 'tsnet'
+			;;
+		*)
+			case "$raw" in
+				*[!A-Za-z0-9._-]*)
+					printf 'tsnet'
+					;;
+				.)
+					printf 'tsnet'
+					;;
+				*)
+					printf '%s' "$raw"
+					;;
+			esac
+			;;
+	esac
 }
 
 helper_compute_sig() {
@@ -343,6 +373,8 @@ export_uci_json() {
 		if (k == "bypass_cgroup" || k == "direct_dns" || k == "proxy_dns" || k == "preset")
 			return 1
 		if (k == "custom_mrs" || k == "bypass_user" || k == "bypass_group" || k == "lan_inbound_interface")
+			return 1
+		if (k == "inbound_tcp" || k == "inbound_udp")
 			return 1
 		return (k ~ /(_list|_lists|_domains|_cgroups|_macs|_ips|_presets)$/)
 	}
@@ -659,15 +691,31 @@ prepare_runtime_mounts() {
 	if [ -d "$CONFIG_DIR/providers" ]; then
 		bind_mount_path "$CONFIG_DIR/providers" "$home_dir/providers"
 	fi
+	prepare_tsnet_mount
+}
+
+prepare_tsnet_mount() {
+	local sdir
+	sdir="$(sanitize_tsnet_state_dir "$tailscale_state_dir")"
+	if is_enabled_value "$tailscale_enabled" && ! is_enabled_value "$tailscale_ephemeral"; then
+		mkdir -p "$CONFIG_DIR/tsnet" 2>/dev/null || true
+		chmod 700 "$CONFIG_DIR/tsnet" 2>/dev/null || true
+		if ! is_mounted "$home_dir/$sdir"; then
+			bind_mount_path "$CONFIG_DIR/tsnet" "$home_dir/$sdir"
+		fi
+	fi
 }
 
 unmount_runtime_mounts() {
-	local f
+	local f sdir
+	sdir="$(sanitize_tsnet_state_dir "$tailscale_state_dir")"
 	safe_umount "$home_dir/ui"
 	safe_umount "$home_dir/geodata"
 	safe_umount "$home_dir/ruleset"
 	safe_umount "$home_dir/proxy_provider"
 	safe_umount "$home_dir/providers"
+	safe_umount "$home_dir/$sdir"
+	[ "$sdir" = "tsnet" ] || safe_umount "$home_dir/tsnet"
 	for f in GeoSite.dat geoip.metadb Country.mmdb ASN.mmdb; do
 		safe_umount "$home_dir/$f"
 	done
@@ -867,6 +915,7 @@ reload_service() {
 	fi
 
 	mkdir -p "$run_dir" "$home_dir" 2>/dev/null || true
+	prepare_tsnet_mount
 	export_uci_json "$run_dir/uci-export.json" || {
 		log_error "failed to export UCI config during reload"
 		return 1

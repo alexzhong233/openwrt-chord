@@ -335,6 +335,259 @@ fn merge_addon_proxy_objects(root: &mut Mapping, cfg: &ChordConfig) {
     }
 }
 
+fn parse_inbound_port(raw: &str) -> Option<u16> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    trimmed.parse::<u16>().ok().filter(|p| *p > 0)
+}
+
+fn parse_listen_port(spec: &str) -> Option<u16> {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return None;
+    }
+    let candidate = spec
+        .rsplit_once(':')
+        .map(|(_, port)| port)
+        .unwrap_or(spec);
+    parse_inbound_port(candidate)
+}
+
+fn active_tailscale_conflicts(cfg: &ChordConfig) -> Vec<(u16, &'static str)> {
+    let mut out = Vec::new();
+    let tcp_mode = cfg.proxy.tcp_mode.trim().to_ascii_lowercase();
+    let udp_mode = cfg.proxy.udp_mode.trim().to_ascii_lowercase();
+    if tcp_mode == "redirect" {
+        let port = cfg.proxy.redir_port.trim().parse::<u64>().unwrap_or(7891);
+        if (1..=65535).contains(&port) {
+            out.push((port as u16, "redir-port"));
+        }
+    }
+    if tcp_mode == "tproxy" || udp_mode == "tproxy" {
+        let port = cfg.proxy.tproxy_port.trim().parse::<u64>().unwrap_or(7892);
+        if (1..=65535).contains(&port) {
+            out.push((port as u16, "tproxy-port"));
+        }
+    }
+    if let Ok(port) = cfg.proxy.mixed_port.trim().parse::<u64>() {
+        if (1..=65535).contains(&port) {
+            out.push((port as u16, "mixed-port"));
+        }
+    }
+    if cfg.dns.mode.trim().to_ascii_lowercase() != "passthrough" {
+        let raw = cfg.dns.core_dns_port.trim();
+        let port = if raw.is_empty() {
+            Some(1054u16)
+        } else {
+            raw.parse::<u16>().ok().filter(|p| *p > 0)
+        };
+        if let Some(port) = port {
+            out.push((port, "core-dns-port"));
+        }
+    }
+    if let Some(port) = parse_listen_port(&cfg.global.api_listen) {
+        out.push((port, "api-listen"));
+    }
+    out
+}
+
+fn is_valid_tailscale_control_url(s: &str) -> bool {
+    if s.is_empty() || s.len() > 1024 || s.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let lower = s.to_ascii_lowercase();
+    let rest = if let Some(r) = lower.strip_prefix("https://") {
+        r
+    } else if let Some(r) = lower.strip_prefix("http://") {
+        r
+    } else {
+        return false;
+    };
+    !rest.is_empty() && !rest.starts_with('/')
+}
+
+fn sanitize_tailscale_state_dir(raw: &str) -> String {
+    let s = raw.trim();
+    let valid = !s.is_empty()
+        && s.len() <= 64
+        && s != "."
+        && s != ".."
+        && !s.contains('/')
+        && !s.contains('\\')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if valid {
+        s.to_string()
+    } else {
+        "tsnet".to_string()
+    }
+}
+
+fn parse_tailscale_inbound_ports(
+    proto: &str,
+    raw: &[String],
+    conflicts: &[(u16, &'static str)],
+    reject_peerapi: bool,
+    warnings: &mut Vec<String>,
+) -> Vec<u16> {
+    let mut ports = std::collections::BTreeSet::new();
+    for entry in raw {
+        let Some(port) = parse_inbound_port(entry) else {
+            continue;
+        };
+        if reject_peerapi && port == 1 {
+            warnings.push(format!(
+                "tailscale: inbound {proto} port 1 rejected (reserved for Concord PeerAPI)"
+            ));
+            continue;
+        }
+        if let Some((_, name)) = conflicts.iter().find(|(p, _)| *p == port) {
+            warnings.push(format!(
+                "tailscale: inbound {proto} port {port} skipped: conflicts with active {name}"
+            ));
+            continue;
+        }
+        ports.insert(port);
+    }
+    ports.into_iter().collect()
+}
+
+fn merge_tailscale_mesh(root: &mut Mapping, cfg: &ChordConfig, warnings: &mut Vec<String>) {
+    let ts = &cfg.tailscale;
+    if !ts.enabled {
+        return;
+    }
+    let mut mesh = yaml_map_get(root, "mesh")
+        .and_then(Value::as_mapping)
+        .cloned()
+        .unwrap_or_default();
+    let mut tailscale = yaml_map_get(&mesh, "tailscale")
+        .and_then(Value::as_mapping)
+        .cloned()
+        .unwrap_or_default();
+
+    yaml_map_set(&mut tailscale, "enable", Value::Bool(true));
+
+    let hostname = ts.hostname.trim();
+    if !hostname.is_empty() {
+        yaml_map_set(
+            &mut tailscale,
+            "hostname",
+            Value::String(hostname.to_string()),
+        );
+    }
+    let auth_key = ts.auth_key.trim();
+    if !auth_key.is_empty() {
+        yaml_map_set(
+            &mut tailscale,
+            "auth-key",
+            Value::String(auth_key.to_string()),
+        );
+    }
+    let control_url = ts.control_url.trim();
+    if !control_url.is_empty() {
+        if is_valid_tailscale_control_url(control_url) {
+            yaml_map_set(
+                &mut tailscale,
+                "control-url",
+                Value::String(control_url.to_string()),
+            );
+        } else {
+            warnings.push(format!(
+                "tailscale: invalid control-url '{control_url}' skipped"
+            ));
+        }
+    }
+    yaml_map_set(
+        &mut tailscale,
+        "state-dir",
+        Value::String(sanitize_tailscale_state_dir(&ts.state_dir)),
+    );
+    if ts.ephemeral {
+        yaml_map_set(&mut tailscale, "ephemeral", Value::Bool(true));
+    }
+    if ts.accept_routes {
+        yaml_map_set(&mut tailscale, "accept-routes", Value::Bool(true));
+    }
+    let exit_node = ts.exit_node.trim();
+    if !exit_node.is_empty() {
+        yaml_map_set(
+            &mut tailscale,
+            "exit-node",
+            Value::String(exit_node.to_string()),
+        );
+    }
+    if ts.exit_node_allow_lan_access {
+        yaml_map_set(
+            &mut tailscale,
+            "exit-node-allow-lan-access",
+            Value::Bool(true),
+        );
+    }
+    let dialer_proxy = ts.dialer_proxy.trim();
+    if !dialer_proxy.is_empty() {
+        if dialer_proxy.eq_ignore_ascii_case("TAILSCALE") {
+            warnings.push(
+                "tailscale: dialer-proxy 'TAILSCALE' rejected to avoid recursive dialer".to_string(),
+            );
+        } else {
+            yaml_map_set(
+                &mut tailscale,
+                "dialer-proxy",
+                Value::String(dialer_proxy.to_string()),
+            );
+        }
+    }
+    let interface_name = ts.interface_name.trim();
+    if !interface_name.is_empty() {
+        yaml_map_set(
+            &mut tailscale,
+            "interface-name",
+            Value::String(interface_name.to_string()),
+        );
+    }
+    if let Ok(mark) = ts.routing_mark.trim().parse::<u64>() {
+        if mark > 0 {
+            yaml_map_set(&mut tailscale, "routing-mark", Value::Number(mark.into()));
+        }
+    }
+
+    let conflicts = active_tailscale_conflicts(cfg);
+    let tcp = parse_tailscale_inbound_ports("tcp", &ts.inbound_tcp, &conflicts, true, warnings);
+    let udp = parse_tailscale_inbound_ports("udp", &ts.inbound_udp, &conflicts, false, warnings);
+    if !tcp.is_empty() || !udp.is_empty() {
+        let mut inbound = Mapping::new();
+        if !tcp.is_empty() {
+            yaml_map_set(
+                &mut inbound,
+                "tcp",
+                Value::Sequence(
+                    tcp.into_iter()
+                        .map(|p| Value::Number((p as u64).into()))
+                        .collect(),
+                ),
+            );
+        }
+        if !udp.is_empty() {
+            yaml_map_set(
+                &mut inbound,
+                "udp",
+                Value::Sequence(
+                    udp.into_iter()
+                        .map(|p| Value::Number((p as u64).into()))
+                        .collect(),
+                ),
+            );
+        }
+        yaml_map_set(&mut tailscale, "inbound", Value::Mapping(inbound));
+    }
+
+    yaml_map_set(&mut mesh, "tailscale", Value::Mapping(tailscale));
+    yaml_map_set(root, "mesh", Value::Mapping(mesh));
+}
+
 /// Inject enabled custom `.mrs` rule-providers into `rule-providers:`.
 fn merge_custom_mrs_providers(root: &mut Mapping, cfg: &ChordConfig) {
     let entries = cfg.custom_mrs_entries();
@@ -608,6 +861,7 @@ pub fn compile_yaml(
 
     // Merge addon hosts into the top-level `hosts:` mapping, preserving profile hosts.
     merge_addon_hosts(root, &cfg.addons.hosts);
+    merge_tailscale_mesh(root, cfg, &mut warnings);
 
     // --- DNS ---
     let mode = cfg.dns.mode.trim().to_ascii_lowercase();
@@ -1418,5 +1672,343 @@ profile:
     fn invalid_yaml_returns_structured_error() {
         let e = compile_yaml("foo: [unclosed", &cfg(), None).unwrap_err();
         assert!(matches!(e, CompileError::Yaml(_)));
+    }
+
+    const MESH_PROFILE: &str = r#"
+proxies:
+  - name: hk
+    type: ss
+    server: 192.0.2.1
+    port: 443
+    cipher: aes-128-gcm
+    password: test
+proxy-groups:
+  - name: Proxy
+    type: select
+    proxies: [hk, DIRECT]
+rules:
+  - MATCH,Proxy
+mesh:
+  keep: original
+  other:
+    nested: true
+  tailscale:
+    enable: false
+    hostname: old-host
+"#;
+
+    fn mesh_tailscale(outcome: &CompileOutcome) -> Mapping {
+        let root = outcome.compiled.as_mapping().unwrap();
+        let mesh = yaml_map_get(root, "mesh")
+            .and_then(Value::as_mapping)
+            .unwrap();
+        yaml_map_get(mesh, "tailscale")
+            .and_then(Value::as_mapping)
+            .unwrap()
+            .clone()
+    }
+
+    #[test]
+    fn tailscale_disabled_leaves_profile_mesh_untouched() {
+        let mut c = cfg();
+        c.tailscale.enabled = false;
+        c.tailscale.hostname = "ignored".into();
+        c.tailscale.auth_key = "ignored".into();
+        c.tailscale.inbound_tcp = vec!["443".into()];
+        let outcome = compile_yaml(MESH_PROFILE, &c, None).unwrap();
+        let root = outcome.compiled.as_mapping().unwrap();
+        let mesh = yaml_map_get(root, "mesh").unwrap().as_mapping().unwrap();
+        assert_eq!(
+            yaml_map_get(mesh, "keep").and_then(Value::as_str),
+            Some("original")
+        );
+        let other = yaml_map_get(mesh, "other")
+            .and_then(Value::as_mapping)
+            .unwrap();
+        assert_eq!(
+            yaml_map_get(other, "nested").and_then(Value::as_bool),
+            Some(true)
+        );
+        let ts = mesh_tailscale(&outcome);
+        assert_eq!(
+            yaml_map_get(&ts, "enable").and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            yaml_map_get(&ts, "hostname").and_then(Value::as_str),
+            Some("old-host")
+        );
+        assert!(yaml_map_get(&ts, "auth-key").is_none());
+        assert!(yaml_map_get(&ts, "state-dir").is_none());
+        assert!(yaml_map_get(&ts, "inbound").is_none());
+    }
+
+    #[test]
+    fn tailscale_enabled_emits_all_supported_fields_and_preserves_mesh() {
+        let mut c = cfg();
+        c.proxy.tcp_mode = "redirect".into();
+        c.proxy.udp_mode = "disabled".into();
+        c.tailscale.enabled = true;
+        c.tailscale.hostname = " router-1 ".into();
+        c.tailscale.auth_key = "tskey-test".into();
+        c.tailscale.control_url = "https://control.example:443".into();
+        c.tailscale.state_dir = "tsnet-custom".into();
+        c.tailscale.ephemeral = true;
+        c.tailscale.accept_routes = true;
+        c.tailscale.exit_node = "100.64.0.10".into();
+        c.tailscale.exit_node_allow_lan_access = true;
+        c.tailscale.dialer_proxy = "Proxy".into();
+        c.tailscale.interface_name = "tailscale0".into();
+        c.tailscale.routing_mark = "256".into();
+        c.tailscale.inbound_tcp = vec!["443".into(), "8443".into()];
+        c.tailscale.inbound_udp = vec!["53".into(), "5353".into()];
+        let outcome = compile_yaml(MESH_PROFILE, &c, None).unwrap();
+        let root = outcome.compiled.as_mapping().unwrap();
+        let mesh = yaml_map_get(root, "mesh").unwrap().as_mapping().unwrap();
+        assert_eq!(
+            yaml_map_get(mesh, "keep").and_then(Value::as_str),
+            Some("original")
+        );
+        let ts = mesh_tailscale(&outcome);
+        assert_eq!(
+            yaml_map_get(&ts, "enable").and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            yaml_map_get(&ts, "hostname").and_then(Value::as_str),
+            Some("router-1")
+        );
+        assert_eq!(
+            yaml_map_get(&ts, "auth-key").and_then(Value::as_str),
+            Some("tskey-test")
+        );
+        assert_eq!(
+            yaml_map_get(&ts, "control-url").and_then(Value::as_str),
+            Some("https://control.example:443")
+        );
+        assert_eq!(
+            yaml_map_get(&ts, "state-dir").and_then(Value::as_str),
+            Some("tsnet-custom")
+        );
+        assert_eq!(
+            yaml_map_get(&ts, "ephemeral").and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            yaml_map_get(&ts, "accept-routes").and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            yaml_map_get(&ts, "exit-node").and_then(Value::as_str),
+            Some("100.64.0.10")
+        );
+        assert_eq!(
+            yaml_map_get(&ts, "exit-node-allow-lan-access").and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            yaml_map_get(&ts, "dialer-proxy").and_then(Value::as_str),
+            Some("Proxy")
+        );
+        assert_eq!(
+            yaml_map_get(&ts, "interface-name").and_then(Value::as_str),
+            Some("tailscale0")
+        );
+        assert_eq!(
+            yaml_map_get(&ts, "routing-mark").and_then(Value::as_u64),
+            Some(256)
+        );
+        let inbound = yaml_map_get(&ts, "inbound")
+            .and_then(Value::as_mapping)
+            .unwrap();
+        let ports = |key: &str| -> Vec<u64> {
+            yaml_map_get(inbound, key)
+                .and_then(Value::as_sequence)
+                .unwrap()
+                .iter()
+                .map(|v| v.as_u64().unwrap())
+                .collect()
+        };
+        assert_eq!(ports("tcp"), vec![443, 8443]);
+        assert_eq!(ports("udp"), vec![53, 5353]);
+    }
+
+    #[test]
+    fn tailscale_rejects_tailscale_dialer_proxy_case_insensitively() {
+        for value in ["TAILSCALE", "tailscale", "TailScale"] {
+            let mut c = cfg();
+            c.tailscale.enabled = true;
+            c.tailscale.dialer_proxy = value.into();
+            let outcome = compile_yaml(MESH_PROFILE, &c, None).unwrap();
+            let ts = mesh_tailscale(&outcome);
+            assert!(yaml_map_get(&ts, "dialer-proxy").is_none());
+            assert!(
+                outcome
+                    .preview
+                    .warnings
+                    .iter()
+                    .any(|w| w.contains("dialer-proxy") && w.contains("TAILSCALE")),
+                "{:?}",
+                outcome.preview.warnings
+            );
+        }
+    }
+
+    #[test]
+    fn tailscale_validates_control_url() {
+        for (value, valid) in [
+            ("https://control.example", true),
+            ("http://control.example:8080/path", true),
+            ("ftp://control.example", false),
+            ("control.example", false),
+            ("https://", false),
+            ("https://bad host", false),
+        ] {
+            let mut c = cfg();
+            c.tailscale.enabled = true;
+            c.tailscale.control_url = value.into();
+            let outcome = compile_yaml(MESH_PROFILE, &c, None).unwrap();
+            let ts = mesh_tailscale(&outcome);
+            if valid {
+                assert_eq!(
+                    yaml_map_get(&ts, "control-url").and_then(Value::as_str),
+                    Some(value)
+                );
+                assert!(!outcome
+                    .preview
+                    .warnings
+                    .iter()
+                    .any(|w| w.contains("control-url")));
+            } else {
+                assert!(yaml_map_get(&ts, "control-url").is_none());
+                assert!(
+                    outcome
+                        .preview
+                        .warnings
+                        .iter()
+                        .any(|w| w.contains("control-url")),
+                    "{:?}",
+                    outcome.preview.warnings
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tailscale_sanitizes_state_dir() {
+        for (input, expected) in [
+            ("tsnet", "tsnet"),
+            ("tsnet-custom_1", "tsnet-custom_1"),
+            ("var/lib/tsnet", "tsnet"),
+            ("/etc/tsnet", "tsnet"),
+            ("../escape", "tsnet"),
+            ("foo/../bar", "tsnet"),
+            (".", "tsnet"),
+            ("..", "tsnet"),
+            ("", "tsnet"),
+            ("C:/tsnet", "tsnet"),
+        ] {
+            let mut c = cfg();
+            c.tailscale.enabled = true;
+            c.tailscale.state_dir = input.into();
+            let outcome = compile_yaml(MESH_PROFILE, &c, None).unwrap();
+            let ts = mesh_tailscale(&outcome);
+            assert_eq!(
+                yaml_map_get(&ts, "state-dir").and_then(Value::as_str),
+                Some(expected),
+                "input {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn tailscale_filters_and_normalizes_inbound_ports() {
+        let mut c = cfg();
+        c.tailscale.enabled = true;
+        c.tailscale.inbound_tcp = vec![
+            "8443".into(),
+            "443".into(),
+            "443".into(),
+            "1".into(),
+            "7891".into(),
+            "7890".into(),
+            "1054".into(),
+            "9090".into(),
+            "7892".into(),
+            "65536".into(),
+            "0".into(),
+            "bad".into(),
+            "53".into(),
+        ];
+        c.tailscale.inbound_udp = vec![
+            "5353".into(),
+            "53".into(),
+            "53".into(),
+            "1".into(),
+            "7891".into(),
+            "1054".into(),
+            "9090".into(),
+            "65535".into(),
+        ];
+        let outcome = compile_yaml(MESH_PROFILE, &c, None).unwrap();
+        let ts = mesh_tailscale(&outcome);
+        let inbound = yaml_map_get(&ts, "inbound")
+            .and_then(Value::as_mapping)
+            .unwrap();
+        let nums = |key: &str| -> Vec<u64> {
+            yaml_map_get(inbound, key)
+                .and_then(Value::as_sequence)
+                .unwrap()
+                .iter()
+                .map(|v| v.as_u64().unwrap())
+                .collect()
+        };
+        assert_eq!(nums("tcp"), vec![53, 443, 7892, 8443]);
+        assert_eq!(nums("udp"), vec![1, 53, 5353, 65535]);
+        let warnings = &outcome.preview.warnings;
+        assert!(warnings
+            .iter()
+            .any(|w| w.contains("port 1") && w.contains("PeerAPI")));
+        assert!(warnings
+            .iter()
+            .any(|w| w.contains("tcp") && w.contains("7891") && w.contains("redir-port")));
+        assert!(warnings
+            .iter()
+            .any(|w| w.contains("tcp") && w.contains("7890") && w.contains("mixed-port")));
+        assert!(warnings
+            .iter()
+            .any(|w| w.contains("tcp") && w.contains("1054") && w.contains("core-dns-port")));
+        assert!(warnings
+            .iter()
+            .any(|w| w.contains("tcp") && w.contains("9090") && w.contains("api-listen")));
+        assert!(!warnings.iter().any(|w| w.contains("7892")));
+
+        // Activating tproxy makes 7892 conflict and frees redir port 7891.
+        c.proxy.tcp_mode = "tproxy".into();
+        c.tailscale.inbound_tcp = vec!["7891".into(), "7892".into()];
+        c.tailscale.inbound_udp = Vec::new();
+        let outcome = compile_yaml(MESH_PROFILE, &c, None).unwrap();
+        let ts = mesh_tailscale(&outcome);
+        let inbound = yaml_map_get(&ts, "inbound")
+            .and_then(Value::as_mapping)
+            .unwrap();
+        let tcp: Vec<u64> = yaml_map_get(inbound, "tcp")
+            .and_then(Value::as_sequence)
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap())
+            .collect();
+        assert_eq!(tcp, vec![7891]);
+        assert!(yaml_map_get(inbound, "udp").is_none());
+        assert!(outcome
+            .preview
+            .warnings
+            .iter()
+            .any(|w| w.contains("tcp") && w.contains("7892") && w.contains("tproxy-port")));
+        assert!(!outcome
+            .preview
+            .warnings
+            .iter()
+            .any(|w| w.contains("tcp") && w.contains("7891")));
     }
 }

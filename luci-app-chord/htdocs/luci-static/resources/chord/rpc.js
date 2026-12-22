@@ -129,6 +129,18 @@ var callUpdateCore = rpc.declare({
 	expect: {}
 });
 
+var callTailscaleStatus = rpc.declare({
+	object: 'luci.chord',
+	method: 'tailscale_status',
+	expect: {}
+});
+
+var callTailscaleClearState = rpc.declare({
+	object: 'luci.chord',
+	method: 'tailscale_clear_state',
+	expect: {}
+});
+
 return baseclass.extend({
 	callStatus: callStatus,
 	callServiceAction: callServiceAction,
@@ -148,5 +160,7 @@ return baseclass.extend({
 	callUpdateAdblock: callUpdateAdblock,
 	callGetIdentifiers: callGetIdentifiers,
 	callCheckCoreUpdate: callCheckCoreUpdate,
-	callUpdateCore: callUpdateCore
+	callUpdateCore: callUpdateCore,
+	callTailscaleStatus: callTailscaleStatus,
+	callTailscaleClearState: callTailscaleClearState
 });

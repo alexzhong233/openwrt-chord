@@ -82,5 +82,17 @@
 			"acl": ["luci-app-chord"],
 			"uci": { "chord": true }
 		}
+	},
+	"admin/services/chord/tailscale": {
+		"title": "Tailscale",
+		"order": 65,
+		"action": {
+			"type": "view",
+			"path": "chord/tailscale"
+		},
+		"depends": {
+			"acl": ["luci-app-chord"],
+			"uci": { "chord": true }
+		}
 	}
 }

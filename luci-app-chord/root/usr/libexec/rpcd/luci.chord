@@ -24,6 +24,8 @@
 import * as fs from 'fs';
 
 const CONCORD = "/usr/bin/concord";
+const TSNET_LIB = "/usr/bin/libconcord_tsnet.so";
+const TSNET_STATE_DIR = "/etc/chord/tsnet";
 const HELPER = "/usr/bin/chord-helper";
 const INIT_SCRIPT = "/etc/init.d/chord";
 const PROFILES_DIR = "/etc/chord/profiles";
@@ -764,6 +766,7 @@ function method_status(req) {
 	let proxy = find_section(sections, "proxy");
 	let dns = find_section(sections, "dns");
 	let adblock = find_section(sections, "adblock");
+	let tailscale = find_section(sections, "tailscale");
 
 	let concord_pids = get_pids("concord");
 	let helper_pids = get_pids("chord-helper");
@@ -833,6 +836,11 @@ function method_status(req) {
 			enabled: as_bool(opt(adblock, "enabled", "1"), true),
 			block_action: as_trim(opt(adblock, "block_action", "nxdomain")),
 			presets: opt_list(adblock, "preset")
+		},
+		tsnet_installed: fs.access(TSNET_LIB),
+		tailscale: {
+			enabled: as_bool(opt(tailscale, "enabled", "0"), false),
+			lib_installed: fs.access(TSNET_LIB)
 		}
 	};
 }
@@ -1239,6 +1247,18 @@ function method_list_groups(req) {
 	}
 	out.ok = true;
 	out.profile = prof.name;
+	let ts_sec = find_section(sections, "tailscale");
+	if (as_bool(opt(ts_sec, "enabled", "0"), false) && type(out.groups) == "array") {
+		let has_ts = false;
+		for (let i = 0; i < length(out.groups); i++) {
+			if (out.groups[i] == "TAILSCALE") {
+				has_ts = true;
+				break;
+			}
+		}
+		if (!has_ts)
+			out.groups[length(out.groups)] = "TAILSCALE";
+	}
 	return out;
 }
 
@@ -2605,10 +2625,20 @@ function method_update_core(req) {
 		}
 	}
 
-	// Backup old binary, atomically install new binary, restart service, rollback on failure.
+	// Backup old binary (and libconcord_tsnet.so if installed), atomically install, restart, rollback on failure.
 	let bak = work_dir + "/concord.bak";
 	if (fs.access(CONCORD))
 		run("cp -f " + shquote(CONCORD) + " " + shquote(bak));
+
+	let tsnet_updated = false;
+	let tsnet_bak = work_dir + "/libconcord_tsnet.so.bak";
+	let staged_tsnet = "";
+	if (fs.access(TSNET_LIB)) {
+		let find_ts = run("find " + shquote(work_dir + "/extract") + " -maxdepth 2 -type f -name 'libconcord_tsnet.so' | head -n 1");
+		staged_tsnet = trim(as_str(find_ts.output));
+		if (staged_tsnet != "" && fs.access(staged_tsnet))
+			run("cp -f " + shquote(TSNET_LIB) + " " + shquote(tsnet_bak));
+	}
 
 	let inst = run("cp -f " + shquote(staged) + " " + shquote(CONCORD + ".new") +
 		" && chmod 0755 " + shquote(CONCORD + ".new") +
@@ -2618,9 +2648,24 @@ function method_update_core(req) {
 		return { ok: false, error: "failed to install new concord binary", output: truncate(inst.output, 1000) };
 	}
 
+	if (staged_tsnet != "" && fs.access(staged_tsnet)) {
+		let ts_inst = run("cp -f " + shquote(staged_tsnet) + " " + shquote(TSNET_LIB + ".new") +
+			" && chmod 0644 " + shquote(TSNET_LIB + ".new") +
+			" && mv -f " + shquote(TSNET_LIB + ".new") + " " + shquote(TSNET_LIB));
+		if (ts_inst.code == 0)
+			tsnet_updated = true;
+		else
+			run("rm -f " + shquote(TSNET_LIB + ".new"));
+	}
+
 	let restart_out = run(shquote(INIT_SCRIPT) + " restart");
 	let pids = get_pids("concord");
 	if (restart_out.code != 0 || length(pids) == 0) {
+		if (tsnet_updated && fs.access(tsnet_bak)) {
+			run("cp -f " + shquote(tsnet_bak) + " " + shquote(TSNET_LIB + ".rollback") +
+				" && chmod 0644 " + shquote(TSNET_LIB + ".rollback") +
+				" && mv -f " + shquote(TSNET_LIB + ".rollback") + " " + shquote(TSNET_LIB));
+		}
 		if (fs.access(bak)) {
 			run("cp -f " + shquote(bak) + " " + shquote(CONCORD + ".rollback") +
 				" && chmod 0755 " + shquote(CONCORD + ".rollback") +
@@ -2641,7 +2686,295 @@ function method_update_core(req) {
 		ok: true,
 		previous_version: prev_ver,
 		new_version: new_ver,
-		latest_tag: tag
+		latest_tag: tag,
+		tsnet_updated: tsnet_updated
+	};
+}
+
+/* -------------------------------------------------------------------------
+ * ubus methods: tailscale_status / tailscale_clear_state
+ * ------------------------------------------------------------------------- */
+
+function sanitize_tsnet_state_dir(raw) {
+	let s = as_trim(raw);
+	if (s == "" || s == "." || s == ".." || index(s, "/") >= 0 || index(s, "\\") >= 0)
+		return "tsnet";
+	for (let i = 0; i < length(s); i++) {
+		let c = substr(s, i, 1);
+		let ok = (c >= "A" && c <= "Z") || (c >= "a" && c <= "z") ||
+			(c >= "0" && c <= "9") || c == "." || c == "_" || c == "-";
+		if (!ok)
+			return "tsnet";
+	}
+	return s;
+}
+
+function core_api_info(sections) {
+	let global = find_section(sections, "global");
+	let listen = as_trim(opt(global, "api_listen", "0.0.0.0:9090"));
+	if (listen == "")
+		listen = "0.0.0.0:9090";
+	let host = "";
+	let port = "9090";
+	if (substr(listen, 0, 1) == "[") {
+		let close = index(listen, "]");
+		if (close > 0) {
+			host = substr(listen, 1, close - 1);
+			let rest = substr(listen, close + 1);
+			if (substr(rest, 0, 1) == ":")
+				port = substr(rest, 1);
+		}
+	} else {
+		let sep = rindex(listen, ":");
+		if (sep >= 0) {
+			host = substr(listen, 0, sep);
+			port = substr(listen, sep + 1);
+		} else {
+			host = listen;
+		}
+	}
+	if (host == "" || host == "0.0.0.0" || host == "::")
+		host = "127.0.0.1";
+	let p = parse_uint(port, 9090);
+	if (p < 1 || p > 65535)
+		p = 9090;
+	if (index(host, ":") >= 0 && substr(host, 0, 1) != "[")
+		host = "[" + host + "]";
+	return {
+		base: "http://" + host + ":" + p,
+		secret: as_trim(opt(global, "api_secret", ""))
+	};
+}
+
+function probe_tailscale_outbound(sections) {
+	let api = core_api_info(sections);
+	let url = api.base + "/proxies/TAILSCALE";
+	let tool = detect_downloader();
+	if (tool == "")
+		return { active: false };
+	let cmd = "";
+	if (tool == "curl") {
+		cmd = "curl -fsS --connect-timeout 1 --max-time 3 ";
+		if (api.secret != "")
+			cmd += "-H " + shquote("Authorization: Bearer " + api.secret) + " ";
+		cmd += shquote(url);
+	} else if (tool == "wget") {
+		cmd = "wget -q -T 3 -O - ";
+		if (api.secret != "")
+			cmd += "--header=" + shquote("Authorization: Bearer " + api.secret) + " ";
+		cmd += shquote(url);
+	} else {
+		cmd = "uclient-fetch -q -T 3 -O - ";
+		if (api.secret != "")
+			cmd += "--header=" + shquote("Authorization: Bearer " + api.secret) + " ";
+		cmd += shquote(url);
+	}
+	let r = run(cmd);
+	if (r.code != 0)
+		return { active: false };
+	let v = parse_json_output(r.output);
+	if (v == null || type(v) != "object")
+		return { active: false };
+	if (as_str(v.name) == "TAILSCALE")
+		return { active: true, type: as_str(v.type ?? "Tailscale") };
+	return { active: false };
+}
+
+function normalize_tsnet_state(raw) {
+	let s = lower_ascii(as_trim(raw));
+	if (s == "running")
+		return "running";
+	if (s == "needslogin" || s == "needs_login")
+		return "needs_login";
+	if (s == "needsapproval" || s == "needs_approval")
+		return "needs_approval";
+	if (s == "starting")
+		return "starting";
+	if (s == "stopped")
+		return "stopped";
+	if (s == "failed")
+		return "failed";
+	return "";
+}
+
+function extract_url_token(s) {
+	let out = "";
+	let str = as_trim(s);
+	for (let i = 0; i < length(str); i++) {
+		let c = substr(str, i, 1);
+		if (c == " " || c == "\t" || c == "\r" || c == "\n" || c == "\"" || c == "'" || c == ")" || c == "]")
+			break;
+		out += c;
+	}
+	if (substr(out, 0, 8) == "https://" || substr(out, 0, 7) == "http://")
+		return out;
+	return "";
+}
+
+function read_tailscale_logs() {
+	let r = run("logread 2>/dev/null | grep -F '[Tailscale]' | tail -n 30");
+	let lines = [];
+	let state = "";
+	let login_url = "";
+	let last_error = "";
+
+	if (r.code == 0 && as_trim(r.output) != "") {
+		let raw_lines = split(r.output, "\n");
+		for (let i = 0; i < length(raw_lines); i++) {
+			let line = trim(raw_lines[i]);
+			if (line == "")
+				continue;
+			lines[length(lines)] = line;
+
+			let pos_state = index(line, "state: ");
+			if (pos_state >= 0) {
+				let rest = substr(line, pos_state + 7);
+				let tok = split(trim(rest), " ")[0] ?? "";
+				let norm = normalize_tsnet_state(tok);
+				if (norm != "") {
+					state = norm;
+					if (norm == "running") {
+						login_url = "";
+						last_error = "";
+					}
+				}
+			}
+
+			let pos_visit = index(line, "to authenticate, visit: ");
+			if (pos_visit >= 0) {
+				let u = extract_url_token(substr(line, pos_visit + 24));
+				if (u != "") {
+					login_url = u;
+					if (state != "running")
+						state = "needs_login";
+				}
+			}
+
+			let low = lower_ascii(line);
+			if (index(low, "start failed:") >= 0 || index(low, "login failed:") >= 0 ||
+			    index(low, "failed to load") >= 0 || index(low, "cannot open shared object") >= 0 ||
+			    index(low, "refused the node") >= 0 || index(low, "stopped:") >= 0) {
+				last_error = line;
+			}
+		}
+	}
+
+	return {
+		lines: lines,
+		state: state,
+		login_url: login_url,
+		last_error: last_error
+	};
+}
+
+function is_path_mounted(mp) {
+	let content = fs.readfile("/proc/mounts");
+	if (content == null)
+		return false;
+	return index(content, " " + mp + " ") >= 0;
+}
+
+function method_tailscale_status(req) {
+	let sections = read_uci_sections();
+	let global = find_section(sections, "global");
+	let ts = find_section(sections, "tailscale");
+
+	let enabled = as_bool(opt(ts, "enabled", "0"), false);
+	let ephemeral = as_bool(opt(ts, "ephemeral", "0"), false);
+	let sdir = sanitize_tsnet_state_dir(opt(ts, "state_dir", "tsnet"));
+	let home_dir = as_trim(opt(global, "home_dir", DEFAULT_HOME_DIR));
+	if (home_dir == "")
+		home_dir = DEFAULT_HOME_DIR;
+	let runtime_state_dir = home_dir + "/" + sdir;
+
+	let lib_installed = fs.access(TSNET_LIB);
+	let lib_size = 0;
+	if (lib_installed) {
+		let st = fs.stat(TSNET_LIB);
+		if (st != null && st.size != null)
+			lib_size = st.size;
+	}
+
+	let state_exists = false;
+	let dir_entries = fs.lsdir(TSNET_STATE_DIR);
+	if (type(dir_entries) == "array" && length(dir_entries) > 0)
+		state_exists = true;
+
+	let state_mounted = is_path_mounted(runtime_state_dir);
+	let concord_running = length(get_pids("concord")) > 0;
+	let outbound = concord_running ? probe_tailscale_outbound(sections) : { active: false };
+	let log_info = read_tailscale_logs();
+
+	let state = "disabled";
+	let login_url = "";
+	let last_error = "";
+	if (!enabled) {
+		state = "disabled";
+	} else if (!lib_installed) {
+		state = "missing_lib";
+		last_error = "libconcord_tsnet.so is not installed";
+	} else if (!concord_running) {
+		state = "stopped";
+	} else {
+		login_url = log_info.login_url;
+		last_error = log_info.last_error;
+		if (log_info.state != "")
+			state = log_info.state;
+		else if (outbound.active)
+			state = "running";
+		else
+			state = "starting";
+	}
+
+	return {
+		ok: true,
+		enabled: enabled,
+		lib_installed: lib_installed,
+		lib_path: TSNET_LIB,
+		lib_size: lib_size,
+		concord_running: concord_running,
+		state: state,
+		outbound_active: outbound.active == true,
+		login_url: login_url,
+		last_error: last_error,
+		state_dir: TSNET_STATE_DIR,
+		runtime_state_dir: runtime_state_dir,
+		state_exists: state_exists,
+		state_mounted: state_mounted,
+		ephemeral: ephemeral,
+		has_auth_key: as_trim(opt(ts, "auth_key", "")) != "",
+		hostname: as_trim(opt(ts, "hostname", "")),
+		control_url: as_trim(opt(ts, "control_url", "")),
+		accept_routes: as_bool(opt(ts, "accept_routes", "0"), false),
+		exit_node: as_trim(opt(ts, "exit_node", "")),
+		logs: log_info.lines
+	};
+}
+
+function method_tailscale_clear_state(req) {
+	let sections = read_uci_sections();
+	let ts = find_section(sections, "tailscale");
+	let enabled = as_bool(opt(ts, "enabled", "0"), false);
+
+	// Keep the mount point directory itself intact so an active bind-mount remains valid.
+	if (fs.access(TSNET_STATE_DIR)) {
+		let rm_r = run("find " + shquote(TSNET_STATE_DIR) + " -mindepth 1 -maxdepth 3 -exec rm -rf {} +");
+		if (rm_r.code != 0)
+			return { ok: false, error: "failed to clear Tailscale state directory", output: truncate(rm_r.output, 500) };
+	}
+
+	let restarted = false;
+	if (enabled && length(get_pids("concord")) > 0) {
+		let rr = run(shquote(INIT_SCRIPT) + " restart");
+		if (rr.code != 0)
+			return { ok: false, error: "state cleared but service restart failed", output: truncate(rr.output, 800) };
+		restarted = true;
+	}
+
+	return {
+		ok: true,
+		cleared: true,
+		restarted: restarted
 	};
 }
 
@@ -2669,7 +3002,9 @@ function methods_spec() {
 		update_adblock: {},
 		get_identifiers: {},
 		check_core_update: { api_url: "string" },
-		update_core: { url: "string", api_url: "string" }
+		update_core: { url: "string", api_url: "string" },
+		tailscale_status: {},
+		tailscale_clear_state: {}
 	};
 }
 
@@ -2746,6 +3081,10 @@ else if (method == "check_core_update")
 	result = method_check_core_update(req);
 else if (method == "update_core")
 	result = method_update_core(req);
+else if (method == "tailscale_status")
+	result = method_tailscale_status(req);
+else if (method == "tailscale_clear_state")
+	result = method_tailscale_clear_state(req);
 else
 	result = { ok: false, error: "unknown method: " + method };
 

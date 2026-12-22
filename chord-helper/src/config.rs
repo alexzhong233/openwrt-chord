@@ -7,6 +7,7 @@ pub struct ChordConfig {
     pub proxy: ProxyConfig,
     pub dns: DnsConfig,
     pub adblock: AdblockConfig,
+    pub tailscale: TailscaleConfig,
     pub overrides: Vec<OverrideRule>,
     pub addons: AddonConfig,
 }
@@ -128,6 +129,24 @@ pub struct AdblockConfig {
     /// `https://...` URLs (optionally `name|https://...`).
     pub custom_mrs: Vec<String>,
     pub ring_capacity: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct TailscaleConfig {
+    pub enabled: bool,
+    pub hostname: String,
+    pub auth_key: String,
+    pub control_url: String,
+    pub state_dir: String,
+    pub ephemeral: bool,
+    pub accept_routes: bool,
+    pub exit_node: String,
+    pub exit_node_allow_lan_access: bool,
+    pub dialer_proxy: String,
+    pub interface_name: String,
+    pub routing_mark: String,
+    pub inbound_tcp: Vec<String>,
+    pub inbound_udp: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,6 +271,27 @@ impl Default for AdblockConfig {
     }
 }
 
+impl Default for TailscaleConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            hostname: String::new(),
+            auth_key: String::new(),
+            control_url: String::new(),
+            state_dir: "tsnet".into(),
+            ephemeral: false,
+            accept_routes: false,
+            exit_node: String::new(),
+            exit_node_allow_lan_access: false,
+            dialer_proxy: String::new(),
+            interface_name: String::new(),
+            routing_mark: String::new(),
+            inbound_tcp: Vec::new(),
+            inbound_udp: Vec::new(),
+        }
+    }
+}
+
 impl Default for ChordConfig {
     fn default() -> Self {
         Self {
@@ -259,6 +299,7 @@ impl Default for ChordConfig {
             proxy: ProxyConfig::default(),
             dns: DnsConfig::default(),
             adblock: AdblockConfig::default(),
+            tailscale: TailscaleConfig::default(),
             overrides: Vec::new(),
             addons: AddonConfig::default(),
         }
@@ -281,6 +322,7 @@ impl ChordConfig {
         let mut seen_proxy = false;
         let mut seen_dns = false;
         let mut seen_adblock = false;
+        let mut seen_tailscale = false;
 
         for sec in sections {
             let name = sec.name.to_ascii_lowercase();
@@ -310,6 +352,9 @@ impl ChordConfig {
             } else if !seen_adblock && (name == "adblock" || stype == "adblock") {
                 cfg.adblock = parse_adblock(opts);
                 seen_adblock = true;
+            } else if !seen_tailscale && (name == "tailscale" || stype == "tailscale") {
+                cfg.tailscale = parse_tailscale(opts);
+                seen_tailscale = true;
             }
         }
 
@@ -1150,6 +1195,31 @@ fn parse_adblock(opts: &Map<String, JsonValue>) -> AdblockConfig {
     }
 }
 
+fn parse_tailscale(opts: &Map<String, JsonValue>) -> TailscaleConfig {
+    let d = TailscaleConfig::default();
+    TailscaleConfig {
+        enabled: get_bool_or(opts, &["enabled"], d.enabled),
+        hostname: get_str(opts, &["hostname"]).unwrap_or(d.hostname),
+        auth_key: get_str(opts, &["auth_key", "auth-key"]).unwrap_or(d.auth_key),
+        control_url: get_str(opts, &["control_url", "control-url"]).unwrap_or(d.control_url),
+        state_dir: get_str(opts, &["state_dir", "state-dir"]).unwrap_or(d.state_dir),
+        ephemeral: get_bool_or(opts, &["ephemeral"], d.ephemeral),
+        accept_routes: get_bool_or(opts, &["accept_routes", "accept-routes"], d.accept_routes),
+        exit_node: get_str(opts, &["exit_node", "exit-node"]).unwrap_or(d.exit_node),
+        exit_node_allow_lan_access: get_bool_or(
+            opts,
+            &["exit_node_allow_lan_access", "exit-node-allow-lan-access"],
+            d.exit_node_allow_lan_access,
+        ),
+        dialer_proxy: get_str(opts, &["dialer_proxy", "dialer-proxy"]).unwrap_or(d.dialer_proxy),
+        interface_name: get_str(opts, &["interface_name", "interface-name"])
+            .unwrap_or(d.interface_name),
+        routing_mark: get_str(opts, &["routing_mark", "routing-mark"]).unwrap_or(d.routing_mark),
+        inbound_tcp: get_list(opts, &["inbound_tcp", "inbound-tcp"]),
+        inbound_udp: get_list(opts, &["inbound_udp", "inbound-udp"]),
+    }
+}
+
 fn parse_override_section(opts: &Map<String, JsonValue>, out: &mut Vec<OverrideRule>) {
     if !get_bool_or(opts, &["enabled"], true) {
         return;
@@ -1626,5 +1696,50 @@ mod tests {
         }"#;
         let bad_cfg = ChordConfig::from_json_str(bad_json).unwrap();
         assert!(bad_cfg.custom_mrs_entries().is_empty());
+    }
+
+    #[test]
+    fn parses_tailscale_section_and_defaults() {
+        let json = r#"{
+          "tailscale": {
+            "enabled": "1",
+            "hostname": "router",
+            "auth_key": "tskey-test",
+            "control_url": "https://control.example",
+            "state_dir": "var/lib/tsnet",
+            "ephemeral": "1",
+            "accept_routes": "true",
+            "exit_node": "100.64.0.2",
+            "exit_node_allow_lan_access": "1",
+            "dialer_proxy": "Proxy",
+            "interface_name": "tailscale0",
+            "routing_mark": "256",
+            "inbound_tcp": ["443", 8443],
+            "inbound_udp": "53\n5353"
+          }
+        }"#;
+        let cfg = ChordConfig::from_json_str(json).unwrap();
+        let ts = &cfg.tailscale;
+        assert!(ts.enabled);
+        assert_eq!(ts.hostname, "router");
+        assert_eq!(ts.auth_key, "tskey-test");
+        assert_eq!(ts.control_url, "https://control.example");
+        assert_eq!(ts.state_dir, "var/lib/tsnet");
+        assert!(ts.ephemeral);
+        assert!(ts.accept_routes);
+        assert_eq!(ts.exit_node, "100.64.0.2");
+        assert!(ts.exit_node_allow_lan_access);
+        assert_eq!(ts.dialer_proxy, "Proxy");
+        assert_eq!(ts.interface_name, "tailscale0");
+        assert_eq!(ts.routing_mark, "256");
+        assert_eq!(ts.inbound_tcp, vec!["443", "8443"]);
+        assert_eq!(ts.inbound_udp, vec!["53", "5353"]);
+
+        let defaults = ChordConfig::default().tailscale;
+        assert!(!defaults.enabled);
+        assert_eq!(defaults.state_dir, "tsnet");
+        assert!(defaults.hostname.is_empty());
+        assert!(defaults.inbound_tcp.is_empty());
+        assert!(defaults.inbound_udp.is_empty());
     }
 }
