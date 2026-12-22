@@ -448,6 +448,13 @@ fn request_http(
     )
 }
 
+fn validate_bearer_token(token: &str) -> Result<(), String> {
+    if token.contains(['\r', '\n']) {
+        return Err("bearer token must not contain CR or LF characters".into());
+    }
+    Ok(())
+}
+
 fn request_http_with_limit(
     url: &Url,
     path_override: Option<&str>,
@@ -469,6 +476,7 @@ fn request_http_with_limit(
     );
     if let Some(token) = bearer {
         if !token.is_empty() {
+            validate_bearer_token(token)?;
             req.push_str(&format!("Authorization: Bearer {token}\r\n"));
         }
     }
@@ -583,6 +591,7 @@ where
     );
     if let Some(token) = bearer {
         if !token.is_empty() {
+            validate_bearer_token(token)?;
             req.push_str(&format!("Authorization: Bearer {token}\r\n"));
         }
     }
