@@ -2499,3 +2499,12 @@ msgstr "“预览 DNS 编译结果”会调用 chord-helper preview-dns 分页�
 
 msgid "Calls chord-helper preview-dns and shows a paged preview of generated filter rules, nameserver-policy, and compiled DNS YAML."
 msgstr "调用 chord-helper preview-dns 分页展示生成的过滤规则、nameserver-policy 与编译后的 DNS YAML。"
+
+msgid "Full YAML"
+msgstr "完整配置"
+
+msgid "Total lines"
+msgstr "总行数"
+
+msgid "Auto-detected ISP DNS"
+msgstr "自动探测运营商 DNS"

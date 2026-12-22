@@ -494,8 +494,8 @@ return view.extend({
 		var meta = E('div', {
 			'style': 'display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0;'
 		}, [
-			E('span', {}, _('Default proxy group: ') + (st.default_group || _('Not determined'))),
-			E('span', {}, _('Auto-detected ISP DNS: ') + (st.isp_dns.length ? st.isp_dns.join(', ') : _('None')))
+			E('span', {}, _('Default Proxy Group') + ': ' + (st.default_group || _('Not determined'))),
+			E('span', {}, _('Auto-detected ISP DNS') + ': ' + (st.isp_dns.length ? st.isp_dns.join(', ') : _('None')))
 		]);
 		this.previewContentHost.appendChild(meta);
 

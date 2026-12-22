@@ -37,7 +37,7 @@
 - **零 eMMC 磨损设计**：运行时配置、日志与缓存全部位于 tmpfs；用户配置只读不原位修改，更新采用“暂存校验 + 原子替换 + 热重载”流程。
 - **原子热更新**：新配置经 `concord -t -c` 校验通过后才原子替换并发送 `SIGHUP`；校验失败时旧配置继续生效。
 - **低资源占用**：`chord-helper` 使用 Rust 编写并静态链接 musl，发布二进制体积严格小于 3 MB。
-- **完整 Web 管理**：LuCI 原生界面负责配置、订阅、**编译与注入预览**（最终合并 YAML 按段脱敏查看、`/etc/chord/overrides.d/` 与 `/etc/chord/nft.d/` 注入清单、生效 `inet chord` 防火墙规则及一键 `concord -t` 校验）、分流预览、实时日志与统计；Zashboard 面板既可离线预装，也可按需下载更新。
+- **完整 Web 管理**：LuCI 原生界面负责配置、订阅、**编译与注入预览**（最终合并 YAML 按段脱敏查看、`/etc/chord/overrides.d/` 插件注入清单及一键 `concord -t` 校验）、分流预览、实时日志与统计；Zashboard 面板既可离线预装，也可按需下载更新。
 - **Tailscale 用户态接入**：安装可选运行库 `chord-tsnet` 后，可在 LuCI `Tailscale` 页面完整配置 Concord 原生 `mesh.tailscale`（支持官方 Tailscale 与 Headscale 自建控制面、预授权密钥或一键交互登录链接、Exit Node、Dialer Proxy 前置代理、入站 TCP/UDP 端口放行、自动将 `/etc/chord/tsnet` 持久化绑定挂载进 tmpfs 主目录，并可直接在覆写中路由至内置 `TAILSCALE` 出站），无需内核 `tun` 设备。
 
 ## 架构拓扑

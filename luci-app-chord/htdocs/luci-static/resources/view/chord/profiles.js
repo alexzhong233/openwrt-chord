@@ -1123,7 +1123,7 @@ return view.extend({
 			'class': 'cbi-input-select',
 			'style': 'max-width: 260px; width: 100%; box-sizing: border-box;'
 		});
-		this.previewSectionSelect.appendChild(E('option', { 'value': 'all' }, _('Full YAML (capped)')));
+		this.previewSectionSelect.appendChild(E('option', { 'value': 'all' }, _('Full YAML')));
 		this.previewSectionSelect.addEventListener('change', function() {
 			self._previewSection = self.previewSectionSelect.value;
 			self.loadPreview();
@@ -1156,11 +1156,11 @@ return view.extend({
 		var controls = E('div', {
 			'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 8px;'
 		}, [
-			E('label', { 'style': 'display: inline-flex; align-items: center; gap: 6px;' }, [
-				_('Section') + ':',
+			E('label', { 'style': 'display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;' }, [
+				E('span', { 'style': 'white-space: nowrap;' }, _('Section') + ':'),
 				this.previewSectionSelect
 			]),
-			E('label', { 'style': 'display: inline-flex; align-items: center; gap: 6px;' }, [
+			E('label', { 'style': 'display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;' }, [
 				this.previewRedactCb,
 				_('Redact secrets')
 			]),
@@ -1178,16 +1178,6 @@ return view.extend({
 
 		this.previewYamlBox = E('div', {});
 		this.previewOverridesBox = E('div', {});
-		this.previewNftDropBox = E('div', {});
-
-		this.previewNftBtn = E('button', {
-			'class': 'btn cbi-button cbi-button-action',
-			'click': function() { self.loadActiveNft(); }
-		}, _('Load Active nftables'));
-
-		this.previewNftBox = E('div', {}, [
-			E('span', { 'class': 'chord-muted' }, _('Click "Load Active nftables" to inspect the live inet chord table.'))
-		]);
 
 		return E('div', {}, [
 			topBar,
@@ -1199,17 +1189,6 @@ return view.extend({
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', { 'style': 'margin: 0 0 6px 0;' }, _('Addon Injected Overlays (/etc/chord/overrides.d)')),
 				this.previewOverridesBox
-			]),
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', { 'style': 'margin: 0 0 6px 0;' }, _('Firewall Drop-ins (/etc/chord/nft.d)')),
-				this.previewNftDropBox
-			]),
-			E('div', { 'class': 'cbi-section' }, [
-				E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px;' }, [
-					E('h3', { 'style': 'margin: 0;' }, _('Active nftables (inet chord)')),
-					E('div', { 'style': 'margin-left: auto;' }, this.previewNftBtn)
-				]),
-				this.previewNftBox
 			])
 		]);
 	},
@@ -1234,24 +1213,24 @@ return view.extend({
 		}
 		var profileName = trim(res.active_profile);
 		if (profileName)
-			this.previewStatusBox.appendChild(chordUI.badge(_('Active Profile: ') + profileName, 'blue'));
+			this.previewStatusBox.appendChild(chordUI.badge(_('Active Profile') + ': ' + profileName, 'blue'));
 		this.previewStatusBox.appendChild(chordUI.badge(
 			res.active_config_exists ? _('Active Config') : _('No Active Config'),
 			res.active_config_exists ? 'green' : 'red'));
 		this.previewStatusBox.appendChild(E('code', { 'style': 'word-break: break-all;' },
 			res.active_config_path || '—'));
-		this.previewStatusBox.appendChild(chordUI.badge(_('Size: ') + formatSize(res.active_config_size), 'neutral'));
-		this.previewStatusBox.appendChild(chordUI.badge(_('Modified: ') + formatMtime(res.active_config_mtime), 'neutral'));
+		this.previewStatusBox.appendChild(chordUI.badge(_('Size') + ': ' + formatSize(res.active_config_size), 'neutral'));
+		this.previewStatusBox.appendChild(chordUI.badge(_('Modified') + ': ' + formatMtime(res.active_config_mtime), 'neutral'));
 		var linesText = String(res.total_lines != null ? res.total_lines : 0);
 		if (res.file_total_lines != null && res.file_total_lines !== res.total_lines)
 			linesText += ' / ' + res.file_total_lines;
-		this.previewStatusBox.appendChild(chordUI.badge(_('Total lines: ') + linesText, 'neutral'));
+		this.previewStatusBox.appendChild(chordUI.badge(_('Total lines') + ': ' + linesText, 'neutral'));
 	},
 
 	populatePreviewSections: function(res) {
 		var select = this.previewSectionSelect;
 		clearNode(select);
-		select.appendChild(E('option', { 'value': 'all' }, _('Full YAML (capped)')));
+		select.appendChild(E('option', { 'value': 'all' }, _('Full YAML')));
 
 		var keys = [];
 		var sections = Array.isArray(res.sections) ? res.sections : [];
@@ -1331,8 +1310,6 @@ return view.extend({
 		this.renderPreviewYaml(res);
 		this.renderDropinList(this.previewOverridesBox, res.overrides_d,
 			_('No addon overlay files found in /etc/chord/overrides.d.'));
-		this.renderDropinList(this.previewNftDropBox, res.nft_d,
-			_('No firewall drop-in files found in /etc/chord/nft.d.'));
 	},
 
 	renderPreviewCheck: function(check) {
@@ -1429,46 +1406,6 @@ return view.extend({
 		} else {
 			fallback();
 		}
-	},
-
-	renderActiveNft: function(res) {
-		clearNode(this.previewNftBox);
-		if (res.nft_active) {
-			this.previewNftBox.appendChild(E('div', { 'style': 'margin-bottom: 6px;' },
-				chordUI.badge(_('inet chord table loaded'), 'green')));
-			this.previewNftBox.appendChild(preBlock(res.nft_text || '', 360));
-		} else {
-			this.previewNftBox.appendChild(E('div', { 'style': 'margin-bottom: 6px;' },
-				chordUI.badge(_('No active inet chord table'), 'red')));
-			if (res.nft_error)
-				this.previewNftBox.appendChild(preBlock(res.nft_error, 160));
-		}
-	},
-
-	loadActiveNft: function() {
-		var self = this;
-		if (this._nftLoading)
-			return;
-		this._nftLoading = true;
-		this.previewNftBtn.disabled = true;
-		clearNode(this.previewNftBox);
-		this.previewNftBox.appendChild(E('span', { 'class': 'chord-muted' }, _('Loading active nftables...')));
-
-		callRuntimePreview(this._previewSection || '', !!this._previewRedact, true, false).then(function(raw) {
-			var res = unwrapResult(raw);
-			if (!res || res.ok === false)
-				throw new Error((res && res.error) || _('Failed to load active nftables'));
-			self._nftLoaded = true;
-			self.renderActiveNft(res);
-		}).catch(function(e) {
-			clearNode(self.previewNftBox);
-			self.previewNftBox.appendChild(E('div', { 'style': 'margin-bottom: 6px;' },
-				chordUI.badge(_('Failed to load active nftables'), 'red')));
-			self.previewNftBox.appendChild(preBlock(errText(e), 160));
-		}).then(function() {
-			self._nftLoading = false;
-			self.previewNftBtn.disabled = false;
-		});
 	},
 
 	buildContent: function() {
