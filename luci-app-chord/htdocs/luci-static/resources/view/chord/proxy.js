@@ -313,7 +313,6 @@ return view.extend({
 		/* Tab 2: Inbound Interfaces */
 		o = s.taboption('inbound', form.DynamicList, 'lan_inbound_interface', _('Inbound Interfaces (LAN / WireGuard)'),
 			_('Leave empty to proxy only lan (br-lan) by default. To include WireGuard (e.g. wg0) or other internal interfaces, add logical network or device names here (keep lan as well).'));
-		o.placeholder = _('lan / wg0');
 		o.rmempty = true;
 		addChoices(o, networks);
 
@@ -330,19 +329,16 @@ return view.extend({
 
 		o = s.taboption('bypass', form.DynamicList, 'bypass_cgroup', _('Bypass Local Service cgroups (cgroupv2)'),
 			_('Nikki-style local service exclusions. Router services under these cgroupv2 paths bypass the transparent proxy and DNS hijacking (e.g. services/chord, services/tailscale).'));
-		o.placeholder = _('services/chord');
 		o.rmempty = true;
 		addChoices(o, identifiers.cgroups);
 
 		o = s.taboption('bypass', form.DynamicList, 'bypass_user', _('Bypass Local Users'),
 			_('Nikki-style local service exclusions. Traffic from these local users bypasses the transparent proxy and DNS hijacking.'));
-		o.placeholder = _('root');
 		o.rmempty = true;
 		addChoices(o, identifiers.users);
 
 		o = s.taboption('bypass', form.DynamicList, 'bypass_group', _('Bypass Local Groups'),
 			_('Nikki-style local service exclusions. Traffic from these local groups bypasses the transparent proxy and DNS hijacking.'));
-		o.placeholder = _('root');
 		o.rmempty = true;
 		addChoices(o, identifiers.groups);
 
