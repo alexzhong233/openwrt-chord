@@ -2,8 +2,10 @@ pub mod dns_auto;
 pub mod graph;
 pub mod isp_dns;
 
-use crate::config::ChordConfig;
-use dns_auto::{compile_dns, preview_from_dns_section, resolve_default_proxy_group, DnsPreview};
+use crate::config::{AddonHost, ChordConfig, RuleSource};
+use dns_auto::{
+    compile_dns, preview_from_dns_section, resolve_default_proxy_group, DnsPreview,
+};
 use graph::GraphInfo;
 use serde_json::{json, Map as JsonMap, Value as JsonValue};
 use serde_yaml::{Mapping, Value};
@@ -112,6 +114,143 @@ fn dedup_warnings(warnings: &mut Vec<String>) {
     warnings.retain(|w| seen.insert(w.clone()));
 }
 
+fn host_targets_from_value(value: Option<&Value>) -> Vec<String> {
+    let mut out = Vec::new();
+    match value {
+        Some(Value::String(s)) => {
+            let t = s.trim();
+            if !t.is_empty() {
+                out.push(t.to_string());
+            }
+        }
+        Some(Value::Sequence(seq)) => {
+            for item in seq {
+                if let Some(s) = item.as_str() {
+                    let t = s.trim();
+                    if !t.is_empty() && !out.iter().any(|x| x == t) {
+                        out.push(t.to_string());
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn merge_addon_hosts(root: &mut Mapping, hosts: &[AddonHost]) {
+    if hosts.is_empty() {
+        return;
+    }
+    let mut merged = yaml_map_get(root, "hosts")
+        .and_then(Value::as_mapping)
+        .cloned()
+        .unwrap_or_default();
+    for host in hosts {
+        let key = Value::String(host.domain.clone());
+        let mut targets = host_targets_from_value(merged.get(&key));
+        for target in &host.targets {
+            if !targets.iter().any(|t| t == target) {
+                targets.push(target.clone());
+            }
+        }
+        let value = if targets.len() == 1 {
+            Value::String(targets[0].clone())
+        } else {
+            Value::Sequence(targets.into_iter().map(Value::String).collect())
+        };
+        yaml_map_set(&mut merged, &host.domain, value);
+    }
+    yaml_map_set(root, "hosts", Value::Mapping(merged));
+}
+
+fn apply_addon_hosts_to_passthrough_dns(
+    root: &mut Mapping,
+    preview: &mut DnsPreview,
+    hosts: &[AddonHost],
+) {
+    if hosts.is_empty() {
+        return;
+    }
+    let addon_rules: Vec<String> = hosts
+        .iter()
+        .map(|h| format!("DOMAIN,{},real-ip", h.domain))
+        .collect();
+    let mut filter = preview.fake_ip_filter.clone();
+    let mut additions: Vec<String> = Vec::new();
+    for rule in &addon_rules {
+        if !filter.iter().any(|r| r == rule) && !additions.iter().any(|r| r == rule) {
+            additions.push(rule.clone());
+        }
+    }
+    if !additions.is_empty() {
+        let pos = filter
+            .iter()
+            .rposition(|r| r == "MATCH,fake-ip")
+            .unwrap_or(filter.len());
+        filter.splice(pos..pos, additions);
+    }
+    let mut dns_map = yaml_map_get(root, "dns")
+        .and_then(Value::as_mapping)
+        .cloned()
+        .unwrap_or_default();
+    yaml_map_set(&mut dns_map, "use-hosts", Value::Bool(true));
+    yaml_map_set(
+        &mut dns_map,
+        "fake-ip-filter",
+        Value::Sequence(filter.iter().map(|s| Value::String(s.clone())).collect()),
+    );
+    preview.fake_ip_filter = filter;
+    preview.dns_yaml =
+        serde_yaml::to_string(&Value::Mapping(dns_map.clone())).unwrap_or_default();
+    yaml_map_set(root, "dns", Value::Mapping(dns_map));
+
+    let addon_set: std::collections::HashSet<&str> =
+        addon_rules.iter().map(String::as_str).collect();
+    let mut entries = Vec::new();
+    for rule in &preview.fake_ip_filter {
+        let source = if addon_set.contains(rule.as_str()) {
+            RuleSource::Addon
+        } else {
+            RuleSource::ProfileBuiltin
+        };
+        entries.push(dns_auto::fake_filter_preview_entry(rule, source));
+    }
+    for (key, value) in &preview.nameserver_policy {
+        entries.push(dns_auto::policy_json_preview_entry(
+            key,
+            value,
+            RuleSource::ProfileBuiltin,
+        ));
+    }
+    preview.rule_preview = entries;
+}
+
+fn append_hosts_rule_preview(
+    root: &Mapping,
+    hosts: &[AddonHost],
+    preview: &mut DnsPreview,
+) {
+    let addon_domains: std::collections::HashSet<&str> =
+        hosts.iter().map(|h| h.domain.as_str()).collect();
+    let Some(Value::Mapping(hosts_map)) = yaml_map_get(root, "hosts") else {
+        return;
+    };
+    for (key, value) in hosts_map {
+        let Some(domain) = key.as_str() else {
+            continue;
+        };
+        let source = if addon_domains.contains(domain) {
+            RuleSource::Addon
+        } else {
+            RuleSource::ProfileBuiltin
+        };
+        preview
+            .rule_preview
+            .push(dns_auto::host_preview_entry(domain, value, source));
+    }
+}
+
 pub fn compile_yaml(
     profile_yaml: &str,
     cfg: &ChordConfig,
@@ -127,7 +266,7 @@ pub fn compile_yaml(
         return Err(CompileError::ProxyGroupCycle(graph.cycles.clone()));
     }
 
-    let mut warnings: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = cfg.addons.warnings.clone();
     let default_group = resolve_default_proxy_group(cfg, &graph, &mut warnings);
 
     // Clone the parsed AST; the original profile Value is never mutated.
@@ -200,7 +339,8 @@ pub fn compile_yaml(
     }
 
     // --- PassWall-style top overrides ---
-    let grouped = dns_auto::group_overrides(&cfg.overrides);
+    let sourced_overrides = cfg.merged_overrides(&cfg.overrides);
+    let grouped = dns_auto::group_sourced_overrides(&sourced_overrides);
     let mut counts = OverrideCounts::default();
     let mut added_rules: Vec<String> = Vec::new();
     let mut seen_rules = std::collections::HashSet::new();
@@ -211,17 +351,22 @@ pub fn compile_yaml(
         }
     };
 
+    // Addon hosts bypass the proxy so static CDN IPs resolve and route directly.
+    for host in &cfg.addons.hosts {
+        push_rule(format!("DOMAIN,{},DIRECT", host.domain));
+    }
+
     for o in &grouped.direct {
         counts.direct += 1;
-        if let Some(m) = dns_auto::parse_domain_spec(&o.domain) {
+        if let Some(m) = dns_auto::parse_domain_spec(&o.rule.domain) {
             push_rule(dns_auto::rule_for_matcher(&m, "DIRECT"));
         }
     }
     for o in &grouped.proxy {
         counts.proxy += 1;
-        if let Some(m) = dns_auto::parse_domain_spec(&o.domain) {
+        if let Some(m) = dns_auto::parse_domain_spec(&o.rule.domain) {
             let target = dns_auto::resolve_override_group(
-                o,
+                &o.rule,
                 &graph,
                 default_group.as_deref(),
                 &mut warnings,
@@ -231,7 +376,7 @@ pub fn compile_yaml(
     }
     for o in &grouped.block {
         counts.block += 1;
-        if let Some(m) = dns_auto::parse_domain_spec(&o.domain) {
+        if let Some(m) = dns_auto::parse_domain_spec(&o.rule.domain) {
             push_rule(dns_auto::rule_for_matcher(&m, "REJECT"));
         }
     }
@@ -239,7 +384,7 @@ pub fn compile_yaml(
         counts.allow += 1;
         // Allow means "follow normal routing" (exempt from adblock at DNS layer);
         // no routing rule is prepended. Validate/domain parse only.
-        let _ = dns_auto::parse_domain_spec(&o.domain);
+        let _ = dns_auto::parse_domain_spec(&o.rule.domain);
     }
 
     if !added_rules.is_empty() {
@@ -253,11 +398,14 @@ pub fn compile_yaml(
         yaml_map_set(root, "rules", Value::Sequence(rules));
     }
 
+    // Merge addon hosts into the top-level `hosts:` mapping, preserving profile hosts.
+    merge_addon_hosts(root, &cfg.addons.hosts);
+
     // --- DNS ---
     let mode = cfg.dns.mode.trim().to_ascii_lowercase();
     let existing_dns = yaml_map_get(root, "dns").and_then(Value::as_mapping).cloned();
 
-    let preview = if mode == "passthrough" {
+    let mut preview = if mode == "passthrough" {
         // Keep the profile's DNS section untouched.
         let direct_decision =
             isp_dns::resolve_direct_dns(cfg, resolv_path, &mut warnings);
@@ -286,6 +434,11 @@ pub fn compile_yaml(
         preview
     };
 
+    if mode == "passthrough" {
+        apply_addon_hosts_to_passthrough_dns(root, &mut preview, &cfg.addons.hosts);
+    }
+    append_hosts_rule_preview(root, &cfg.addons.hosts, &mut preview);
+
     let mut warnings_final = warnings;
     for w in &preview.warnings {
         if !warnings_final.iter().any(|x| x == w) {
@@ -297,7 +450,6 @@ pub fn compile_yaml(
     let yaml = serde_yaml::to_string(&compiled)
         .map_err(|e| CompileError::Yaml(format!("serialize failed: {e}")))?;
 
-    let mut preview = preview;
     preview.warnings = warnings_final;
 
     Ok(CompileOutcome {
@@ -559,6 +711,178 @@ rules:
             .unwrap()
             .iter()
             .any(|v| v == "MATCH,fake-ip"));
+    }
+
+    #[test]
+    fn addon_overrides_and_hosts_are_compiled_with_sources() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-tmp")
+            .join(format!("addons-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("10-addon.json"),
+            r#"{
+              "overrides": [
+                {"action": "proxy", "domain": "addon-proxy.test", "target_group": "Auto"},
+                {"action": "block", "domain": "addon-block.test"}
+              ],
+              "hosts": {
+                "cdn-addon.test": "192.0.2.10",
+                "cdn-multi.test": ["192.0.2.11", "192.0.2.12"]
+              }
+            }"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("05-broken.json"), "{ not valid json").unwrap();
+        std::fs::write(dir.join("ignored.txt"), r#"{"overrides": []}"#).unwrap();
+
+        let profile = r#"
+proxies:
+  - name: hk
+    type: ss
+    server: 192.0.2.1
+    port: 443
+    cipher: aes-128-gcm
+    password: test
+proxy-groups:
+  - name: Auto
+    type: url-test
+    proxies: [hk]
+  - name: Proxy
+    type: select
+    proxies: [Auto, DIRECT]
+hosts:
+  keep-host.test: 192.0.2.20
+rules:
+  - DOMAIN-SUFFIX,profile-direct.test,DIRECT
+  - MATCH,Proxy
+dns:
+  enable: false
+"#;
+        let mut c = cfg();
+        c.overrides.push(OverrideRule {
+            action: OverrideAction::Direct,
+            domain: "user-direct.test".into(),
+            target_group: None,
+        });
+        c.load_addons(&dir);
+
+        assert_eq!(c.addons.warnings.len(), 1);
+        assert!(c.addons.warnings[0].contains("05-broken.json"));
+        assert_eq!(c.addons.overrides.len(), 2);
+        assert_eq!(c.addons.hosts.len(), 2);
+
+        let outcome = compile_yaml(profile, &c, None).unwrap();
+        assert!(outcome
+            .preview
+            .warnings
+            .iter()
+            .any(|w| w.contains("05-broken.json")));
+
+        let root = outcome.compiled.as_mapping().unwrap();
+        let hosts = yaml_map_get(root, "hosts")
+            .and_then(Value::as_mapping)
+            .unwrap();
+        assert_eq!(
+            yaml_map_get(hosts, "keep-host.test").and_then(Value::as_str),
+            Some("192.0.2.20")
+        );
+        assert_eq!(
+            yaml_map_get(hosts, "cdn-addon.test").and_then(Value::as_str),
+            Some("192.0.2.10")
+        );
+        let multi = match yaml_map_get(hosts, "cdn-multi.test") {
+            Some(Value::Sequence(seq)) => seq
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
+            other => panic!("unexpected multi host value: {other:?}"),
+        };
+        assert_eq!(multi, vec!["192.0.2.11", "192.0.2.12"]);
+
+        let dns = yaml_map_get(root, "dns").unwrap().as_mapping().unwrap();
+        assert_eq!(
+            yaml_map_get(dns, "use-hosts").and_then(Value::as_bool),
+            Some(true)
+        );
+
+        let filter = &outcome.preview.fake_ip_filter;
+        let pos = |needle: &str| {
+            filter
+                .iter()
+                .position(|r| r == needle)
+                .unwrap_or_else(|| panic!("missing filter rule {needle}"))
+        };
+        let host_rule = pos("DOMAIN,cdn-addon.test,real-ip");
+        let multi_rule = pos("DOMAIN,cdn-multi.test,real-ip");
+        let fallback = pos("MATCH,fake-ip");
+        assert!(host_rule < fallback);
+        assert!(multi_rule < fallback);
+
+        let rules = match yaml_map_get(root, "rules") {
+            Some(Value::Sequence(seq)) => seq
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
+            _ => panic!("rules missing"),
+        };
+        assert!(rules.contains(&"DOMAIN,cdn-addon.test,DIRECT".to_string()));
+        assert!(rules.contains(&"DOMAIN,cdn-multi.test,DIRECT".to_string()));
+        assert!(rules.contains(&"DOMAIN-SUFFIX,addon-proxy.test,Auto".to_string()));
+        assert!(rules.contains(&"DOMAIN-SUFFIX,addon-block.test,REJECT".to_string()));
+        assert!(rules.contains(&"DOMAIN-SUFFIX,user-direct.test,DIRECT".to_string()));
+        let fallback_rule = rules.iter().position(|r| r == "MATCH,Proxy").unwrap();
+        assert!(rules
+            .iter()
+            .position(|r| r == "DOMAIN,cdn-addon.test,DIRECT")
+            .unwrap()
+            < fallback_rule);
+
+        assert_eq!(outcome.override_counts.direct, 1);
+        assert_eq!(outcome.override_counts.proxy, 1);
+        assert_eq!(outcome.override_counts.block, 1);
+
+        let json = outcome.preview.to_json();
+        let rp = json["rule_preview"].as_array().unwrap();
+        assert!(!rp.is_empty());
+        for (i, entry) in rp.iter().enumerate() {
+            assert_eq!(entry["order"], (i + 1) as u64);
+            for key in ["stage", "source", "action", "pattern", "target"] {
+                assert!(entry.get(key).is_some(), "missing {key}");
+            }
+        }
+        let has = |stage: &str, source: &str, pattern: &str| {
+            rp.iter().any(|e| {
+                e["stage"] == stage && e["source"] == source && e["pattern"] == pattern
+            })
+        };
+        assert!(has(
+            "fake_ip_filter",
+            "addon",
+            "DOMAIN-SUFFIX,addon-block.test"
+        ));
+        assert!(has(
+            "fake_ip_filter",
+            "user_override",
+            "DOMAIN-SUFFIX,user-direct.test"
+        ));
+        assert!(has("nameserver_policy", "addon", "+.addon-proxy.test"));
+        assert!(has("nameserver_policy", "user_override", "+.user-direct.test"));
+        assert!(has("fake_ip_filter", "adblock", "RULE-SET,anti_ad"));
+        assert!(has(
+            "fake_ip_filter",
+            "profile_builtin",
+            "DOMAIN-SUFFIX,profile-direct.test"
+        ));
+        assert!(has("fake_ip_filter", "system_default", "MATCH"));
+        assert!(has("hosts", "addon", "cdn-addon.test"));
+        assert!(has("hosts", "profile_builtin", "keep-host.test"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

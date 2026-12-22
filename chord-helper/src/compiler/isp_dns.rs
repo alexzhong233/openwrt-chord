@@ -205,10 +205,11 @@ nameserver fe80::1%eth0
 
     #[test]
     fn auto_isp_reads_resolv_file() {
-        let tmp = std::env::temp_dir().join(format!(
-            "chord-helper-resolv-{}.conf",
-            std::process::id()
-        ));
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-tmp");
+        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = dir.join(format!("chord-helper-resolv-{}.conf", std::process::id()));
         std::fs::write(&tmp, "nameserver 127.0.0.1\nnameserver 10.0.0.2\n").unwrap();
         let mut cfg = ChordConfig::default();
         cfg.dns.auto_isp_dns = true;

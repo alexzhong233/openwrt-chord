@@ -1,0 +1,497 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "; "
+msgstr "；"
+
+msgid "A"
+msgstr "A"
+
+msgid "AI"
+msgstr "AI"
+
+msgid "AI / Streaming"
+msgstr "AI / 流媒体"
+
+msgid "Aggregated Analytics"
+msgstr "聚合分析"
+
+msgid "Aggregated data cleared"
+msgstr "聚合数据已清除"
+
+msgid "All Grades"
+msgstr "全部等级"
+
+msgid "Audit Settings"
+msgstr "审计设置"
+
+msgid "Audit Summary"
+msgstr "审计摘要"
+
+msgid "Audit is already running"
+msgstr "审计已在运行"
+
+msgid "Audit proxy node exit quality and inspect aggregated rule, DNS and dial-error analytics."
+msgstr "审计代理节点出口质量，并查看规则命中、DNS 与拨号错误的聚合分析。"
+
+msgid "Audit started"
+msgstr "审计已启动"
+
+msgid "Audit stopped"
+msgstr "审计已停止"
+
+msgid "B"
+msgstr "B"
+
+msgid "Bot Token"
+msgstr "Bot Token"
+
+msgid "Bot token"
+msgstr "机器人令牌"
+
+msgid "C"
+msgstr "C"
+
+msgid "Changes"
+msgstr "变更次数"
+
+msgid "Chat ID"
+msgstr "会话 ID"
+
+msgid "Claude"
+msgstr "Claude"
+
+msgid "Clean IP & Analytics"
+msgstr "纯净 IP 与分析"
+
+msgid "Clear Data"
+msgstr "清除数据"
+
+msgid "Clear all aggregated analytics data?"
+msgstr "确定清除所有聚合分析数据吗？"
+
+msgid "Comma-separated provider names"
+msgstr "以逗号分隔的订阅源名称"
+
+msgid "Controller API URL"
+msgstr "控制器 API 地址"
+
+msgid "Controller Fallback"
+msgstr "控制器回退模式"
+
+msgid "Count"
+msgstr "次数"
+
+msgid "D"
+msgstr "D"
+
+msgid "DNS Domains"
+msgstr "DNS 域名"
+
+msgid "DNS Queries"
+msgstr "DNS 查询"
+
+msgid "Daily"
+msgstr "每天"
+
+msgid "Datacenter/Hosting"
+msgstr "数据中心/托管"
+
+msgid "Debug"
+msgstr "调试"
+
+msgid "Dial Errors"
+msgstr "拨号错误"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Disney+"
+msgstr "Disney+"
+
+msgid "Enable Analytics Monitor"
+msgstr "启用分析监控"
+
+msgid "Enable Scheduled Audit"
+msgstr "启用定时审计"
+
+msgid "Enable Telegram Summary"
+msgstr "启用 Telegram 摘要"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "Error"
+msgstr "错误"
+
+msgid "Exit IPv4"
+msgstr "出口 IPv4"
+
+msgid "Exit IPv6"
+msgstr "出口 IPv6"
+
+msgid "Failed to apply settings"
+msgstr "应用设置失败"
+
+msgid "Failed to clear analytics"
+msgstr "清除分析数据失败"
+
+msgid "Failed to flush analytics"
+msgstr "刷新分析数据失败"
+
+msgid "Failed to load analytics:"
+msgstr "加载分析数据失败："
+
+msgid "Failed to load audit log"
+msgstr "加载审计日志失败"
+
+msgid "Failed to refresh analytics:"
+msgstr "刷新分析数据失败："
+
+msgid "Failed to save settings"
+msgstr "保存设置失败"
+
+msgid "Failed to start audit"
+msgstr "启动审计失败"
+
+msgid "Failed to stop audit"
+msgstr "停止审计失败"
+
+msgid "Filter by node, IP, ISP or country"
+msgstr "按节点、IP、ISP 或国家筛选"
+
+msgid "Filter keys"
+msgstr "筛选键名"
+
+msgid "Flush Interval (seconds)"
+msgstr "刷新间隔（秒）"
+
+msgid "Flush Now"
+msgstr "立即刷新"
+
+msgid "Flush requested"
+msgstr "已请求刷新"
+
+msgid "Friday"
+msgstr "星期五"
+
+msgid "Gemini"
+msgstr "Gemini"
+
+msgid "Geo / ISP"
+msgstr "地理位置 / ISP"
+
+msgid "Grade"
+msgstr "等级"
+
+msgid "Grade A"
+msgstr "A 级"
+
+msgid "Grade B"
+msgstr "B 级"
+
+msgid "Grade C"
+msgstr "C 级"
+
+msgid "Grade D"
+msgstr "D 级"
+
+msgid "Grade S"
+msgstr "S 级"
+
+msgid "Helper API URL"
+msgstr "辅助服务 API 地址"
+
+msgid "Hide Audit Log"
+msgstr "隐藏审计日志"
+
+msgid "Hosting"
+msgstr "托管机房"
+
+msgid "Hour"
+msgstr "小时"
+
+msgid "Hourly"
+msgstr "每小时"
+
+msgid "IP Changed"
+msgstr "IP 已变更"
+
+msgid "IP Type"
+msgstr "IP 类型"
+
+msgid "Idle"
+msgstr "空闲"
+
+msgid "Info"
+msgstr "信息"
+
+msgid "Isolated"
+msgstr "隔离模式"
+
+msgid "Key"
+msgstr "键"
+
+msgid "Last Audit"
+msgstr "上次审计"
+
+msgid "Latency"
+msgstr "延迟"
+
+msgid "Loading..."
+msgstr "加载中..."
+
+msgid "Log Level"
+msgstr "日志级别"
+
+msgid "Min Grade"
+msgstr "最低等级"
+
+msgid "Minimum Purity Grade"
+msgstr "最低纯净等级"
+
+msgid "Minute"
+msgstr "分钟"
+
+msgid "Mobile"
+msgstr "移动网络"
+
+msgid "Mode"
+msgstr "模式"
+
+msgid "Monday"
+msgstr "星期一"
+
+msgid "Monitor & Aggregation Settings"
+msgstr "监控与聚合设置"
+
+msgid "Monitor:"
+msgstr "监控："
+
+msgid "N/A"
+msgstr "无"
+
+msgid "Netflix"
+msgstr "Netflix"
+
+msgid "Never"
+msgstr "从未"
+
+msgid "Next"
+msgstr "下一页"
+
+msgid "No audit results yet. Click \"Run Audit\" to start."
+msgstr "暂无审计结果，点击“开始审计”启动。"
+
+msgid "No log output yet."
+msgstr "暂无日志输出。"
+
+msgid "No matching nodes."
+msgstr "没有匹配的节点。"
+
+msgid "No records."
+msgstr "暂无记录。"
+
+msgid "Node"
+msgstr "节点"
+
+msgid "Node Purity Audit"
+msgstr "节点纯净度审计"
+
+msgid "Node Purity Results"
+msgstr "节点纯净度结果"
+
+msgid "None"
+msgstr "无"
+
+msgid "Offline"
+msgstr "离线"
+
+msgid "Online"
+msgstr "在线"
+
+msgid "OpenAI"
+msgstr "OpenAI"
+
+msgid "Optional proxy URL"
+msgstr "可选代理地址"
+
+msgid "PID"
+msgstr "PID"
+
+msgid "Page"
+msgstr "页码"
+
+msgid "Per page"
+msgstr "每页"
+
+msgid "Persist Aggregated Data"
+msgstr "持久化聚合数据"
+
+msgid "Persist Directory"
+msgstr "持久化目录"
+
+msgid "Persist:"
+msgstr "持久化："
+
+msgid "Prev"
+msgstr "上一页"
+
+msgid "Probe AI and Streaming Reachability"
+msgstr "探测 AI 与流媒体可达性"
+
+msgid "Provider Counts:"
+msgstr "订阅源统计："
+
+msgid "Proxy"
+msgstr "代理"
+
+msgid "Proxy Flag"
+msgstr "代理标记"
+
+msgid "Pure Group Min Nodes"
+msgstr "纯净组最少节点数"
+
+msgid "Pure Nodes"
+msgstr "纯净节点"
+
+msgid "Pure group unchanged"
+msgstr "纯净组未更新"
+
+msgid "Pure group updated"
+msgstr "纯净组已更新"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Request failed"
+msgstr "请求失败"
+
+msgid "Residential/ISP"
+msgstr "住宅/宽带 ISP"
+
+msgid "Rule Hits"
+msgstr "规则命中"
+
+msgid "Run Audit"
+msgstr "开始审计"
+
+msgid "Run an audit to populate node purity results."
+msgstr "运行一次审计以生成节点纯净度结果。"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "S"
+msgstr "S"
+
+msgid "Saturday"
+msgstr "星期六"
+
+msgid "Save & Apply"
+msgstr "保存并应用"
+
+msgid "Schedule"
+msgstr "计划"
+
+msgid "Score"
+msgstr "评分"
+
+msgid "Search"
+msgstr "搜索"
+
+msgid "Settings"
+msgstr "设置"
+
+msgid "Settings saved and applied"
+msgstr "设置已保存并应用"
+
+msgid "Show Audit Log"
+msgstr "显示审计日志"
+
+msgid "Skip Providers"
+msgstr "跳过订阅源"
+
+msgid "Stability"
+msgstr "稳定性"
+
+msgid "Stable"
+msgstr "稳定"
+
+msgid "Status unavailable"
+msgstr "状态不可用"
+
+msgid "Stop Audit"
+msgstr "停止审计"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Streaming"
+msgstr "流媒体"
+
+msgid "Sunday"
+msgstr "星期日"
+
+msgid "Telegram Notification"
+msgstr "Telegram 通知"
+
+msgid "Thursday"
+msgstr "星期四"
+
+msgid "Timeout (seconds)"
+msgstr "超时（秒）"
+
+msgid "Total Nodes"
+msgstr "节点总数"
+
+msgid "Tuesday"
+msgstr "星期二"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Unknown error"
+msgstr "未知错误"
+
+msgid "Update Pure Provider Group"
+msgstr "更新纯净 Provider 组"
+
+msgid "Updated"
+msgstr "更新时间"
+
+msgid "VPN Flag"
+msgstr "VPN 标记"
+
+msgid "Warning"
+msgstr "警告"
+
+msgid "Wednesday"
+msgstr "星期三"
+
+msgid "Weekday"
+msgstr "星期"
+
+msgid "Weekly"
+msgstr "每周"
+
+msgid "Workers"
+msgstr "并发线程"
+
+msgid "YouTube"
+msgstr "YouTube"
+
+msgid "default"
+msgstr "默认"
+
+msgid "ms"
+msgstr "毫秒"
+
+msgid "unique"
+msgstr "去重"
+
+msgid "unknown"
+msgstr "未知"

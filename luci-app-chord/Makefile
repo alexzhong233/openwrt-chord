@@ -68,6 +68,7 @@ define Package/luci-app-chord/install
 
 	$(INSTALL_DIR) $(1)/www/luci-static/resources/chord
 	$(INSTALL_DATA) ./htdocs/luci-static/resources/chord/rpc.js $(1)/www/luci-static/resources/chord/rpc.js
+	$(INSTALL_DATA) ./htdocs/luci-static/resources/chord/ui.js $(1)/www/luci-static/resources/chord/ui.js
 
 	$(INSTALL_DIR) $(1)/www/luci-static/resources/view/chord
 	$(INSTALL_DATA) ./htdocs/luci-static/resources/view/chord/*.js $(1)/www/luci-static/resources/view/chord/

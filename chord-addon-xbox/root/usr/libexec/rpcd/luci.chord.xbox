@@ -1,0 +1,360 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+#
+# rpcd backend for chord-addon-xbox (ubus object: luci.chord.xbox).
+# Methods: status, apply, test_cdn, logs.
+
+. /usr/share/libubox/jshn.sh
+. /usr/share/chord-xbox/common.sh
+
+xbox_chord_running() {
+	pidof concord >/dev/null 2>&1
+}
+
+rpc_status() {
+	local hosts_file="$XBOX_RUNTIME_DIR/.status-hosts.$$"
+	local count=0 clients_count=0
+	local override_active=0 nft_active=0 running=0
+
+	xbox_load_config
+	mkdir -p "$XBOX_RUNTIME_DIR" 2>/dev/null || true
+
+	if xbox_build_host_map "$hosts_file" >/dev/null 2>&1; then
+		count=$(xbox_count_hosts "$hosts_file")
+	fi
+	rm -f "$hosts_file"
+	clients_count=$(xbox_count_clients)
+
+	[ -f "$XBOX_OVERRIDE_JSON" ] && override_active=1
+
+	if command -v nft >/dev/null 2>&1; then
+		nft list chain inet chord addon_xbox_dns >/dev/null 2>&1 && nft_active=1
+	else
+		[ -f "$XBOX_NFT_FILE" ] && nft_active=1
+	fi
+
+	if [ "$xbox_enabled" = "1" ]; then
+		if [ "$xbox_mode" = "client" ]; then
+			xbox_process_running "$XBOX_DNSMASQ_CONF" && running=1
+		else
+			[ "$override_active" = "1" ] && xbox_chord_running && running=1
+		fi
+	fi
+
+	json_init
+	json_add_boolean enabled "$xbox_enabled"
+	json_add_string mode "$xbox_mode"
+	json_add_boolean running "$running"
+	json_add_int active_hosts_count "$count"
+	json_add_int active_clients "$clients_count"
+	json_add_boolean nft_active "$nft_active"
+	json_add_boolean override_active "$override_active"
+	json_add_string dns_port "$xbox_dns_port"
+	json_add_boolean filter_aaaa "$xbox_filter_aaaa"
+	json_add_boolean cn_cname_redirect "$xbox_cn_cname_redirect"
+	json_dump
+}
+
+rpc_apply() {
+	local out rc ok=0
+	out=$(/etc/init.d/chord-xbox restart 2>&1)
+	rc=$?
+	[ "$rc" -eq 0 ] && ok=1
+
+	json_init
+	json_add_boolean ok "$ok"
+	json_add_string output "$out"
+	json_dump
+}
+
+xbox_now_ms() {
+	local ns
+	ns=$(date +%s%N 2>/dev/null)
+	case "$ns" in
+		''|*[!0-9]*)
+			date +%s | awk '{ printf "%d000", $1 }'
+			;;
+		*)
+			if [ "${#ns}" -ge 16 ]; then
+				awk -v n="$ns" 'BEGIN { printf "%d", n / 1000000 }'
+			else
+				awk -v s="$ns" 'BEGIN { printf "%d", s * 1000 }'
+			fi
+			;;
+	esac
+}
+
+# Sets RES_OK (true/false), RES_LAT (ms), RES_CODE into the caller shell.
+xbox_measure_target() {
+	local ip="$1" host="$2" result rc code t start end elapsed
+	RES_OK=false
+	RES_LAT=0
+	RES_CODE=0
+
+	if command -v curl >/dev/null 2>&1; then
+		result=$(curl -k -I -sS -o /dev/null \
+			-w '%{http_code} %{time_connect}' \
+			--connect-timeout 3 --max-time 3 \
+			--resolve "$host:443:$ip" "https://$host/" 2>/dev/null)
+		rc=$?
+		code=$(printf '%s' "$result" | awk '{ print $1 + 0 }')
+		t=$(printf '%s' "$result" | awk '{ print $2 + 0 }')
+		RES_CODE=${code:-0}
+		if [ "$rc" -eq 0 ] && [ "$RES_CODE" -gt 0 ]; then
+			RES_OK=true
+			RES_LAT=$(awk -v t="$t" 'BEGIN { printf "%d", t * 1000 }')
+		fi
+		return 0
+	fi
+
+	if command -v uclient-fetch >/dev/null 2>&1; then
+		start=$(xbox_now_ms)
+		uclient-fetch -q -T 3 -O /dev/null "http://$ip/" \
+			--header "Host: $host" >/dev/null 2>&1
+		rc=$?
+		end=$(xbox_now_ms)
+		if [ "$rc" -eq 0 ]; then
+			elapsed=$((end - start))
+			[ "$elapsed" -lt 0 ] && elapsed=0
+			RES_OK=true
+			RES_LAT=$elapsed
+			RES_CODE=200
+		fi
+		return 0
+	fi
+	return 1
+}
+
+xbox_default_test_jobs() {
+	local jobs='' slot ip host
+	for slot in \
+		main_ip:assets2.xboxlive.cn \
+		main2_ip:xvcf1.xboxlive.com \
+		legacy_ip:dlassets2.xboxlive.cn \
+		legacy2_ip:dlassets-ssl.xboxlive.com \
+		app_ip:tlu.dl.delivery.mp.microsoft.com \
+		ps_ip:gst.prod.dl.playstation.net \
+		ns_ip:atum.hac.lp1.d4c.nintendo.net \
+		ea_ip:origin-a.akamaihd.net \
+		battle_ip:downloader.battle.net
+	do
+		ip=$(xbox_get_slot_ip "${slot%%:*}" 2>/dev/null || true)
+		[ -n "$ip" ] || continue
+		host="${slot#*:}"
+		jobs="${jobs:+$jobs }$ip|$host"
+	done
+	printf '%s' "$jobs"
+}
+
+rpc_test_cdn() {
+	local input="$1" host='' targets='' jobs='' t job ip h out first=1
+
+	if [ -n "$input" ]; then
+		json_init
+		json_load "$input" 2>/dev/null || true
+		json_get_var host host 2>/dev/null || true
+		if json_select targets 2>/dev/null; then
+			local i=1 v
+			while [ "$i" -le 64 ]; do
+				v=''
+				json_get_var v "$i" 2>/dev/null || break
+				[ -n "$v" ] && targets="${targets:+$targets }$v"
+				i=$((i + 1))
+			done
+			json_select .. 2>/dev/null || true
+		fi
+	fi
+
+	xbox_is_domain "$host" || host='assets2.xboxlive.cn'
+
+	if [ -n "$targets" ]; then
+		for t in $targets; do
+			xbox_is_ipv4 "$t" || continue
+			jobs="${jobs:+$jobs }$t|$host"
+		done
+	else
+		xbox_load_config
+		jobs=$(xbox_default_test_jobs)
+	fi
+
+	out='['
+	for job in $jobs; do
+		ip="${job%%|*}"
+		h="${job#*|}"
+		xbox_is_ipv4 "$ip" || continue
+		xbox_is_domain "$h" || h='assets2.xboxlive.cn'
+		xbox_measure_target "$ip" "$h"
+		[ "$first" -eq 1 ] || out="$out,"
+		first=0
+		out="$out{\"ip\":\"$ip\",\"ok\":$RES_OK,\"latency_ms\":$RES_LAT,\"http_code\":$RES_CODE}"
+	done
+	out="$out]"
+	printf '%s\n' "$out"
+}
+
+xbox_filter_logs() {
+	local domains_file="$1" custom="$2"
+	awk -v domains_file="$domains_file" -v custom="$custom" '
+		function add_pattern(p,   i, c, re) {
+			p = tolower(p)
+			if (p == "") return
+			re = ""
+			for (i = 1; i <= length(p); i++) {
+				c = substr(p, i, 1)
+				if (c == ".") re = re "[.]"
+				else if (c == "*") re = re "[^.]*"
+				else if (index("+?()[]{}^$|\\", c) > 0) re = re "\\" c
+				else re = re c
+			}
+			pat[++np] = "^" re "$"
+		}
+		function is_cdn_domain(d,   k, p, re) {
+			if (d == "") return 0
+			for (k = 1; k <= np; k++) {
+				re = pat[k]
+				if (d ~ re) return 1
+			}
+			p = d
+			while (index(p, ".") > 0) {
+				p = substr(p, index(p, ".") + 1)
+				for (k = 1; k <= np; k++) {
+					re = pat[k]
+					if (p ~ re) return 1
+				}
+			}
+			return 0
+		}
+		function extract_domain(obj,   s) {
+			if (match(obj, /"domain"[ \t]*:[ \t]*"[^"]*"/)) {
+				s = substr(obj, RSTART, RLENGTH)
+				sub(/^[^:]*:[ \t]*"/, "", s)
+				sub(/"$/, "", s)
+				return tolower(s)
+			}
+			return ""
+		}
+		BEGIN {
+			while ((getline line < domains_file) > 0) {
+				if (line ~ /^[ \t]*#/ || line == "") continue
+				n = split(line, f, "\t")
+				add_pattern(f[n])
+			}
+			close(domains_file)
+			n = split(custom, arr, " ")
+			for (i = 1; i <= n; i++) {
+				p = index(arr[i], "=")
+				if (p > 1) add_pattern(substr(arr[i], 1, p - 1))
+			}
+		}
+		{ buf = buf $0 }
+		END {
+			lid = 0
+			if (match(buf, /"latest_id"[ \t]*:[ \t]*[0-9]+/)) {
+				s = substr(buf, RSTART, RLENGTH)
+				sub(/^[^:]*:[ \t]*/, "", s)
+				lid = s + 0
+			}
+			out_count = 0
+			items_pos = index(buf, "\"items\"")
+			if (items_pos > 0) {
+				rest = substr(buf, items_pos)
+				lb = index(rest, "[")
+				if (lb > 0) {
+					s = substr(rest, lb + 1)
+					len = length(s)
+					depth = 0
+					in_str = 0
+					esc = 0
+					start = 0
+					for (i = 1; i <= len; i++) {
+						c = substr(s, i, 1)
+						if (in_str) {
+							if (esc) esc = 0
+							else if (c == "\\") esc = 1
+							else if (c == "\"") in_str = 0
+							continue
+						}
+						if (c == "\"") {
+							in_str = 1
+							continue
+						}
+						if (c == "{") {
+							if (depth == 0) start = i
+							depth++
+							continue
+						}
+						if (c == "}") {
+							if (depth > 0) {
+								depth--
+								if (depth == 0) {
+									obj = substr(s, start, i - start + 1)
+									if (is_cdn_domain(extract_domain(obj))) {
+										out_count++
+										out[out_count] = obj
+									}
+								}
+							}
+							continue
+						}
+						if (c == "]" && depth == 0) break
+					}
+				}
+			}
+			printf "{\"items\":["
+			for (i = 1; i <= out_count; i++) {
+				if (i > 1) printf ","
+				printf "%s", out[i]
+			}
+			printf "],\"latest_id\":%d}\n", lid
+		}
+	'
+}
+
+rpc_logs() {
+	local url='http://127.0.0.1:1058/api/logs?limit=500'
+	local raw=''
+
+	if command -v curl >/dev/null 2>&1; then
+		raw=$(curl -fsS --max-time 4 "$url" 2>/dev/null) || raw=''
+	elif command -v uclient-fetch >/dev/null 2>&1; then
+		raw=$(uclient-fetch -q -T 4 -O - "$url" 2>/dev/null) || raw=''
+	elif command -v wget >/dev/null 2>&1; then
+		raw=$(wget -q -T 4 -O - "$url" 2>/dev/null) || raw=''
+	fi
+
+	if [ -z "$raw" ]; then
+		printf '{"items":[],"latest_id":0}\n'
+		return 0
+	fi
+
+	xbox_load_config
+	printf '%s' "$raw" | xbox_filter_logs "$XBOX_DOMAINS" "$xbox_custom_hosts"
+}
+
+case "$1" in
+	list)
+		cat <<'EOF'
+{
+	"status": {},
+	"apply": {},
+	"test_cdn": {
+		"targets": "array",
+		"host": "string"
+	},
+	"logs": {}
+}
+EOF
+		;;
+	call)
+		method="$2"
+		input=''
+		input=$(cat 2>/dev/null || true)
+		case "$method" in
+			status) rpc_status ;;
+			apply) rpc_apply ;;
+			test_cdn) rpc_test_cdn "$input" ;;
+			logs) rpc_logs ;;
+			*) printf '{}\n' ;;
+		esac
+		;;
+esac

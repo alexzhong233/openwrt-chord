@@ -109,6 +109,20 @@ var callUpdateAdblock = rpc.declare({
 	expect: {}
 });
 
+var callCheckCoreUpdate = rpc.declare({
+	object: 'luci.chord',
+	method: 'check_core_update',
+	params: ['api_url'],
+	expect: {}
+});
+
+var callUpdateCore = rpc.declare({
+	object: 'luci.chord',
+	method: 'update_core',
+	params: ['url', 'api_url'],
+	expect: {}
+});
+
 return baseclass.extend({
 	callStatus: callStatus,
 	callServiceAction: callServiceAction,
@@ -125,5 +139,7 @@ return baseclass.extend({
 	callDnsStats: callDnsStats,
 	callDnsDevices: callDnsDevices,
 	callInstallUi: callInstallUi,
-	callUpdateAdblock: callUpdateAdblock
+	callUpdateAdblock: callUpdateAdblock,
+	callCheckCoreUpdate: callCheckCoreUpdate,
+	callUpdateCore: callUpdateCore
 });

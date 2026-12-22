@@ -1,0 +1,356 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid " to "
+msgstr " 已应用到 "
+
+msgid "Accelerate Xbox, Microsoft Store, PlayStation, Nintendo Switch, EA and Battle.net game CDN downloads by steering catalog hostnames to low-latency IP addresses."
+msgstr "通过将目录域名指向低延迟 IP，加速 Xbox、Microsoft Store、PlayStation、Nintendo Switch、EA 与 Battle.net 游戏 CDN 下载。"
+
+msgid "Activation"
+msgstr "启用设置"
+
+msgid "Active"
+msgstr "生效中"
+
+msgid "Active clients"
+msgstr "生效客户端"
+
+msgid "Active hosts"
+msgstr "生效主机数"
+
+msgid "Addon Status"
+msgstr "插件状态"
+
+msgid "Answers"
+msgstr "解析结果"
+
+msgid "App / Store IP"
+msgstr "应用 / 商店 IP"
+
+msgid "Applied fastest IP "
+msgstr "最快 IP "
+
+msgid "Apply failed: "
+msgstr "应用失败："
+
+msgid "Battle.net"
+msgstr "Battle.net"
+
+msgid "Battle.net IP"
+msgstr "Battle.net IP"
+
+msgid "Best"
+msgstr "最优"
+
+msgid "CDN Hit Logs"
+msgstr "CDN 命中日志"
+
+msgid "CDN Speed Test"
+msgstr "CDN 测速"
+
+msgid "CDN speed test failed: "
+msgstr "CDN 测速失败："
+
+msgid "CN CNAME redirect"
+msgstr "CN CNAME 重定向"
+
+msgid "Candidate IPv4 addresses (one per line)"
+msgstr "候选 IPv4 地址（每行一个）"
+
+msgid "Catalog domains"
+msgstr "目录域名"
+
+msgid "Client"
+msgstr "客户端"
+
+msgid "Client DNS port"
+msgstr "客户端 DNS 端口"
+
+msgid "Client list"
+msgstr "客户端列表"
+
+msgid "Client-scoped"
+msgstr "客户端隔离"
+
+msgid "Client-scoped (selected devices, via dnsmasq and nftables)"
+msgstr "客户端隔离（仅所选设备，通过 dnsmasq 和 nftables）"
+
+msgid "Client-scoped mode starts a dedicated dnsmasq instance and redirects only the listed clients to it. Other devices keep Chord defaults."
+msgstr "客户端隔离模式会启动独立的 dnsmasq 实例，仅将列表中的客户端重定向到该实例，其他设备保持 Chord 默认设置。"
+
+msgid "Configuration applied."
+msgstr "配置已应用。"
+
+msgid "Custom hosts"
+msgstr "自定义主机"
+
+msgid "DNS port must be an integer between 1 and 65535."
+msgstr "DNS 端口必须为 1 到 65535 之间的整数。"
+
+msgid "Device Scope"
+msgstr "设备范围"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Domain"
+msgstr "域名"
+
+msgid "Drop AAAA answers in the dedicated dnsmasq instance to prefer IPv4 CDN paths."
+msgstr "在独立 dnsmasq 实例中丢弃 AAAA 应答，优先使用 IPv4 CDN 线路。"
+
+msgid "EA"
+msgstr "EA"
+
+msgid "EA IP"
+msgstr "EA IP"
+
+msgid "Each client entry must be an IPv4 address or MAC address: "
+msgstr "每个客户端条目必须是 IPv4 地址或 MAC 地址："
+
+msgid "Each custom host entry must use domain=IPv4 format: "
+msgstr "每个自定义主机条目必须使用 域名=IPv4 格式："
+
+msgid "Enable Game CDN Accelerator"
+msgstr "启用游戏 CDN 加速"
+
+msgid "Enable addon"
+msgstr "启用插件"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "Enter a valid test hostname."
+msgstr "请输入有效的测试主机名。"
+
+msgid "Enter at least one valid IPv4 address to test."
+msgstr "请至少输入一个有效的 IPv4 地址进行测试。"
+
+msgid "Failed"
+msgstr "失败"
+
+msgid "Failed to load logs: "
+msgstr "加载日志失败："
+
+msgid "Failed to refresh status: "
+msgstr "刷新状态失败："
+
+msgid "Fastest"
+msgstr "最快"
+
+msgid "Filter AAAA (IPv6) DNS answers in client mode"
+msgstr "客户端模式下过滤 AAAA（IPv6）DNS 应答"
+
+msgid "Filter by domain or client"
+msgstr "按域名或客户端筛选"
+
+msgid "First"
+msgstr "首页"
+
+msgid "Game CDN"
+msgstr "游戏 CDN"
+
+msgid "Game CDN Accelerator"
+msgstr "游戏 CDN 加速"
+
+msgid "Global"
+msgstr "全局"
+
+msgid "Global (all devices, via Chord override drop-in)"
+msgstr "全局（所有设备，通过 Chord 覆写配置）"
+
+msgid "Global mode writes Chord host overrides and direct rules for all devices. No extra daemon is started."
+msgstr "全局模式会为所有设备写入 Chord 主机覆写与直连规则，不启动额外守护进程。"
+
+msgid "HTTP Code"
+msgstr "HTTP 状态码"
+
+msgid "Host Override Options"
+msgstr "主机覆写选项"
+
+msgid "IP"
+msgstr "IP"
+
+msgid "IPv4 address for this platform CDN. Leave empty to disable."
+msgstr "该平台 CDN 的 IPv4 地址，留空则禁用。"
+
+msgid "IPv6 filtering"
+msgstr "IPv6 过滤"
+
+msgid "In global mode this list is ignored because all devices use the Chord override drop-in."
+msgstr "全局模式下此列表将被忽略，因为所有设备都使用 Chord 覆写配置。"
+
+msgid "Inactive"
+msgstr "未生效"
+
+msgid "Invalid IPv4 address: "
+msgstr "无效的 IPv4 地址："
+
+msgid "Last"
+msgstr "末页"
+
+msgid "Latency"
+msgstr "延迟"
+
+msgid "Legacy IP"
+msgstr "旧版 IP"
+
+msgid "Legacy Secondary IP"
+msgstr "旧版备用 IP"
+
+msgid "Loading..."
+msgstr "加载中..."
+
+msgid "Local port used by the dedicated dnsmasq instance in client mode (default 15353)."
+msgstr "客户端模式下独立 dnsmasq 实例使用的本地端口（默认 15353）。"
+
+msgid "Main IP"
+msgstr "主 IP"
+
+msgid "Main Secondary IP"
+msgstr "主备用 IP"
+
+msgid "Matching entries"
+msgstr "匹配条目"
+
+msgid "Measures TCP and HTTP connect latency to each candidate IP for the selected CDN hostname. Test and Apply Fastest writes the fastest reachable IP to the platform primary IP field and restarts the addon."
+msgstr "测量各候选 IP 对所选 CDN 域名的 TCP 与 HTTP 连接延迟。“测试并应用最快 IP”会将最快可达的 IP 写入该平台主 IP 字段并重启插件。"
+
+msgid "Mode & Device Scope"
+msgstr "模式与设备范围"
+
+msgid "Next"
+msgstr "下一页"
+
+msgid "Nintendo Switch"
+msgstr "Nintendo Switch"
+
+msgid "Nintendo Switch IP"
+msgstr "Nintendo Switch IP"
+
+msgid "No matching game CDN DNS queries."
+msgstr "没有匹配的游戏 CDN DNS 查询。"
+
+msgid "No reachable target IP found."
+msgstr "未找到可达的目标 IP。"
+
+msgid "No test results yet."
+msgstr "尚未测试。"
+
+msgid "No valid target IP was tested."
+msgstr "没有测试有效的目标 IP。"
+
+msgid "OK"
+msgstr "正常"
+
+msgid "One IPv4 address or MAC address per line. Only used in client mode. Client-scoped mode requires at least one client address."
+msgstr "每行一个 IPv4 地址或 MAC 地址。仅在客户端模式下使用；客户端隔离模式至少需要一个客户端地址。"
+
+msgid "One entry per line in domain=IPv4 format. Custom entries override catalog domains."
+msgstr "每行一个 域名=IPv4 条目，自定义条目会覆盖目录域名。"
+
+msgid "Operating mode"
+msgstr "运行模式"
+
+msgid "Overrides"
+msgstr "覆写配置"
+
+msgid "Page"
+msgstr "第"
+
+msgid "Per page"
+msgstr "每页"
+
+msgid "Platform CDN & IPs"
+msgstr "平台 CDN 与 IP"
+
+msgid "PlayStation"
+msgstr "PlayStation"
+
+msgid "PlayStation IP"
+msgstr "PlayStation IP"
+
+msgid "Prev"
+msgstr "上一页"
+
+msgid "Recent DNS queries from the Chord DNS tap filtered to game CDN catalog domains."
+msgstr "来自 Chord DNS 监听端的近期 DNS 查询，已筛选为游戏 CDN 目录域名。"
+
+msgid "Redirect Xbox .com CDN hostnames to matching .cn CNAMEs"
+msgstr "将 Xbox .com CDN 主机名重定向到对应的 .cn CNAME"
+
+msgid "Refresh Logs"
+msgstr "刷新日志"
+
+msgid "Refresh Status"
+msgstr "刷新状态"
+
+msgid "Result"
+msgstr "结果"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Save & Apply"
+msgstr "保存并应用"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Status refreshed."
+msgstr "状态已刷新。"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Test"
+msgstr "测试"
+
+msgid "Test & Apply Fastest"
+msgstr "测试并应用最快 IP"
+
+msgid "Test host (Host header and SNI)"
+msgstr "测试主机（Host 请求头与 SNI）"
+
+msgid "Testing..."
+msgstr "测试中..."
+
+msgid "Time"
+msgstr "时间"
+
+msgid "Type"
+msgstr "类型"
+
+msgid "Unknown error"
+msgstr "未知错误"
+
+msgid "When enabled, Xbox .com hostnames that have a .cn counterpart resolve through the .cn CNAME."
+msgstr "启用后，存在 .cn 对应域名的 Xbox .com 主机名将通过该 .cn CNAME 解析。"
+
+msgid "Xbox App & Microsoft Store"
+msgstr "Xbox 应用与 Microsoft Store"
+
+msgid "Xbox Legacy"
+msgstr "Xbox 旧版 CDN"
+
+msgid "Xbox Main"
+msgstr "Xbox 主 CDN"
+
+msgid "blocked"
+msgstr "已拦截"
+
+msgid "ms"
+msgstr "毫秒"
+
+msgid "nftables"
+msgstr "nftables"
+
+msgid "ok"
+msgstr "成功"
+
+msgid "total"
+msgstr "条"

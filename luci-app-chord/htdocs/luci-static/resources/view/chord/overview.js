@@ -32,6 +32,7 @@ function errorText(res, fallback) {
 return view.extend({
 	statusData: null,
 	statusNode: null,
+	coreUpdateInfo: null,
 
 	load: function() {
 		return chordRpc.callStatus();
@@ -41,6 +42,7 @@ return view.extend({
 		var self = this;
 
 		this.statusData = status || {};
+		this.coreUpdateInfo = null;
 
 		this.statusNode = E('div', { 'class': 'cbi-section-node' });
 		this.updateStatus(this.statusData);
@@ -77,7 +79,17 @@ return view.extend({
 				'class': 'btn cbi-button cbi-button-action',
 				'type': 'button',
 				'click': function() { return self.handleInstallUi(); }
-			}, _('Download / Update Zashboard'))
+			}, _('Download / Update Zashboard')),
+			E('button', {
+				'class': 'btn cbi-button cbi-button-action',
+				'type': 'button',
+				'click': function(ev) { return self.handleCheckCoreUpdate(ev.currentTarget); }
+			}, _('Check Concord Update')),
+			E('button', {
+				'class': 'btn cbi-button cbi-button-apply',
+				'type': 'button',
+				'click': function(ev) { return self.handleUpdateCore(ev.currentTarget); }
+			}, _('Update Concord Core'))
 		]);
 
 		poll.add(function() {
@@ -96,7 +108,9 @@ return view.extend({
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Service Control')),
-				buttons
+				buttons,
+				E('div', { 'class': 'cbi-value-description', 'style': 'margin-top:8px;' },
+					_('Use "Update Concord Core" above to upgrade concord-net/concord safely (stages in tmpfs, validates config with concord -t -c, and rolls back automatically on failure). Zashboard\'s built-in core updater targets upstream Mihomo and is not applicable here.'))
 			])
 		]);
 	},
@@ -111,6 +125,9 @@ return view.extend({
 		var uiReady = !!st.ui_ready;
 		var uiSource = st.ui_source || '';
 		var nftActive = !!st.nft_active;
+		var coreRss = st.concord_rss_kb != null ? st.concord_rss_kb : st.rss_kb;
+		var helperRss = st.helper_rss_kb != null ? st.helper_rss_kb : 0;
+		var totalRss = st.memory_rss_kb != null ? st.memory_rss_kb : ((Number(coreRss) || 0) + (Number(helperRss) || 0));
 
 		function row(label, value) {
 			return E('div', { 'style': 'margin:2px 0;' }, [
@@ -125,30 +142,37 @@ return view.extend({
 			}, [E('h4', { 'style': 'margin:0 0 6px 0;' }, title)].concat(rows));
 		}
 
+		var verText = version !== '' ? version : _('Unknown');
+		if (this.coreUpdateInfo && this.coreUpdateInfo.latest_tag) {
+			verText += this.coreUpdateInfo.update_available
+				? (' (' + _('Latest: ') + this.coreUpdateInfo.latest_tag + ')')
+				: (' (' + _('Up to date') + ')');
+		}
+
 		var cards = [
 			card(_('Proxy Core (concord)'), [
 				row(_('Running Status'), coreRunning ? _('Running') : _('Stopped')),
 				row(_('PID'), st.concord_pid != null ? String(st.concord_pid) : (st.pid != null ? String(st.pid) : '-')),
-				row(_('Memory Usage (RSS)'), formatKb(st.concord_rss_kb != null ? st.concord_rss_kb : st.rss_kb))
+				row(_('Memory Usage (RSS)'), formatKb(coreRss))
 			]),
 			card(_('DNS Tap (chord-helper)'), [
 				row(_('Running Status'), helperRunning ? _('Running') : _('Stopped')),
 				row(_('PID'), st.helper_pid != null ? String(st.helper_pid) : '-'),
-				row(_('Memory Usage (RSS)'), formatKb(st.helper_rss_kb))
+				row(_('Memory Usage (RSS)'), formatKb(helperRss))
 			]),
-			card(_('Version and Configuration'), [
-				row(_('Concord Version'), version !== '' ? version : _('Unknown')),
+			card(_('Version and Resources'), [
+				row(_('Concord Version'), verText),
 				row(_('Active Profile'), activeProfile !== '' ? activeProfile : _('Not Selected')),
-				row(_('Service Enabled'), st.enabled ? _('Enabled') : _('Disabled'))
+				row(_('Combined RSS (concord + helper)'), formatKb(totalRss))
 			]),
 			card(_('DNS and Transparent Proxy'), [
 				row(_('DNS Mode'), (dns.access_mode || st.dns_access_mode || 'dnat') + ' / ' + (dns.mode || 'managed')),
-				row(_('Proxy Mode'), proxy.mode || st.proxy_mode || 'redirect'),
-				row(_('Total Memory Usage (RSS)'), formatKb(st.memory_rss_kb))
+				row(_('Resolution Mode'), dns.enhanced_mode || st.dns_enhanced_mode || 'fake-ip'),
+				row(_('Proxy Mode'), proxy.mode || st.proxy_mode || 'redirect')
 			]),
 			card(_('Dashboard and Firewall'), [
 				row(_('Zashboard'), uiReady ? _('Ready') : _('Not Installed')),
-				row(_('Dashboard Directory'), uiSource !== '' ? uiSource : '-'),
+				row(_('Service Enabled'), st.enabled ? _('Enabled') : _('Disabled')),
 				row(_('nftables'), nftActive ? ((st.nft_table || 'inet chord') + ' ' + _('Loaded')) : _('Not Loaded'))
 			])
 		];
@@ -206,6 +230,75 @@ return view.extend({
 			notify('error', _('Download / update Zashboard failed: ') + (err && err.message ? err.message : ''));
 			return self.refreshStatus();
 		});
+	},
+
+	handleCheckCoreUpdate: function(btn) {
+		var self = this;
+		if (btn) btn.disabled = true;
+		return chordRpc.callCheckCoreUpdate('').then(function(res) {
+			res = res || {};
+			if (res.ok === false || res.error) {
+				notify('error', _('Failed to check Concord update: ') + errorText(res, ''));
+			} else {
+				self.coreUpdateInfo = res;
+				self.updateStatus(self.statusData || {});
+				if (res.update_available) {
+					notify('info', _('New Concord release available: ') + (res.latest_tag || '') + ' (' + (res.asset_name || '') + ')');
+				} else {
+					notify('info', _('Concord core is already up to date: ') + (res.latest_tag || res.current_version || ''));
+				}
+			}
+		}, function(err) {
+			notify('error', _('Failed to check Concord update: ') + (err && err.message ? err.message : ''));
+		}).then(function() {
+			if (btn) btn.disabled = false;
+		});
+	},
+
+	handleUpdateCore: function(btn) {
+		var self = this;
+		var urlInput = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'style': 'width:100%;max-width:480px;font-family:monospace;',
+			'placeholder': _('Optional custom release tarball URL (leave empty for latest GitHub release)'),
+			'value': (this.coreUpdateInfo && this.coreUpdateInfo.download_url) ? this.coreUpdateInfo.download_url : ''
+		});
+
+		ui.showModal(_('Update Concord Core'), [
+			E('p', {}, _('Download the latest concord-net/concord release to tmpfs, validate the current runtime configuration, atomically replace /usr/bin/concord, and restart Chord. Automatically rolls back if startup fails.')),
+			E('div', { 'style': 'margin:8px 0;' }, [
+				E('label', { 'style': 'display:block;margin-bottom:4px;font-weight:600;' }, _('Archive URL (optional)')),
+				urlInput
+			]),
+			E('div', { 'class': 'right', 'style': 'margin-top:12px;display:flex;justify-content:flex-end;gap:8px;' }, [
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-apply',
+					'click': function() {
+						var customUrl = (urlInput.value || '').trim();
+						ui.hideModal();
+						if (btn) btn.disabled = true;
+						notify('info', _('Downloading and verifying Concord core update...'));
+						chordRpc.callUpdateCore(customUrl, '').then(function(res) {
+							res = res || {};
+							if (res.ok === false || res.error) {
+								notify('error', _('Concord core update failed: ') + errorText(res, ''));
+							} else {
+								self.coreUpdateInfo = null;
+								notify('info', _('Concord core updated to ') + (res.new_version || res.latest_tag || _('latest version')));
+							}
+							return self.refreshStatus();
+						}, function(err) {
+							notify('error', _('Concord core update failed: ') + (err && err.message ? err.message : ''));
+							return self.refreshStatus();
+						}).then(function() {
+							if (btn) btn.disabled = false;
+						});
+					}
+				}, _('Start Update'))
+			])
+		]);
 	},
 
 	buildUiUrl: function(st) {

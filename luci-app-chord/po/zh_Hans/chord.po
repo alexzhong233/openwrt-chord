@@ -1269,3 +1269,174 @@ msgstr "命中广告规则时由 nameserver-policy 返回的 rcode 响应。"
 
 msgid "respect_rules (follow routing rules)"
 msgstr "respect_rules（遵循分流规则）"
+
+msgid ".mrs Presets"
+msgstr ".mrs 预设"
+
+msgid "Access & Ports"
+msgstr "接入与端口"
+
+msgid "Addon"
+msgstr "扩展插件"
+
+msgid "All"
+msgstr "全部"
+
+msgid "Archive URL (optional)"
+msgstr "压缩包地址（可选）"
+
+msgid "Basic Forwarding"
+msgstr "基础转发"
+
+msgid "Built-in"
+msgstr "规则自带"
+
+msgid "Check Concord Update"
+msgstr "检查 Concord 更新"
+
+msgid "Combined RSS (concord + helper)"
+msgstr "合计内存 (concord + helper)"
+
+msgid "Concord core is already up to date: "
+msgstr "Concord 内核已是最新版本："
+
+msgid "Concord core update failed: "
+msgstr "Concord 内核更新失败："
+
+msgid "Concord core updated to "
+msgstr "Concord 内核已更新至 "
+
+msgid "Device Access Control"
+msgstr "设备访问控制"
+
+msgid "Domain / Match"
+msgstr "域名 / 匹配项"
+
+msgid "Download the latest concord-net/concord release to tmpfs, validate the current runtime configuration, atomically replace /usr/bin/concord, and restart Chord. Automatically rolls back if startup fails."
+msgstr "将最新 concord-net/concord 发布包下载到 tmpfs，校验当前运行时配置，原子替换 /usr/bin/concord 并重启 Chord；若启动失败自动回滚。"
+
+msgid "Downloading and verifying Concord core update..."
+msgstr "正在下载并校验 Concord 内核更新..."
+
+msgid "Dual-Axis Resolution"
+msgstr "双轴解析"
+
+msgid "Effective Rule Preview"
+msgstr "生效规则预览"
+
+msgid "Failed to check Concord update: "
+msgstr "检查 Concord 更新失败："
+
+msgid "First"
+msgstr "首页"
+
+msgid "Last"
+msgstr "末页"
+
+msgid "Latest: "
+msgstr "最新："
+
+msgid "Live Query Logs"
+msgstr "实时查询日志"
+
+msgid "Manual Rules & Preview"
+msgstr "手动规则与预览"
+
+msgid "Matching rules: "
+msgstr "匹配规则数："
+
+msgid "My Top Overrides"
+msgstr "我的置顶覆写"
+
+msgid "New Concord release available: "
+msgstr "发现新版本 Concord："
+
+msgid "Next"
+msgstr "下一页"
+
+msgid "No matching preview rules."
+msgstr "没有匹配的预览规则。"
+
+msgid "Optional custom release tarball URL (leave empty for latest GitHub release)"
+msgstr "可选自定义 .tar.gz 下载地址（留空则自动拉取 GitHub 最新版）"
+
+msgid "Page"
+msgstr "第"
+
+msgid "Pause Auto-Refresh"
+msgstr "暂停自动刷新"
+
+msgid "Per page"
+msgstr "每页"
+
+msgid "Policy"
+msgstr "策略"
+
+msgid "Prev"
+msgstr "上一页"
+
+msgid "Preview compiled DNS rules from the active profile, user overrides, and addon presets. User overrides are highlighted and color-coded by action; profile and built-in rules are muted."
+msgstr "预览由当前配置、用户置顶覆写与扩展插件共同编译后的最终生效 DNS 规则。用户自增覆写按动作高亮着色，配置与系统自带规则以中性灰展示。"
+
+msgid "Preview failed: "
+msgstr "预览失败："
+
+msgid "Real-IP"
+msgstr "Real-IP"
+
+msgid "Refresh Preview"
+msgstr "刷新预览"
+
+msgid "Resume Auto-Refresh"
+msgstr "继续自动刷新"
+
+msgid "Routing & Bypass"
+msgstr "分流与绕过"
+
+msgid "Rule"
+msgstr "规则"
+
+msgid "Search domain, action, or target"
+msgstr "搜索域名、动作或目标"
+
+msgid "Select this tab or click Refresh Preview to compile and load the effective rules."
+msgstr "切换到此标签页或点击“刷新预览”以编译并加载最终生效规则。"
+
+msgid "Source"
+msgstr "来源"
+
+msgid "Start Update"
+msgstr "开始更新"
+
+msgid "Subscriptions"
+msgstr "订阅更新"
+
+msgid "Target / Upstream"
+msgstr "目标 / 上游"
+
+msgid "Up to date"
+msgstr "已是最新"
+
+msgid "Update Concord Core"
+msgstr "更新 Concord 内核"
+
+msgid "Upload & Import"
+msgstr "上传导入"
+
+msgid "Use \"Update Concord Core\" above to upgrade concord-net/concord safely (stages in tmpfs, validates config with concord -t -c, and rolls back automatically on failure). Zashboard's built-in core updater targets upstream Mihomo and is not applicable here."
+msgstr "请使用上方“更新 Concord 内核”安全升级 concord-net/concord（在 tmpfs 中暂存校验并在失败时自动回滚）。Zashboard 内置的内核更新面向 Mihomo，不适用于 Concord。"
+
+msgid "User Override"
+msgstr "用户自增"
+
+msgid "User Overrides"
+msgstr "仅用户自增"
+
+msgid "Version and Resources"
+msgstr "版本与资源"
+
+msgid "latest version"
+msgstr "最新版本"
+
+msgid "total"
+msgstr "条"

@@ -94,8 +94,10 @@ flowchart TB
 | `chord` | 核心整合包 | UCI 配置 `/etc/config/chord`、服务脚本 `/etc/init.d/chord`、nftables 转发与 bypass 规则、`chord-helper` 二进制（YAML 编译器、DNS Tap 与采集 API）、`/tmp/chord` 运行时目录编排、`concord` 生命周期管理 |
 | `chord-tsnet` | Tailnet 用户态接入 | 基于 `tsnet` 的 Tailscale 接入能力，无需内核 `tun` 设备，可与 Chord 代理/分流策略协同工作 |
 | `chord-ui-zashboard` | 预打包前端资源 | 将 Zashboard 静态资源安装到 `/usr/share/chord/ui`，断网或纯内网环境也可直接使用面板；同时支持在 LuCI 中按需更新到 `/etc/chord/ui` |
-| `luci-app-chord` | 管理界面与后端 | LuCI 菜单/视图/ACL（标准英文源 `msgid`）与 `rpcd` 后端 `luci.chord`：服务控制、Profile 管理、订阅更新、覆写注入、DNS 预览、实时日志、统计、设备列表、UI 与广告规则更新 |
+| `luci-app-chord` | 管理界面与后端 | LuCI 菜单/视图/ACL（标准英文源 `msgid`、原生标签页、日志分页、彩色规则预览、`concord` 原生内核检测与原子更新）与 `rpcd` 后端 `luci.chord` |
 | `luci-i18n-chord-zh-cn` | 简体中文语言包 | 由 `po/zh_Hans/chord.po` 编译生成的 `/usr/lib/lua/luci/i18n/chord.zh-cn.lmo`，与 `luci-app-chord` 配合实现中/英双语自动切换 |
+| `chord-addon-xbox` | 游戏 CDN 加速插件（可选） | 支持 Xbox / MS Store / PlayStation / Nintendo Switch / EA / Battle.net 公共 CDN 加速、全局零进程融合模式（`/etc/chord/overrides.d/`）或按设备隔离模式（`/etc/chord/nft.d/`）、CDN 测速与命中日志（含简体中文语言包 `luci-i18n-chord-xbox-zh-cn`） |
+| `chord-addon-cleanip` | 纯净 IP 体检与聚合统计插件（可选） | 基于静态 musl Rust 二进制 `chord-cleanip`：隔离 `concord` 实例并发检测节点出口 IPv4/IPv6、GeoIP/ASN、IP 类型、S/A/B/C/D 纯净度分级、AI/流媒体解锁、纯净组更新，以及 tmpfs 优先的规则命中/DNS/拨号错误聚合统计与可选外置持久化（含简体中文语言包 `luci-i18n-chord-cleanip-zh-cn`） |
 
 主要持久化路径：
 
@@ -103,6 +105,7 @@ flowchart TB
 - `/etc/chord/profiles/*.yaml`：用户配置，只读使用，绝不在原位修改。
 - `/etc/chord/geodata/`：持久化 `GeoSite.dat`、`geoip.metadb` 与广告规则 `.mrs` 预设。
 - `/etc/chord/ui/` 与 `/usr/share/chord/ui/`：按需下载或预打包的 Zashboard 静态资源。
+- `/etc/chord/overrides.d/*.json` 与 `/etc/chord/nft.d/*.nft`：供可选扩展插件挂载的覆写/静态 hosts 与防火墙 drop-in 目录（sysupgrade 保留）。
 
 主要运行时路径（全部位于 tmpfs）：
 
@@ -324,8 +327,8 @@ concord run -d /tmp/chord/home -c /tmp/chord/run/config.yaml
 
 - `build-packages.yml`
   - 触发：`push` 到 `main` / `master`、版本标签 `v*`、Pull Request 以及手动触发。
-  - `build-helper`：分别交叉编译 `aarch64-unknown-linux-musl` 与 `x86_64-unknown-linux-musl` 静态二进制，校验静态链接与体积 `< 3 MB`。
-  - `build-packages`：自动解析 OpenWrt 22.03、24.10、25.12 的 SDK（覆盖 `x86/64` 与 `arm64`），注入 `chord-helper`，编译 `chord`、`chord-tsnet`、`chord-ui-zashboard`、`luci-app-chord` 与 `luci-i18n-chord-zh-cn`，校验 `.ipk`（22.03/24.10）或 `.apk`（25.12）产物齐全。
+  - `build-helper`：分别交叉编译 `chord-helper` 与 `chord-cleanip` 的 `aarch64-unknown-linux-musl` 与 `x86_64-unknown-linux-musl` 静态二进制，校验静态链接与体积 `< 3 MB`。
+  - `build-packages`：自动解析 OpenWrt 22.03、24.10、25.12 的 SDK（覆盖 `x86/64` 与 `arm64`），注入 `chord-helper` 与 `chord-cleanip`，编译核心与插件全部 9 个包（含 3 个简体中文 `.lmo` 语言包），校验 `.ipk`（22.03/24.10）或 `.apk`（25.12）产物齐全。
   - `release`：推送 `v*` 标签时汇总全部构建产物与 `SHA256SUMS`，自动发布 GitHub Release。
 - `sync-upstream.yml`
   - 定时（每日）或手动检查 `concord-net/concord` 与 `Zephyruso/zashboard` 的最新 Release。

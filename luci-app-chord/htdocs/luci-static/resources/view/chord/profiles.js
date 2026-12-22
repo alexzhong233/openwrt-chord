@@ -4,6 +4,7 @@
 'require ui';
 'require rpc';
 'require uci';
+'require chord.ui as chordUI';
 
 var callListProfiles = rpc.declare({
 	object: 'luci.chord',
@@ -298,6 +299,7 @@ return view.extend({
 		this.subs = data.subs || [];
 		this.newSub = { url: '', profile: '', interval_hours: '24' };
 		this.upload = { file: null, name: '', fileName: '' };
+		this.activeTab = this.activeTab || 'profiles';
 		this._pulling = false;
 	},
 
@@ -350,7 +352,7 @@ return view.extend({
 			nameInput = E('input', {
 				'type': 'text',
 				'class': 'cbi-input-text',
-				'style': 'width: 100%; font-family: monospace;',
+				'style': 'width: 100%; max-width: 240px; box-sizing: border-box; font-family: monospace;',
 				'placeholder': 'example.yaml'
 			});
 			nameNode = nameInput;
@@ -362,7 +364,7 @@ return view.extend({
 			'class': 'cbi-input-textarea',
 			'rows': '20',
 			'spellcheck': 'false',
-			'style': 'width: 100%; min-height: 420px; font-family: monospace; white-space: pre;'
+			'style': 'width: 100%; max-width: 100%; box-sizing: border-box; min-height: 420px; font-family: monospace; white-space: pre;'
 		}, initialContent || '');
 
 		var resultBox = E('div', { 'style': 'margin-top: 8px;' });
@@ -603,9 +605,7 @@ return view.extend({
 				E('td', { 'style': 'word-break: break-all;' }, [
 					E('code', {}, profile.name),
 					' ',
-					active ? E('span', {
-						'style': 'margin-left: 6px; padding: 1px 8px; border-radius: 10px; background: rgba(46,125,50,0.15); color: #2e7d32; font-size: 85%;'
-					}, _('Active')) : ''
+					active ? chordUI.badge(_('Active'), 'allow') : ''
 				]),
 				E('td', { 'style': 'white-space: nowrap;' }, formatSize(profile.size)),
 				E('td', { 'style': 'white-space: nowrap;' }, formatMtime(profile.mtime)),
@@ -628,7 +628,7 @@ return view.extend({
 		var nameInput = E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'style': 'width: 16em; font-family: monospace;',
+			'style': 'width: 100%; max-width: 240px; box-sizing: border-box; font-family: monospace;',
 			'placeholder': 'example.yaml',
 			'value': this.upload.name || ''
 		});
@@ -843,7 +843,7 @@ return view.extend({
 			var urlInput = E('input', {
 				'type': 'text',
 				'class': 'cbi-input-text',
-				'style': 'width: 100%; min-width: 220px; font-family: monospace;',
+				'style': 'width: 100%; max-width: 420px; box-sizing: border-box; font-family: monospace;',
 				'value': sub.url || ''
 			});
 			urlInput.addEventListener('input', function() { sub.url = urlInput.value; });
@@ -852,7 +852,7 @@ return view.extend({
 			var profileInput = E('input', {
 				'type': 'text',
 				'class': 'cbi-input-text',
-				'style': 'width: 100%; min-width: 140px; font-family: monospace;',
+				'style': 'width: 100%; max-width: 240px; box-sizing: border-box; font-family: monospace;',
 				'placeholder': 'example.yaml',
 				'value': sub.profile || ''
 			});
@@ -862,7 +862,7 @@ return view.extend({
 			var intervalInput = E('input', {
 				'type': 'number',
 				'class': 'cbi-input-text',
-				'style': 'width: 6.5em;',
+				'style': 'width: 100%; max-width: 110px; box-sizing: border-box;',
 				'min': '1',
 				'max': '8760',
 				'value': sub.interval_hours || '24'
@@ -908,7 +908,7 @@ return view.extend({
 		var newUrlInput = E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'style': 'width: 18em; font-family: monospace;',
+			'style': 'width: 100%; max-width: 420px; box-sizing: border-box; font-family: monospace;',
 			'placeholder': _('Subscription URL (http:// or https://)'),
 			'value': this.newSub.url || ''
 		});
@@ -917,7 +917,7 @@ return view.extend({
 		var newProfileInput = E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'style': 'width: 12em; font-family: monospace;',
+			'style': 'width: 100%; max-width: 240px; box-sizing: border-box; font-family: monospace;',
 			'placeholder': 'example.yaml',
 			'value': this.newSub.profile || ''
 		});
@@ -926,7 +926,7 @@ return view.extend({
 		var newIntervalInput = E('input', {
 			'type': 'number',
 			'class': 'cbi-input-text',
-			'style': 'width: 6.5em;',
+			'style': 'width: 100%; max-width: 110px; box-sizing: border-box;',
 			'min': '1',
 			'max': '8760',
 			'value': this.newSub.interval_hours || '24'
@@ -985,11 +985,58 @@ return view.extend({
 		]);
 	},
 
+	buildProfilesSection: function() {
+		var self = this;
+
+		return E('div', { 'class': 'cbi-section' }, [
+			E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 8px;' }, [
+				E('h3', { 'style': 'margin: 0;' }, _('Profile List')),
+				E('div', { 'style': 'margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px;' }, [
+					E('button', {
+						'class': 'btn cbi-button cbi-button-add',
+						'click': function() { self.openEditor(null); }
+					}, _('New Profile')),
+					E('button', {
+						'class': 'btn cbi-button',
+						'click': function() {
+							var btn = this;
+							btn.disabled = true;
+							self.refreshProfiles().then(function() { btn.disabled = false; });
+						}
+					}, _('Refresh'))
+				])
+			]),
+			this.profilesErrorBox,
+			E('div', { 'style': 'overflow-x: auto;' }, E('table', {
+				'class': 'table',
+				'style': 'width: 100%; border-collapse: collapse;'
+			}, [
+				E('thead', {}, E('tr', {}, [
+					E('th', { 'style': 'text-align: left;' }, _('Name')),
+					E('th', { 'style': 'text-align: left;' }, _('Size')),
+					E('th', { 'style': 'text-align: left;' }, _('Modified')),
+					E('th', { 'style': 'text-align: left;' }, _('Actions'))
+				])),
+				this.profilesBody
+			]))
+		]);
+	},
+
 	buildContent: function() {
 		var self = this;
 
+		chordUI.ensureStyles();
+
 		this.profilesErrorBox = E('div', {});
 		this.profilesBody = E('tbody', {});
+
+		var tabsEl = chordUI.tabs([
+			{ key: 'profiles', label: _('Profiles'), content: this.buildProfilesSection() },
+			{ key: 'subscriptions', label: _('Subscriptions'), content: this.buildSubsSection() },
+			{ key: 'upload', label: _('Upload & Import'), content: this.buildUploadSection() }
+		], this.activeTab, function(key) {
+			self.activeTab = key;
+		});
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Chord Profiles and Subscriptions')),
@@ -1004,40 +1051,7 @@ return view.extend({
 				' ',
 				E('span', { 'style': 'opacity: 0.75;' }, _('Total ') + this.profiles.length + _(' profiles'))
 			]),
-			E('div', { 'class': 'cbi-section' }, [
-				E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 8px;' }, [
-					E('h3', { 'style': 'margin: 0;' }, _('Profile List')),
-					E('div', { 'style': 'margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px;' }, [
-						E('button', {
-							'class': 'btn cbi-button cbi-button-add',
-							'click': function() { self.openEditor(null); }
-						}, _('New Profile')),
-						E('button', {
-							'class': 'btn cbi-button',
-							'click': function() {
-								var btn = this;
-								btn.disabled = true;
-								self.refreshProfiles().then(function() { btn.disabled = false; });
-							}
-						}, _('Refresh'))
-					])
-				]),
-				this.profilesErrorBox,
-				E('div', { 'style': 'overflow-x: auto;' }, E('table', {
-					'class': 'table',
-					'style': 'width: 100%; border-collapse: collapse;'
-				}, [
-					E('thead', {}, E('tr', {}, [
-						E('th', { 'style': 'text-align: left;' }, _('Name')),
-						E('th', { 'style': 'text-align: left;' }, _('Size')),
-						E('th', { 'style': 'text-align: left;' }, _('Modified')),
-						E('th', { 'style': 'text-align: left;' }, _('Actions'))
-					])),
-					this.profilesBody
-				]))
-			]),
-			this.buildUploadSection(),
-			this.buildSubsSection(),
+			tabsEl,
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px;' }, [
 					E('button', {
@@ -1059,6 +1073,7 @@ return view.extend({
 
 	render: function(data) {
 		this.initState(data);
+		chordUI.ensureStyles();
 		this.root = E('div', { 'class': 'chord-profiles-view' });
 		this.root.appendChild(this.buildContent());
 		this.renderProfiles();

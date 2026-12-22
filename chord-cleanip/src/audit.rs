@@ -1,0 +1,2021 @@
+use crate::config::{AuditConfig, ProbeEndpoint};
+use crate::http::{
+    curl_available, encode_component, http_get_json, join_api, probe_via_proxy,
+};
+use crate::parse::truncate_chars;
+use crate::store::atomic_write;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value as JsonValue};
+use serde_yaml::{Mapping as YamlMapping, Value as YamlValue};
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::net::{IpAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const GROUP_TYPES: &[&str] = &[
+    "selector",
+    "urltest",
+    "fallback",
+    "loadbalance",
+    "relay",
+    "smart",
+];
+
+const RESERVED_NAMES: &[&str] = &[
+    "DIRECT",
+    "REJECT",
+    "REJECT-DROP",
+    "PASS",
+    "COMPATIBLE",
+    "GLOBAL",
+];
+
+const HOSTING_KEYWORDS: &[&str] = &[
+    "hosting",
+    "datacenter",
+    "data center",
+    "server",
+    "cloud",
+    "vps",
+    "dedicated",
+    "colocation",
+    "amazon",
+    "aws",
+    "google cloud",
+    "microsoft",
+    "azure",
+    "digitalocean",
+    "ovh",
+    "hetzner",
+    "linode",
+    "akamai",
+    "vultr",
+    "oracle",
+    "alibaba",
+    "tencent",
+    "cloudflare",
+    "leaseweb",
+    "contabo",
+    "scaleway",
+];
+
+const MOBILE_KEYWORDS: &[&str] = &[
+    "mobile",
+    "cellular",
+    "wireless",
+    "lte",
+    "5g",
+    "4g",
+];
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct IpFlags {
+    pub mobile: bool,
+    pub proxy: bool,
+    pub vpn: bool,
+    pub hosting: bool,
+    pub tor: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GeoInfo {
+    pub country: String,
+    pub country_code: String,
+    pub city: String,
+    pub isp: String,
+    pub org: String,
+    pub asn: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Purity {
+    pub grade: String,
+    pub score: i32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NodeResult {
+    pub name: String,
+    pub provider: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub online: bool,
+    pub latency_ms: Option<u64>,
+    pub exit_ipv4: Option<String>,
+    pub exit_ipv6: Option<String>,
+    pub previous_ip: Option<String>,
+    pub ip_changed: bool,
+    pub ip_stable: bool,
+    pub ip_changes: u64,
+    pub geo: Option<GeoInfo>,
+    pub ip_type: String,
+    pub flags: IpFlags,
+    pub purity: Purity,
+    pub ai: Option<BTreeMap<String, bool>>,
+    pub streaming: Option<BTreeMap<String, bool>>,
+    pub ai_ok: usize,
+    pub ai_total: usize,
+    pub streaming_ok: usize,
+    pub streaming_total: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct NodeDef {
+    name: String,
+    kind: String,
+    provider: String,
+}
+
+struct Discovery {
+    nodes: Vec<NodeDef>,
+    definitions: HashMap<String, YamlValue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct HistoryEntry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_ip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous_ip: Option<String>,
+    #[serde(default)]
+    changes: u64,
+    #[serde(default)]
+    last_seen: u64,
+}
+
+type History = BTreeMap<String, HistoryEntry>;
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    (year, m as u32, d as u32)
+}
+
+pub fn format_unix_utc(ts: u64) -> String {
+    let days = (ts / 86_400) as i64;
+    let secs = ts % 86_400;
+    let (year, month, day) = civil_from_days(days);
+    let hour = secs / 3_600;
+    let minute = (secs % 3_600) / 60;
+    let second = secs % 60;
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+fn log_line(message: impl AsRef<str>) {
+    println!(
+        "[{}] {}",
+        format_unix_utc(unix_now()),
+        message.as_ref()
+    );
+    let _ = std::io::stdout().flush();
+}
+
+pub fn grade_rank(grade: &str) -> i8 {
+    match grade.trim().to_ascii_uppercase().as_str() {
+        "S" => 4,
+        "A" => 3,
+        "B" => 2,
+        "C" => 1,
+        "D" => 0,
+        _ => -1,
+    }
+}
+
+pub fn grade_meets(grade: &str, min_grade: &str) -> bool {
+    let g = grade_rank(grade);
+    let m = grade_rank(min_grade);
+    g >= 0 && m >= 0 && g >= m
+}
+
+pub fn calculate_purity(ip_type: &str, flags: &IpFlags, reachable: bool) -> (String, i32) {
+    if !reachable {
+        return ("D".to_string(), 0);
+    }
+    let base = match ip_type {
+        "residential" => 92,
+        "mobile" => 80,
+        "datacenter" => 25,
+        _ => 15,
+    };
+    let mut score = base;
+    if flags.hosting {
+        score = score.min(30);
+    }
+    if flags.proxy || flags.vpn {
+        score -= 25;
+    }
+    if flags.tor {
+        score -= 40;
+    }
+    let score = score.clamp(0, 100);
+    let grade = if score >= 90 {
+        "S"
+    } else if score >= 75 {
+        "A"
+    } else if score >= 60 {
+        "B"
+    } else if score >= 40 {
+        "C"
+    } else {
+        "D"
+    };
+    (grade.to_string(), score)
+}
+
+fn contains_keyword(text: &str, keywords: &[&str]) -> bool {
+    let normalized: String = text
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' })
+        .collect();
+    let padded = format!(" {} ", normalized.split_whitespace().collect::<Vec<_>>().join(" "));
+    keywords
+        .iter()
+        .any(|kw| padded.contains(&format!(" {} ", kw.trim())))
+}
+
+pub fn classify_ip_type(flags: &IpFlags, isp: &str, org: &str, asn: &str) -> String {
+    let combined = format!("{isp} {org} {asn}");
+    if flags.hosting || contains_keyword(&combined, HOSTING_KEYWORDS) {
+        return "datacenter".to_string();
+    }
+    if flags.mobile || contains_keyword(&combined, MOBILE_KEYWORDS) {
+        return "mobile".to_string();
+    }
+    if !isp.trim().is_empty() || !org.trim().is_empty() || !asn.trim().is_empty() {
+        return "residential".to_string();
+    }
+    "unknown".to_string()
+}
+
+struct ParsedGeo {
+    info: GeoInfo,
+    flags: IpFlags,
+}
+
+fn json_bool(value: &JsonValue, key: &str) -> bool {
+    match value.get(key) {
+        Some(JsonValue::Bool(b)) => *b,
+        Some(JsonValue::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+        Some(JsonValue::String(s)) => matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes"
+        ),
+        _ => false,
+    }
+}
+
+fn json_text(value: &JsonValue, keys: &[&str]) -> String {
+    for key in keys {
+        match value.get(*key) {
+            Some(JsonValue::String(s)) => {
+                let t = s.trim();
+                if !t.is_empty() {
+                    return t.to_string();
+                }
+            }
+            Some(JsonValue::Number(n)) => return n.to_string(),
+            _ => {}
+        }
+    }
+    String::new()
+}
+
+fn parse_as_number(raw: &str) -> String {
+    for token in raw.split_whitespace() {
+        let upper = token.to_ascii_uppercase();
+        if let Some(rest) = upper.strip_prefix("AS") {
+            if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+                return format!("AS{rest}");
+            }
+        }
+    }
+    String::new()
+}
+
+fn parse_geo(value: &JsonValue) -> Option<ParsedGeo> {
+    if let Some(status) = value.get("status").and_then(|v| v.as_str()) {
+        if status.eq_ignore_ascii_case("fail") {
+            return None;
+        }
+    }
+    if let Some(JsonValue::Bool(false)) = value.get("success") {
+        return None;
+    }
+    let connection = value.get("connection").unwrap_or(&JsonValue::Null);
+    let security = value.get("security").unwrap_or(&JsonValue::Null);
+
+    let country = json_text(value, &["country"]);
+    let country_code = json_text(value, &["countryCode", "country_code"]);
+    let city = json_text(value, &["city"]);
+    let as_raw = json_text(value, &["as"]);
+    let isp = {
+        let direct = json_text(value, &["isp"]);
+        if direct.is_empty() {
+            json_text(connection, &["isp"])
+        } else {
+            direct
+        }
+    };
+    let mut org = {
+        let direct = json_text(value, &["org", "asname", "as_name"]);
+        if direct.is_empty() {
+            json_text(connection, &["org"])
+        } else {
+            direct
+        }
+    };
+    if org.is_empty() && !as_raw.is_empty() {
+        org = as_raw
+            .split_once(' ')
+            .map(|(_, rest)| rest.trim().to_string())
+            .unwrap_or_default();
+    }
+    let mut asn = json_text(value, &["asn"]);
+    if asn.is_empty() {
+        asn = parse_as_number(&as_raw);
+    }
+    if asn.is_empty() {
+        asn = json_text(connection, &["asn"]);
+    }
+    if asn.is_empty() && !as_raw.is_empty() {
+        asn = as_raw.clone();
+    }
+
+    let flags = IpFlags {
+        mobile: json_bool(value, "mobile") || json_bool(connection, "mobile"),
+        proxy: json_bool(value, "proxy") || json_bool(security, "proxy"),
+        vpn: json_bool(value, "vpn") || json_bool(security, "vpn"),
+        hosting: json_bool(value, "hosting") || json_bool(security, "hosting"),
+        tor: json_bool(value, "tor") || json_bool(security, "tor"),
+    };
+
+    if country.is_empty() && isp.is_empty() && org.is_empty() && asn.is_empty() {
+        return None;
+    }
+    Some(ParsedGeo {
+        info: GeoInfo {
+            country,
+            country_code,
+            city,
+            isp,
+            org,
+            asn,
+        },
+        flags,
+    })
+}
+
+fn parse_echo_ips(body: &str) -> (Option<String>, Option<String>) {
+    let mut v4 = None;
+    let mut v6 = None;
+    for raw in body.split_whitespace() {
+        let token = raw.trim_matches(|c| {
+            c == '"' || c == '\'' || c == '{' || c == '}' || c == ',' || c == ';'
+        });
+        if let Ok(ip) = token.parse::<IpAddr>() {
+            match ip {
+                IpAddr::V4(addr) if v4.is_none() => v4 = Some(addr.to_string()),
+                IpAddr::V6(addr) if v6.is_none() => v6 = Some(addr.to_string()),
+                _ => {}
+            }
+        }
+    }
+    (v4, v6)
+}
+
+fn format_geo_url(template: &str, ip: &str) -> String {
+    if template.contains("{ip}") {
+        template.replace("{ip}", ip)
+    } else if template.ends_with('/') {
+        format!("{template}{ip}")
+    } else {
+        format!("{template}/{ip}")
+    }
+}
+
+fn read_runtime_yaml(path: &str) -> Option<YamlValue> {
+    let text = fs::read_to_string(path).ok()?;
+    serde_yaml::from_str(&text).ok()
+}
+
+fn is_group_type(kind: &str) -> bool {
+    GROUP_TYPES
+        .iter()
+        .any(|t| t.eq_ignore_ascii_case(kind.trim()))
+}
+
+fn is_reserved_name(name: &str) -> bool {
+    RESERVED_NAMES
+        .iter()
+        .any(|n| n.eq_ignore_ascii_case(name.trim()))
+}
+
+fn resolve_existing_path(raw: &str, runtime_config: &str) -> Option<PathBuf> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let p = PathBuf::from(raw);
+    if p.is_absolute() && p.exists() {
+        return Some(p);
+    }
+    let cfg_path = Path::new(runtime_config);
+    let cfg_dir = cfg_path.parent().unwrap_or_else(|| Path::new("/"));
+    let cfg_parent = cfg_dir.parent().unwrap_or_else(|| Path::new("/"));
+    let home_from_cfg = if cfg_dir.file_name().and_then(|s| s.to_str()) == Some("run") {
+        cfg_parent.join("home")
+    } else {
+        PathBuf::from("/tmp/chord/home")
+    };
+    let candidates = [
+        home_from_cfg.join(raw),
+        PathBuf::from("/tmp/chord/home").join(raw),
+        PathBuf::from("/etc/chord").join(raw),
+        cfg_dir.join(raw),
+        cfg_parent.join(raw),
+        PathBuf::from(raw),
+    ];
+    for cand in candidates {
+        if cand.exists() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn yaml_mapping_from_text(text: &str) -> Option<YamlMapping> {
+    match serde_yaml::from_str::<YamlValue>(text).ok()? {
+        YamlValue::Mapping(m) => Some(m),
+        _ => None,
+    }
+}
+
+fn collect_yaml_proxies(
+    root: &YamlMapping,
+    _runtime_config: &str,
+    default_provider: &str,
+    definitions: &mut HashMap<String, YamlValue>,
+    nodes: &mut Vec<NodeDef>,
+) {
+    if let Some(YamlValue::Sequence(items)) = root.get(YamlValue::String("proxies".into())) {
+        for item in items {
+            if let YamlValue::Mapping(m) = item {
+                let name = m
+                    .get(YamlValue::String("name".into()))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if name.is_empty() {
+                    continue;
+                }
+                let kind = m
+                    .get(YamlValue::String("type".into()))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("unknown")
+                    .trim()
+                    .to_string();
+                definitions
+                    .entry(name.clone())
+                    .or_insert_with(|| YamlValue::Mapping(m.clone()));
+                nodes.push(NodeDef {
+                    name,
+                    kind,
+                    provider: default_provider.to_string(),
+                });
+            }
+        }
+    }
+}
+
+fn collect_from_yaml(
+    runtime: Option<&YamlValue>,
+    runtime_config: &str,
+) -> (HashMap<String, YamlValue>, Vec<NodeDef>) {
+    let mut definitions = HashMap::new();
+    let mut nodes = Vec::new();
+    let root = match runtime {
+        Some(YamlValue::Mapping(m)) => m,
+        _ => return (definitions, nodes),
+    };
+    collect_yaml_proxies(root, runtime_config, "default", &mut definitions, &mut nodes);
+
+    if let Some(YamlValue::Mapping(providers)) =
+        root.get(YamlValue::String("proxy-providers".into()))
+    {
+        for (provider_key, provider_val) in providers {
+            let provider = provider_key.as_str().unwrap_or("").trim().to_string();
+            if provider.is_empty() {
+                continue;
+            }
+            let before = nodes.len();
+            if let YamlValue::Mapping(pm) = provider_val {
+                let inline = YamlMapping::from_iter([(
+                    YamlValue::String("proxies".into()),
+                    pm.get(YamlValue::String("proxies".into()))
+                        .cloned()
+                        .unwrap_or(YamlValue::Null),
+                )]);
+                collect_yaml_proxies(
+                    &inline,
+                    runtime_config,
+                    &provider,
+                    &mut definitions,
+                    &mut nodes,
+                );
+                if nodes.len() == before {
+                    let raw_path = pm
+                        .get(YamlValue::String("path".into()))
+                        .and_then(|v| v.as_str())
+                        .or_else(|| {
+                            pm.get(YamlValue::String("file".into()))
+                                .and_then(|v| v.as_str())
+                        })
+                        .unwrap_or("");
+                    if let Some(path) = resolve_existing_path(raw_path, runtime_config) {
+                        if let Ok(text) = fs::read_to_string(&path) {
+                            if let Some(ym) = yaml_mapping_from_text(&text) {
+                                collect_yaml_proxies(
+                                    &ym,
+                                    runtime_config,
+                                    &provider,
+                                    &mut definitions,
+                                    &mut nodes,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (definitions, nodes)
+}
+
+fn discover_from_controller(cfg: &AuditConfig) -> Result<Vec<NodeDef>, String> {
+    let bearer = if cfg.api_secret.is_empty() {
+        None
+    } else {
+        Some(cfg.api_secret.as_str())
+    };
+    let proxies_url = join_api(&cfg.controller_api, "/proxies");
+    let proxies_val = http_get_json(&proxies_url, 3, bearer)?;
+    let providers_val = http_get_json(
+        &join_api(&cfg.controller_api, "/providers/proxies"),
+        3,
+        bearer,
+    )
+    .ok();
+
+    let mut nodes: Vec<NodeDef> = Vec::new();
+    let mut provider_of: HashMap<String, String> = HashMap::new();
+
+    if let Some(providers) = providers_val
+        .as_ref()
+        .and_then(|v| v.get("providers"))
+        .and_then(|v| v.as_object())
+    {
+        for (key, provider) in providers {
+            let provider_name = provider
+                .get("name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(key)
+                .trim()
+                .to_string();
+            if let Some(list) = provider.get("proxies").and_then(|v| v.as_array()) {
+                for item in list {
+                    let name = item
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if name.is_empty() || is_reserved_name(&name) {
+                        continue;
+                    }
+                    let kind = item
+                        .get("type")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("unknown")
+                        .trim()
+                        .to_string();
+                    if is_group_type(&kind) || item.get("all").is_some() {
+                        continue;
+                    }
+                    provider_of
+                        .entry(name.clone())
+                        .or_insert_with(|| provider_name.clone());
+                    nodes.push(NodeDef {
+                        name,
+                        kind,
+                        provider: provider_name.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    if let Some(proxies) = proxies_val.get("proxies").and_then(|v| v.as_object()) {
+        for (key, item) in proxies {
+            let name = item
+                .get("name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(key)
+                .trim()
+                .to_string();
+            if name.is_empty() || is_reserved_name(&name) {
+                continue;
+            }
+            let kind = item
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown")
+                .trim()
+                .to_string();
+            if is_group_type(&kind) || item.get("all").is_some() {
+                continue;
+            }
+            if nodes.iter().any(|n| n.name == name) {
+                continue;
+            }
+            let provider = provider_of
+                .get(&name)
+                .cloned()
+                .unwrap_or_else(|| "default".to_string());
+            nodes.push(NodeDef {
+                name,
+                kind,
+                provider,
+            });
+        }
+    }
+    Ok(nodes)
+}
+
+fn discover_nodes(cfg: &AuditConfig, runtime: Option<&YamlValue>) -> Discovery {
+    let (definitions, yaml_nodes) = collect_from_yaml(runtime, &cfg.runtime_config);
+    let controller_nodes = match discover_from_controller(cfg) {
+        Ok(nodes) => nodes,
+        Err(e) => {
+            log_line(format!(
+                "controller discovery unavailable ({}), falling back to profile YAML",
+                truncate_chars(&e, 120)
+            ));
+            Vec::new()
+        }
+    };
+    let mut merged: Vec<NodeDef> = Vec::new();
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for node in controller_nodes.into_iter().chain(yaml_nodes.into_iter()) {
+        if is_reserved_name(&node.name) || is_group_type(&node.kind) {
+            continue;
+        }
+        if let Some(idx) = seen.get(&node.name) {
+            let existing = &mut merged[*idx];
+            if existing.provider == "default" && node.provider != "default" {
+                existing.provider = node.provider.clone();
+            }
+            if existing.kind == "unknown" && node.kind != "unknown" {
+                existing.kind = node.kind.clone();
+            }
+            continue;
+        }
+        seen.insert(node.name.clone(), merged.len());
+        merged.push(node);
+    }
+    merged.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Discovery {
+        nodes: merged,
+        definitions,
+    }
+}
+
+fn runtime_home_dir(runtime_config: &str) -> PathBuf {
+    let cfg_path = Path::new(runtime_config);
+    if let Some(run_dir) = cfg_path.parent() {
+        if run_dir.file_name().and_then(|s| s.to_str()) == Some("run") {
+            if let Some(base) = run_dir.parent() {
+                return base.join("home");
+            }
+        }
+    }
+    PathBuf::from("/tmp/chord/home")
+}
+
+fn rewrite_provider_paths(
+    root: &mut YamlMapping,
+    key: &str,
+    runtime_config: &str,
+) -> Option<PathBuf> {
+    let section_key = YamlValue::String(key.into());
+    let mut source_home = None;
+    if let Some(YamlValue::Mapping(providers)) = root.get_mut(&section_key) {
+        for (_, value) in providers.iter_mut() {
+            if let YamlValue::Mapping(provider) = value {
+                for field in ["path", "file"] {
+                    let fkey = YamlValue::String(field.into());
+                    if let Some(YamlValue::String(raw)) = provider.get(&fkey) {
+                        if let Some(resolved) = resolve_existing_path(raw, runtime_config) {
+                            if let Some(parent) = resolved.parent() {
+                                source_home = Some(parent.to_path_buf());
+                            }
+                            provider.insert(
+                                fkey,
+                                YamlValue::String(resolved.to_string_lossy().to_string()),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    source_home
+}
+
+fn build_isolated_yaml(
+    runtime: &YamlValue,
+    nodes: &[NodeDef],
+    base_port: u16,
+    ctrl_port: u16,
+    runtime_config: &str,
+) -> Result<String, String> {
+    let mut root = match runtime {
+        YamlValue::Mapping(m) => m.clone(),
+        _ => return Err("runtime config is not a YAML mapping".into()),
+    };
+    let end_port = (base_port as u32) + (nodes.len() as u32);
+    if end_port > 65535 {
+        return Err("insufficient ephemeral ports for isolated listeners".into());
+    }
+    for key in [
+        "port",
+        "socks-port",
+        "mixed-port",
+        "redir-port",
+        "tproxy-port",
+        "external-controller-tls",
+        "external-controller-unix",
+        "external-controller-pipe",
+        "external-ui",
+        "external-ui-url",
+        "external-ui-name",
+        "tun",
+        "dns",
+        "sniffer",
+        "ebpf",
+        "iptables",
+        "interface-name",
+        "routing-mark",
+        "tunnels",
+        "listeners",
+    ] {
+        root.remove(YamlValue::String(key.into()));
+    }
+    let _ = rewrite_provider_paths(&mut root, "proxy-providers", runtime_config);
+    let _ = rewrite_provider_paths(&mut root, "rule-providers", runtime_config);
+
+    let insert_str = |map: &mut YamlMapping, key: &str, value: &str| {
+        map.insert(
+            YamlValue::String(key.into()),
+            YamlValue::String(value.into()),
+        );
+    };
+    insert_str(
+        &mut root,
+        "external-controller",
+        &format!("127.0.0.1:{ctrl_port}"),
+    );
+    insert_str(&mut root, "secret", "");
+    insert_str(&mut root, "bind-address", "127.0.0.1");
+    insert_str(&mut root, "mode", "rule");
+    insert_str(&mut root, "log-level", "warning");
+    root.insert(
+        YamlValue::String("allow-lan".into()),
+        YamlValue::Bool(false),
+    );
+    root.insert(
+        YamlValue::String("ipv6".into()),
+        YamlValue::Bool(true),
+    );
+    root.insert(
+        YamlValue::String("geo-auto-update".into()),
+        YamlValue::Bool(false),
+    );
+    let mut profile = YamlMapping::new();
+    profile.insert(
+        YamlValue::String("store-selected".into()),
+        YamlValue::Bool(false),
+    );
+    profile.insert(
+        YamlValue::String("store-fake-ip".into()),
+        YamlValue::Bool(false),
+    );
+    root.insert(
+        YamlValue::String("profile".into()),
+        YamlValue::Mapping(profile),
+    );
+
+    let mut listeners = Vec::with_capacity(nodes.len());
+    for (idx, node) in nodes.iter().enumerate() {
+        let mut listener = YamlMapping::new();
+        insert_str(&mut listener, "name", &format!("cleanip-{idx}"));
+        insert_str(&mut listener, "type", "mixed");
+        listener.insert(
+            YamlValue::String("port".into()),
+            YamlValue::Number(serde_yaml::Number::from(base_port as u64 + idx as u64)),
+        );
+        insert_str(&mut listener, "listen", "127.0.0.1");
+        insert_str(&mut listener, "proxy", &node.name);
+        listeners.push(YamlValue::Mapping(listener));
+    }
+    root.insert(
+        YamlValue::String("listeners".into()),
+        YamlValue::Sequence(listeners),
+    );
+    serde_yaml::to_string(&YamlValue::Mapping(root)).map_err(|e| e.to_string())
+}
+
+struct IsolatedGuard {
+    child: Option<Child>,
+    home: PathBuf,
+    config_path: PathBuf,
+    log_path: PathBuf,
+}
+
+impl IsolatedGuard {
+    fn stop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let _ = fs::remove_dir_all(&self.home);
+        let _ = fs::remove_file(&self.config_path);
+    }
+
+    fn log_tail(&self) -> String {
+        fs::read_to_string(&self.log_path)
+            .map(|s| {
+                let tail: Vec<&str> = s.lines().rev().take(6).collect();
+                tail.into_iter().rev().collect::<Vec<_>>().join(" | ")
+            })
+            .unwrap_or_default()
+    }
+}
+
+impl Drop for IsolatedGuard {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn prepare_isolated_home(home: &Path, source_home: &Path) -> Result<(), String> {
+    fs::create_dir_all(home)
+        .map_err(|e| format!("unable to create isolated home {}: {e}", home.display()))?;
+    #[cfg(unix)]
+    {
+        for name in [
+            "geodata",
+            "ruleset",
+            "proxy_provider",
+            "providers",
+            "Country.mmdb",
+            "GeoIP.dat",
+            "GeoSite.dat",
+        ] {
+            let src = source_home.join(name);
+            let dst = home.join(name);
+            if src.exists() && !dst.exists() {
+                let _ = std::os::unix::fs::symlink(&src, &dst);
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = source_home;
+    Ok(())
+}
+
+fn start_isolated(
+    cfg: &AuditConfig,
+    nodes: &[NodeDef],
+    runtime: &YamlValue,
+) -> Result<(IsolatedGuard, HashMap<String, u16>), String> {
+    let bin = Path::new(&cfg.concord_bin);
+    if !bin.is_file() {
+        return Err(format!("concord binary not found at {}", cfg.concord_bin));
+    }
+    let yaml = build_isolated_yaml(
+        runtime,
+        nodes,
+        cfg.base_port,
+        cfg.isolated_ctrl_port,
+        &cfg.runtime_config,
+    )?;
+    let tmp_root = Path::new("/tmp/chord-cleanip");
+    fs::create_dir_all(tmp_root).map_err(|e| format!("unable to create /tmp/chord-cleanip: {e}"))?;
+    let config_path = tmp_root.join("isolated.yaml");
+    atomic_write(&config_path, yaml.as_bytes())?;
+    let home = tmp_root.join("concord-home");
+    let _ = fs::remove_dir_all(&home);
+    prepare_isolated_home(&home, &runtime_home_dir(&cfg.runtime_config))?;
+
+    let log_path = tmp_root.join("isolated.log");
+    let log_file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .map_err(|e| format!("unable to open isolated log: {e}"))?;
+    let log_err = log_file
+        .try_clone()
+        .map_err(|e| format!("unable to clone isolated log handle: {e}"))?;
+    let child = Command::new(&cfg.concord_bin)
+        .arg("run")
+        .arg("-d")
+        .arg(&home)
+        .arg("-c")
+        .arg(&config_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log_file))
+        .stderr(Stdio::from(log_err))
+        .spawn()
+        .map_err(|e| format!("unable to spawn isolated concord: {e}"))?;
+    let mut guard = IsolatedGuard {
+        child: Some(child),
+        home,
+        config_path,
+        log_path,
+    };
+
+    let ctrl_url = format!(
+        "http://127.0.0.1:{}/proxies",
+        cfg.isolated_ctrl_port
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut api_ready = false;
+    while Instant::now() < deadline {
+        if let Some(child) = guard.child.as_mut() {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let tail = guard.log_tail();
+                    return Err(format!(
+                        "isolated concord exited early ({status}): {}",
+                        truncate_chars(&tail, 240)
+                    ));
+                }
+                Ok(None) => {}
+                Err(e) => return Err(format!("unable to poll isolated concord: {e}")),
+            }
+        }
+        if http_get_json(&ctrl_url, 1, None).is_ok() {
+            api_ready = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    if !api_ready {
+        let tail = guard.log_tail();
+        return Err(format!(
+            "isolated concord controller did not become ready: {}",
+            truncate_chars(&tail, 200)
+        ));
+    }
+    let port_deadline = Instant::now() + Duration::from_secs(3);
+    let mut listener_ready = false;
+    while Instant::now() < port_deadline {
+        if TcpStream::connect_timeout(
+            &format!("127.0.0.1:{}", cfg.base_port)
+                .parse()
+                .map_err(|e| format!("invalid local listener address: {e}"))?,
+            Duration::from_millis(300),
+        )
+        .is_ok()
+        {
+            listener_ready = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if !listener_ready {
+        let tail = guard.log_tail();
+        return Err(format!(
+            "isolated listener ports did not open: {}",
+            truncate_chars(&tail, 200)
+        ));
+    }
+    let mut ports = HashMap::new();
+    for (idx, node) in nodes.iter().enumerate() {
+        ports.insert(node.name.clone(), cfg.base_port + idx as u16);
+    }
+    Ok((guard, ports))
+}
+
+fn empty_result(node: &NodeDef, error: Option<String>) -> NodeResult {
+    let (grade, score) = calculate_purity("unknown", &IpFlags::default(), false);
+    NodeResult {
+        name: node.name.clone(),
+        provider: node.provider.clone(),
+        kind: node.kind.clone(),
+        online: false,
+        latency_ms: None,
+        exit_ipv4: None,
+        exit_ipv6: None,
+        previous_ip: None,
+        ip_changed: false,
+        ip_stable: false,
+        ip_changes: 0,
+        geo: None,
+        ip_type: "unknown".to_string(),
+        flags: IpFlags::default(),
+        purity: Purity { grade, score },
+        ai: None,
+        streaming: None,
+        ai_ok: 0,
+        ai_total: 0,
+        streaming_ok: 0,
+        streaming_total: 0,
+        error,
+    }
+}
+
+fn probe_endpoints(
+    cfg: &AuditConfig,
+    port: u16,
+    endpoints: &[ProbeEndpoint],
+) -> (BTreeMap<String, bool>, usize, usize) {
+    let mut map = BTreeMap::new();
+    let mut ok = 0usize;
+    for endpoint in endpoints {
+        let reachable = match probe_via_proxy(port, &endpoint.url, cfg.timeout_sec, true) {
+            Ok(res) => res.status.map(|code| code > 0 && code < 600).unwrap_or(false),
+            Err(_) => false,
+        };
+        if reachable {
+            ok += 1;
+        }
+        map.insert(endpoint.key.clone(), reachable);
+    }
+    (map, ok, endpoints.len())
+}
+
+fn lookup_geo(cfg: &AuditConfig, port: u16, ip: &str) -> Option<ParsedGeo> {
+    for template in &cfg.geo_api {
+        let url = format_geo_url(template, ip);
+        let fetched = match probe_via_proxy(port, &url, cfg.timeout_sec, false) {
+            Ok(res) => res,
+            Err(_) => continue,
+        };
+        let value: JsonValue = match serde_json::from_str(fetched.body.trim()) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        if let Some(geo) = parse_geo(&value) {
+            return Some(geo);
+        }
+    }
+    None
+}
+
+fn probe_isolated_node(cfg: &AuditConfig, node: &NodeDef, port: u16) -> NodeResult {
+    let mut exit_v4: Option<String> = None;
+    let mut exit_v6: Option<String> = None;
+    let mut latency: Option<u64> = None;
+    let mut last_error: Option<String> = None;
+
+    for url in &cfg.echo_v4 {
+        let start = Instant::now();
+        match probe_via_proxy(port, url, cfg.timeout_sec, false) {
+            Ok(res) => {
+                let (v4, v6) = parse_echo_ips(&res.body);
+                if v4.is_some() || v6.is_some() {
+                    latch(&mut latency, start.elapsed().as_millis() as u64);
+                    if exit_v4.is_none() {
+                        exit_v4 = v4;
+                    }
+                    if exit_v6.is_none() {
+                        exit_v6 = v6;
+                    }
+                    if exit_v4.is_some() {
+                        break;
+                    }
+                } else {
+                    last_error = Some("unexpected echo response".into());
+                }
+            }
+            Err(e) => last_error = Some(e),
+        }
+    }
+    for url in &cfg.echo_v6 {
+        let start = Instant::now();
+        match probe_via_proxy(port, url, cfg.timeout_sec, false) {
+            Ok(res) => {
+                let (v4, v6) = parse_echo_ips(&res.body);
+                if v4.is_some() || v6.is_some() {
+                    if latency.is_none() {
+                        latency = Some(start.elapsed().as_millis() as u64);
+                    }
+                    if exit_v4.is_none() {
+                        exit_v4 = v4;
+                    }
+                    if exit_v6.is_none() {
+                        exit_v6 = v6;
+                    }
+                    break;
+                } else if last_error.is_none() {
+                    last_error = Some("unexpected echo response".into());
+                }
+            }
+            Err(e) => {
+                if last_error.is_none() {
+                    last_error = Some(e);
+                }
+            }
+        }
+    }
+
+    let online = exit_v4.is_some() || exit_v6.is_some();
+    if !online {
+        let mut res = empty_result(node, last_error.or_else(|| Some("probe failed".into())));
+        res.latency_ms = latency;
+        return res;
+    }
+
+    let target_ip = exit_v4
+        .clone()
+        .or_else(|| exit_v6.clone())
+        .unwrap_or_default();
+    let parsed_geo = lookup_geo(cfg, port, &target_ip);
+    let (geo, flags) = match parsed_geo {
+        Some(pg) => (Some(pg.info), pg.flags),
+        None => (None, IpFlags::default()),
+    };
+    let ip_type = classify_ip_type(
+        &flags,
+        geo.as_ref().map(|g| g.isp.as_str()).unwrap_or(""),
+        geo.as_ref().map(|g| g.org.as_str()).unwrap_or(""),
+        geo.as_ref().map(|g| g.asn.as_str()).unwrap_or(""),
+    );
+    let (grade, score) = calculate_purity(&ip_type, &flags, true);
+
+    let (ai, ai_ok, ai_total) = if cfg.probe_streaming {
+        let (m, ok, total) = probe_endpoints(cfg, port, &cfg.ai_endpoints);
+        (Some(m), ok, total)
+    } else {
+        (None, 0, 0)
+    };
+    let (streaming, streaming_ok, streaming_total) = if cfg.probe_streaming {
+        let (m, ok, total) = probe_endpoints(cfg, port, &cfg.stream_endpoints);
+        (Some(m), ok, total)
+    } else {
+        (None, 0, 0)
+    };
+
+    NodeResult {
+        name: node.name.clone(),
+        provider: node.provider.clone(),
+        kind: node.kind.clone(),
+        online: true,
+        latency_ms: latency,
+        exit_ipv4: exit_v4,
+        exit_ipv6: exit_v6,
+        previous_ip: None,
+        ip_changed: false,
+        ip_stable: true,
+        ip_changes: 0,
+        geo,
+        ip_type,
+        flags,
+        purity: Purity { grade, score },
+        ai,
+        streaming,
+        ai_ok,
+        ai_total,
+        streaming_ok,
+        streaming_total,
+        error: None,
+    }
+}
+
+fn latch(slot: &mut Option<u64>, value: u64) -> bool {
+    if slot.is_none() {
+        *slot = Some(value);
+        true
+    } else {
+        false
+    }
+}
+
+fn probe_controller_node(cfg: &AuditConfig, node: &NodeDef) -> NodeResult {
+    let bearer = if cfg.api_secret.is_empty() {
+        None
+    } else {
+        Some(cfg.api_secret.as_str())
+    };
+    let test_url = cfg
+        .echo_v4
+        .first()
+        .map(String::as_str)
+        .unwrap_or("https://api.ipify.org");
+    let path = format!(
+        "/proxies/{}/delay?timeout={}&url={}",
+        encode_component(&node.name),
+        cfg.timeout_sec.saturating_mul(1000),
+        encode_component(test_url)
+    );
+    let url = join_api(&cfg.controller_api, &path);
+    match http_get_json(&url, cfg.timeout_sec.saturating_add(2), bearer) {
+        Ok(value) => {
+            if let Some(delay) = value.get("delay").and_then(|v| v.as_u64()) {
+                let (grade, score) =
+                    calculate_purity("unknown", &IpFlags::default(), true);
+                NodeResult {
+                    name: node.name.clone(),
+                    provider: node.provider.clone(),
+                    kind: node.kind.clone(),
+                    online: true,
+                    latency_ms: Some(delay),
+                    exit_ipv4: None,
+                    exit_ipv6: None,
+                    previous_ip: None,
+                    ip_changed: false,
+                    ip_stable: true,
+                    ip_changes: 0,
+                    geo: None,
+                    ip_type: "unknown".to_string(),
+                    flags: IpFlags::default(),
+                    purity: Purity { grade, score },
+                    ai: None,
+                    streaming: None,
+                    ai_ok: 0,
+                    ai_total: 0,
+                    streaming_ok: 0,
+                    streaming_total: 0,
+                    error: None,
+                }
+            } else {
+                let msg = value
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("controller delay probe failed")
+                    .to_string();
+                empty_result(node, Some(msg))
+            }
+        }
+        Err(e) => empty_result(node, Some(truncate_chars(&e, 240))),
+    }
+}
+
+fn probe_workers(
+    cfg: &AuditConfig,
+    nodes: &[NodeDef],
+    ports: Option<&HashMap<String, u16>>,
+) -> Vec<NodeResult> {
+    if nodes.is_empty() {
+        return Vec::new();
+    }
+    let worker_count = cfg.workers.min(nodes.len()).max(1);
+    let next = AtomicUsize::new(0);
+    let results: Mutex<Vec<Option<NodeResult>>> =
+        Mutex::new((0..nodes.len()).map(|_| None).collect());
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            scope.spawn(|| loop {
+                let idx = next.fetch_add(1, Ordering::SeqCst);
+                if idx >= nodes.len() {
+                    break;
+                }
+                let node = &nodes[idx];
+                let result = match ports.and_then(|map| map.get(&node.name).copied()) {
+                    Some(port) => probe_isolated_node(cfg, node, port),
+                    None => probe_controller_node(cfg, node),
+                };
+                if let Ok(mut guard) = results.lock() {
+                    guard[idx] = Some(result);
+                }
+            });
+        }
+    });
+    let mut collected = results.into_inner().unwrap_or_default();
+    collected
+        .drain(..)
+        .enumerate()
+        .map(|(idx, res)| {
+            res.unwrap_or_else(|| empty_result(&nodes[idx], Some("probe worker aborted".into())))
+        })
+        .collect()
+}
+
+fn load_history(path: &str) -> History {
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(_) => return History::new(),
+    };
+    serde_json::from_str::<History>(text.trim_start_matches('\u{FEFF}')).unwrap_or_default()
+}
+
+fn save_history(path: &str, history: &History) -> Result<(), String> {
+    let value = serde_json::to_value(history).map_err(|e| e.to_string())?;
+    crate::store::atomic_write_json(Path::new(path), &value)
+}
+
+fn apply_history(
+    history: &mut History,
+    name: &str,
+    current_ip: Option<&str>,
+    online: bool,
+    now: u64,
+) -> (Option<String>, bool, bool, u64) {
+    let entry = history.entry(name.to_string()).or_default();
+    let previous = entry.last_ip.clone();
+    let mut changed = false;
+    if let Some(ip) = current_ip.map(str::trim).filter(|s| !s.is_empty()) {
+        match entry.last_ip.as_deref() {
+            Some(old) if old != ip => {
+                entry.previous_ip = Some(old.to_string());
+                entry.last_ip = Some(ip.to_string());
+                entry.changes = entry.changes.saturating_add(1);
+                changed = true;
+            }
+            None => {
+                entry.last_ip = Some(ip.to_string());
+            }
+            _ => {}
+        }
+    }
+    entry.last_seen = now;
+    let stable = online && current_ip.is_some() && !changed;
+    (previous, changed, stable, entry.changes)
+}
+
+fn write_pure_provider(
+    cfg: &AuditConfig,
+    results: &[NodeResult],
+    discovery: &Discovery,
+) -> (bool, String) {
+    let min_nodes = cfg.pure_min_nodes.max(1);
+    let qualifying: Vec<&NodeResult> = results
+        .iter()
+        .filter(|n| n.online && grade_meets(&n.purity.grade, &cfg.min_grade))
+        .collect();
+    if qualifying.len() < min_nodes {
+        let msg = format!(
+            "skipped pure group update: {} qualifying nodes, minimum is {}",
+            qualifying.len(),
+            min_nodes
+        );
+        log_line(&msg);
+        return (false, msg);
+    }
+    let mut defs: Vec<YamlValue> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for node in &qualifying {
+        if let Some(def) = discovery.definitions.get(&node.name) {
+            defs.push(def.clone());
+            names.push(node.name.clone());
+        }
+    }
+    if defs.len() < min_nodes {
+        let msg = format!(
+            "skipped pure group update: only {} node definitions resolved, minimum is {}",
+            defs.len(),
+            min_nodes
+        );
+        log_line(&msg);
+        return (false, msg);
+    }
+    let mut root = YamlMapping::new();
+    root.insert(
+        YamlValue::String("proxies".into()),
+        YamlValue::Sequence(defs),
+    );
+    let body = match serde_yaml::to_string(&YamlValue::Mapping(root)) {
+        Ok(s) => s,
+        Err(e) => return (false, format!("failed to serialize pure provider: {e}")),
+    };
+    let mut output = format!(
+        "# Generated by chord-cleanip audit at {}\n# Qualifying nodes (grade >= {}, minimum {}): {}\n",
+        format_unix_utc(unix_now()),
+        cfg.min_grade,
+        min_nodes,
+        names.join(", ")
+    );
+    output.push_str(&body);
+    let path = Path::new(&cfg.pure_provider_file);
+    if let Ok(existing) = fs::read_to_string(path) {
+        if existing == output {
+            let msg = format!(
+                "pure provider unchanged ({} qualifying nodes)",
+                names.len()
+            );
+            log_line(&msg);
+            return (false, msg);
+        }
+    }
+    if let Err(e) = atomic_write(path, output.as_bytes()) {
+        let msg = format!("failed to write pure provider: {e}");
+        log_line(&msg);
+        return (false, msg);
+    }
+    log_line(format!(
+        "updated pure provider {} with {} nodes",
+        cfg.pure_provider_file,
+        names.len()
+    ));
+    if cfg.reload_after_pure && Path::new("/etc/init.d/chord").exists() {
+        match Command::new("/etc/init.d/chord").arg("reload").output() {
+            Ok(out) if out.status.success() => log_line("triggered chord reload"),
+            Ok(_) => log_line("chord reload returned non-zero (ignored)"),
+            Err(e) => log_line(format!("unable to trigger chord reload: {e}")),
+        }
+    }
+    (
+        true,
+        format!("wrote {} pure nodes", names.len()),
+    )
+}
+
+fn markdown_escape(value: &str) -> String {
+    value
+        .replace('|', "\\|")
+        .replace(['\r', '\n'], " ")
+}
+
+fn build_report(
+    cfg: &AuditConfig,
+    timestamp: u64,
+    mode: &str,
+    summary: &JsonValue,
+    nodes: &[NodeResult],
+) -> String {
+    let mut out = String::new();
+    out.push_str("# Chord Clean IP Audit\n\n");
+    out.push_str(&format!("- Generated: {}\n", format_unix_utc(timestamp)));
+    out.push_str(&format!("- Mode: {mode}\n"));
+    out.push_str(&format!(
+        "- Nodes: {} total, {} online, {} pure (grade >= {})\n",
+        summary["total"],
+        summary["online"],
+        summary["pure"],
+        cfg.min_grade
+    ));
+    if let Some(grades) = summary.get("grade_counts") {
+        out.push_str(&format!(
+            "- Grades: S:{} A:{} B:{} C:{} D:{}\n",
+            grades["S"], grades["A"], grades["B"], grades["C"], grades["D"]
+        ));
+    }
+    if let Some(providers) = summary.get("provider_counts").and_then(|v| v.as_object()) {
+        let parts: Vec<String> = providers
+            .iter()
+            .map(|(k, v)| format!("{k}: {v}"))
+            .collect();
+        if !parts.is_empty() {
+            out.push_str(&format!("- Providers: {}\n", parts.join(", ")));
+        }
+    }
+    if let Some(msg) = summary.get("pure_group_message").and_then(|v| v.as_str()) {
+        out.push_str(&format!("- Pure group: {msg}\n"));
+    }
+    out.push_str("\n| Node | Provider | Grade | Score | Type | Latency | IPv4 | IPv6 | Country | ISP | AI | Streaming | IP |\n");
+    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    for node in nodes {
+        let status = if node.online {
+            node.purity.grade.as_str()
+        } else {
+            "offline"
+        };
+        let latency = node
+            .latency_ms
+            .map(|ms| format!("{ms} ms"))
+            .unwrap_or_else(|| "-".into());
+        let country = node
+            .geo
+            .as_ref()
+            .map(|g| {
+                if g.country_code.is_empty() {
+                    g.country.clone()
+                } else {
+                    format!("{} {}", g.country_code, g.country)
+                }
+            })
+            .unwrap_or_default();
+        let isp = node
+            .geo
+            .as_ref()
+            .map(|g| g.isp.clone())
+            .unwrap_or_default();
+        let ai = if node.ai_total > 0 {
+            format!("{}/{}", node.ai_ok, node.ai_total)
+        } else {
+            "-".into()
+        };
+        let streaming = if node.streaming_total > 0 {
+            format!("{}/{}", node.streaming_ok, node.streaming_total)
+        } else {
+            "-".into()
+        };
+        let ip_state = if node.ip_changed {
+            "changed"
+        } else if node.online {
+            "stable"
+        } else {
+            "unknown"
+        };
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            markdown_escape(&node.name),
+            markdown_escape(&node.provider),
+            status,
+            node.purity.score,
+            markdown_escape(&node.ip_type),
+            latency,
+            node.exit_ipv4.as_deref().unwrap_or("-"),
+            node.exit_ipv6.as_deref().unwrap_or("-"),
+            markdown_escape(&country),
+            markdown_escape(&isp),
+            ai,
+            streaming,
+            ip_state
+        ));
+    }
+    out.push('\n');
+    out
+}
+
+fn send_telegram(cfg: &AuditConfig, text: &str) {
+    let tg = &cfg.telegram;
+    if !tg.enabled || tg.bot_token.trim().is_empty() || tg.chat_id.trim().is_empty() {
+        return;
+    }
+    if !curl_available() {
+        log_line("telegram notification skipped: curl not available");
+        return;
+    }
+    let url = format!(
+        "https://api.telegram.org/bot{}/sendMessage",
+        tg.bot_token.trim()
+    );
+    let mut cmd = Command::new("curl");
+    cmd.arg("-sS")
+        .arg("--max-time")
+        .arg("15")
+        .arg("-X")
+        .arg("POST")
+        .arg("--data-urlencode")
+        .arg(format!("chat_id={}", tg.chat_id.trim()))
+        .arg("--data-urlencode")
+        .arg(format!("text={text}"));
+    if !tg.proxy.trim().is_empty() {
+        cmd.arg("-x").arg(tg.proxy.trim());
+    }
+    cmd.arg("--").arg(&url);
+    match cmd.output() {
+        Ok(out) if out.status.success() => log_line("telegram summary sent"),
+        Ok(out) => log_line(format!(
+            "telegram notification failed (curl exit {:?})",
+            out.status.code()
+        )),
+        Err(e) => log_line(format!("telegram notification failed: {e}")),
+    }
+}
+
+pub fn run_audit(config_path: &str) -> Result<(), String> {
+    let root = crate::config::load_json(config_path)?;
+    let cfg = AuditConfig::from_root(&root)?;
+    let results_path = Path::new(&cfg.results_file);
+    if let Some(parent) = results_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("unable to create {}: {e}", parent.display()))?;
+        }
+    }
+    let started = Instant::now();
+    log_line("chord-cleanip audit started");
+
+    let runtime = read_runtime_yaml(&cfg.runtime_config);
+    let discovery = discover_nodes(&cfg, runtime.as_ref());
+    let mut nodes: Vec<NodeDef> = discovery
+        .nodes
+        .iter()
+        .filter(|node| {
+            !cfg.skip_providers
+                .iter()
+                .any(|skip| skip.eq_ignore_ascii_case(node.provider.trim()))
+        })
+        .cloned()
+        .collect();
+    nodes.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    log_line(format!(
+        "discovered {} proxy nodes ({} unique definitions)",
+        nodes.len(),
+        discovery.definitions.len()
+    ));
+
+    if nodes.is_empty() {
+        let timestamp = unix_now();
+        let summary = json!({
+            "total": 0,
+            "online": 0,
+            "offline": 0,
+            "pure": 0,
+            "grade_counts": {"S": 0, "A": 0, "B": 0, "C": 0, "D": 0},
+            "provider_counts": {},
+            "min_grade": cfg.min_grade,
+            "pure_group_updated": false,
+            "pure_group_message": "no proxy nodes discovered",
+            "duration_ms": started.elapsed().as_millis() as u64
+        });
+        let results = json!({
+            "ok": true,
+            "timestamp": timestamp,
+            "timestamp_utc": format_unix_utc(timestamp),
+            "mode": "none",
+            "summary": summary,
+            "provider_counts": {},
+            "nodes": []
+        });
+        crate::store::atomic_write_json(results_path, &results)?;
+        let report = build_report(&cfg, timestamp, "none", &summary, &[]);
+        atomic_write(Path::new(&cfg.report_file), report.as_bytes())?;
+        log_line("no proxy nodes discovered; wrote empty results");
+        return Ok(());
+    }
+
+    let (mode, mut results) = if let Some(runtime_val) = runtime.as_ref() {
+        match start_isolated(&cfg, &nodes, runtime_val) {
+            Ok((mut guard, ports)) => {
+                log_line(format!(
+                    "isolated concord ready on 127.0.0.1:{} with {} worker ports",
+                    cfg.isolated_ctrl_port,
+                    ports.len()
+                ));
+                let results = probe_workers(&cfg, &nodes, Some(&ports));
+                guard.stop();
+                ("isolated", results)
+            }
+            Err(e) => {
+                log_line(format!(
+                    "isolated probe unavailable ({}); falling back to controller delay probes",
+                    truncate_chars(&e, 200)
+                ));
+                ("controller", probe_workers(&cfg, &nodes, None))
+            }
+        }
+    } else {
+        log_line(format!(
+            "runtime config {} not readable; using controller delay probes",
+            cfg.runtime_config
+        ));
+        ("controller", probe_workers(&cfg, &nodes, None))
+    };
+
+    let timestamp = unix_now();
+    let mut history = load_history(&cfg.history_file);
+    for node in &mut results {
+        let ip = node.exit_ipv4.as_deref().or(node.exit_ipv6.as_deref());
+        let (previous_ip, changed, stable, changes) =
+            apply_history(&mut history, &node.name, ip, node.online, timestamp);
+        node.previous_ip = previous_ip;
+        node.ip_changed = changed;
+        node.ip_stable = stable;
+        node.ip_changes = changes;
+    }
+    if let Err(e) = save_history(&cfg.history_file, &history) {
+        log_line(format!("unable to save IP history: {e}"));
+    }
+
+    let mut grade_counts: BTreeMap<String, usize> = BTreeMap::new();
+    for g in ["S", "A", "B", "C", "D"] {
+        grade_counts.insert(g.to_string(), 0);
+    }
+    let mut provider_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut online_count = 0usize;
+    let mut pure_count = 0usize;
+    for node in &results {
+        *provider_counts.entry(node.provider.clone()).or_insert(0) += 1;
+        if node.online {
+            online_count += 1;
+            *grade_counts
+                .entry(node.purity.grade.clone())
+                .or_insert(0) += 1;
+            if grade_meets(&node.purity.grade, &cfg.min_grade) {
+                pure_count += 1;
+            }
+        }
+    }
+
+    let (pure_updated, pure_message) = if cfg.update_pure_group {
+        write_pure_provider(&cfg, &results, &discovery)
+    } else {
+        (false, "disabled".to_string())
+    };
+
+    let duration_ms = started.elapsed().as_millis() as u64;
+    let grade_json = json!({
+        "S": grade_counts.get("S").copied().unwrap_or(0),
+        "A": grade_counts.get("A").copied().unwrap_or(0),
+        "B": grade_counts.get("B").copied().unwrap_or(0),
+        "C": grade_counts.get("C").copied().unwrap_or(0),
+        "D": grade_counts.get("D").copied().unwrap_or(0)
+    });
+    let provider_json = serde_json::to_value(&provider_counts).unwrap_or_else(|_| json!({}));
+    let summary = json!({
+        "total": results.len(),
+        "online": online_count,
+        "offline": results.len().saturating_sub(online_count),
+        "pure": pure_count,
+        "grade_counts": grade_json,
+        "provider_counts": provider_json,
+        "min_grade": cfg.min_grade,
+        "mode": mode,
+        "streaming_enabled": cfg.probe_streaming,
+        "pure_group_updated": pure_updated,
+        "pure_group_file": cfg.pure_provider_file,
+        "pure_group_message": pure_message,
+        "history_file": cfg.history_file,
+        "duration_ms": duration_ms
+    });
+    let nodes_json = serde_json::to_value(&results).unwrap_or_else(|_| json!([]));
+    let results_json = json!({
+        "ok": true,
+        "timestamp": timestamp,
+        "timestamp_utc": format_unix_utc(timestamp),
+        "mode": mode,
+        "summary": summary,
+        "provider_counts": provider_json,
+        "nodes": nodes_json
+    });
+    crate::store::atomic_write_json(results_path, &results_json)?;
+    let report = build_report(&cfg, timestamp, mode, &summary, &results);
+    atomic_write(Path::new(&cfg.report_file), report.as_bytes())?;
+    log_line(format!(
+        "audit complete: {}/{} online, {} pure, mode={}, {} ms",
+        online_count,
+        results.len(),
+        pure_count,
+        mode,
+        duration_ms
+    ));
+
+    let mut tg_text = String::new();
+    tg_text.push_str("Chord Clean IP Audit\n");
+    tg_text.push_str(&format!(
+        "Nodes: {}/{} online, {} pure (grade >= {})\n",
+        online_count,
+        results.len(),
+        pure_count,
+        cfg.min_grade
+    ));
+    tg_text.push_str(&format!(
+        "Grades: S:{} A:{} B:{} C:{} D:{}\n",
+        grade_counts.get("S").copied().unwrap_or(0),
+        grade_counts.get("A").copied().unwrap_or(0),
+        grade_counts.get("B").copied().unwrap_or(0),
+        grade_counts.get("C").copied().unwrap_or(0),
+        grade_counts.get("D").copied().unwrap_or(0)
+    ));
+    tg_text.push_str(&format!("Mode: {mode}\nPure group: {pure_message}\n"));
+    send_telegram(&cfg, &tg_text);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn purity_grades_cover_all_classes() {
+        let clean = IpFlags::default();
+        assert_eq!(
+            calculate_purity("residential", &clean, true),
+            ("S".to_string(), 92)
+        );
+        assert_eq!(
+            calculate_purity("mobile", &clean, true),
+            ("A".to_string(), 80)
+        );
+        let flagged = IpFlags {
+            proxy: true,
+            ..IpFlags::default()
+        };
+        assert_eq!(
+            calculate_purity("residential", &flagged, true),
+            ("B".to_string(), 67)
+        );
+        assert_eq!(
+            calculate_purity("datacenter", &clean, true),
+            ("D".to_string(), 25)
+        );
+        let hosting = IpFlags {
+            hosting: true,
+            ..IpFlags::default()
+        };
+        assert_eq!(
+            calculate_purity("residential", &hosting, true).0,
+            "D"
+        );
+        assert_eq!(
+            calculate_purity("residential", &clean, false),
+            ("D".to_string(), 0)
+        );
+        assert!(grade_meets("A", "B"));
+        assert!(!grade_meets("C", "B"));
+        assert!(grade_meets("S", "S"));
+        assert!(!grade_meets("A", "S"));
+    }
+
+    #[test]
+    fn classifies_ip_types_and_parses_geo() {
+        let clean = IpFlags::default();
+        assert_eq!(
+            classify_ip_type(&clean, "Comcast Cable", "Comcast", "AS7922"),
+            "residential"
+        );
+        let mobile = IpFlags {
+            mobile: true,
+            ..IpFlags::default()
+        };
+        assert_eq!(classify_ip_type(&mobile, "", "", ""), "mobile");
+        assert_eq!(
+            classify_ip_type(&clean, "DigitalOcean, LLC", "DigitalOcean", "AS14061"),
+            "datacenter"
+        );
+
+        let ipapi = json!({
+            "status": "success",
+            "country": "United States",
+            "countryCode": "US",
+            "city": "Los Angeles",
+            "isp": "Comcast Cable",
+            "org": "Comcast",
+            "as": "AS7922 Comcast Cable Communications, LLC",
+            "mobile": false,
+            "proxy": false,
+            "hosting": false,
+            "query": "1.2.3.4"
+        });
+        let parsed = parse_geo(&ipapi).unwrap();
+        assert_eq!(parsed.info.country_code, "US");
+        assert_eq!(parsed.info.asn, "AS7922");
+        assert!(!parsed.flags.hosting);
+        assert_eq!(
+            classify_ip_type(&parsed.flags, &parsed.info.isp, &parsed.info.org, &parsed.info.asn),
+            "residential"
+        );
+
+        let ipwho = json!({
+            "success": true,
+            "country": "Japan",
+            "country_code": "JP",
+            "city": "Tokyo",
+            "connection": {"asn": 2516, "org": "KDDI", "isp": "KDDI"},
+            "security": {"hosting": true, "proxy": false}
+        });
+        let parsed2 = parse_geo(&ipwho).unwrap();
+        assert!(parsed2.flags.hosting);
+        assert_eq!(parsed2.info.country_code, "JP");
+        let failed = json!({"status": "fail", "message": "reserved range"});
+        assert!(parse_geo(&failed).is_none());
+    }
+
+    #[test]
+    fn builds_isolated_config_without_touching_live_ports() {
+        let runtime: YamlValue = serde_yaml::from_str(
+            r#"
+mixed-port: 7890
+redir-port: 7891
+allow-lan: true
+dns:
+  enable: true
+  listen: 0.0.0.0:1054
+proxies:
+  - name: Node A
+    type: ss
+    server: 198.51.100.10
+    port: 443
+  - name: Node B
+    type: vmess
+    server: 198.51.100.11
+    port: 443
+"#,
+        )
+        .unwrap();
+        let nodes = vec![
+            NodeDef {
+                name: "Node A".into(),
+                kind: "ss".into(),
+                provider: "default".into(),
+            },
+            NodeDef {
+                name: "Node B".into(),
+                kind: "vmess".into(),
+                provider: "default".into(),
+            },
+        ];
+        let out = build_isolated_yaml(
+            &runtime,
+            &nodes,
+            18100,
+            19091,
+            "/tmp/chord/run/config.yaml",
+        )
+        .unwrap();
+        let parsed: YamlValue = serde_yaml::from_str(&out).unwrap();
+        let map = parsed.as_mapping().unwrap();
+        assert_eq!(
+            map.get(YamlValue::String("mixed-port".into())),
+            None
+        );
+        assert_eq!(map.get(YamlValue::String("dns".into())), None);
+        assert_eq!(
+            map.get(YamlValue::String("external-controller".into()))
+                .and_then(|v| v.as_str()),
+            Some("127.0.0.1:19091")
+        );
+        let listeners = map
+            .get(YamlValue::String("listeners".into()))
+            .and_then(|v| v.as_sequence())
+            .unwrap();
+        assert_eq!(listeners.len(), 2);
+        assert_eq!(
+            listeners[0]
+                .get("port")
+                .and_then(|v| v.as_u64()),
+            Some(18100)
+        );
+        assert_eq!(
+            listeners[1]
+                .get("proxy")
+                .and_then(|v| v.as_str()),
+            Some("Node B")
+        );
+    }
+
+    #[test]
+    fn history_tracks_changes() {
+        let mut history = History::new();
+        let (_, changed, stable, changes) =
+            apply_history(&mut history, "n1", Some("203.0.113.1"), true, 100);
+        assert!(!changed);
+        assert!(stable);
+        assert_eq!(changes, 0);
+
+        let (prev, changed, stable, changes) =
+            apply_history(&mut history, "n1", Some("203.0.113.1"), true, 200);
+        assert_eq!(prev.as_deref(), Some("203.0.113.1"));
+        assert!(!changed);
+        assert!(stable);
+        assert_eq!(changes, 0);
+
+        let (prev, changed, stable, changes) =
+            apply_history(&mut history, "n1", Some("203.0.113.9"), true, 300);
+        assert_eq!(prev.as_deref(), Some("203.0.113.1"));
+        assert!(changed);
+        assert!(!stable);
+        assert_eq!(changes, 1);
+    }
+
+    #[test]
+    fn formats_utc_and_echo_ips() {
+        assert_eq!(format_unix_utc(0), "1970-01-01T00:00:00Z");
+        let (v4, v6) = parse_echo_ips("203.0.113.5\n");
+        assert_eq!(v4.as_deref(), Some("203.0.113.5"));
+        assert!(v6.is_none());
+        let (v4, v6) = parse_echo_ips("\"2001:db8::5\"");
+        assert!(v4.is_none());
+        assert_eq!(v6.as_deref(), Some("2001:db8::5"));
+        assert_eq!(
+            build_report(
+                &AuditConfig::from_root(&json!({})).unwrap(),
+                0,
+                "isolated",
+                &json!({"total": 1, "online": 1, "pure": 1, "grade_counts": {"S": 1, "A": 0, "B": 0, "C": 0, "D": 0}}),
+                &[]
+            )
+            .contains("Chord Clean IP Audit"),
+            true
+        );
+    }
+}

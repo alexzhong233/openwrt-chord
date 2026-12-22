@@ -1,0 +1,14 @@
+{
+	"admin/services/chord/xbox": {
+		"title": "Game CDN",
+		"order": 70,
+		"action": {
+			"type": "view",
+			"path": "chord/xbox"
+		},
+		"depends": {
+			"acl": ["luci-app-chord-xbox"],
+			"uci": { "chord_xbox": true }
+		}
+	}
+}

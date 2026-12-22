@@ -257,10 +257,27 @@ pub fn filter_logs(
     client: Option<&str>,
     status: Option<&str>,
 ) -> Vec<JsonValue> {
+    filter_logs_since(entries_rev, limit, q, client, status, None)
+}
+
+/// Filter entries (newest first), optionally only entries with `id > since_id`.
+pub fn filter_logs_since(
+    entries_rev: impl Iterator<Item = DnsLogEntry>,
+    limit: usize,
+    q: Option<&str>,
+    client: Option<&str>,
+    status: Option<&str>,
+    since_id: Option<u64>,
+) -> Vec<JsonValue> {
     let q_lower = q.map(|s| s.to_ascii_lowercase());
     let client_lower = client.map(|s| s.to_ascii_lowercase());
     let mut out = Vec::new();
     for e in entries_rev {
+        if let Some(sid) = since_id {
+            if e.id <= sid {
+                continue;
+            }
+        }
         if let Some(q) = &q_lower {
             if !e.domain.to_ascii_lowercase().contains(q) {
                 continue;

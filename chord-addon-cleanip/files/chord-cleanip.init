@@ -1,0 +1,246 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: MIT
+#
+# procd service script for chord-addon-cleanip.
+#
+# Manages the long-running `chord-cleanip monitor` aggregator daemon and keeps
+# the per-package cron entry for scheduled `chord-cleanip audit` runs in sync
+# with /etc/config/chord_cleanip. Runtime JSON is staged in tmpfs at
+# /tmp/chord-cleanip/config.json.
+
+USE_PROCD=1
+START=96
+STOP=10
+
+BIN=/usr/bin/chord-cleanip
+RUN_DIR=/tmp/chord-cleanip
+CONFIG_JSON=$RUN_DIR/config.json
+CRON_FILE=/etc/crontabs/root
+CRON_MARK='# chord-cleanip audit'
+
+. /lib/functions.sh
+. /usr/share/libubox/jshn.sh
+
+audit_enabled=0
+audit_schedule=daily
+audit_weekday=1
+audit_hour=3
+audit_minute=0
+audit_workers=4
+audit_timeout_sec=8
+audit_min_grade=B
+audit_update_pure_group=1
+audit_pure_min_nodes=5
+audit_skip_providers=''
+audit_probe_streaming=1
+audit_tg_enabled=0
+audit_tg_bot_token=''
+audit_tg_chat_id=''
+audit_tg_proxy=''
+
+monitor_enabled=1
+monitor_log_level=info
+monitor_persist=0
+monitor_flush_interval=60
+monitor_persist_dir=/etc/chord/cleanip/agg
+monitor_api_url=http://127.0.0.1:9090
+monitor_helper_url=http://127.0.0.1:1058
+
+clamp_uint() {
+	local value="$1"
+	local def="$2"
+	local min="$3"
+	local max="$4"
+	value="$(printf '%s' "$value" | tr -cd '0-9')"
+	[ -n "$value" ] || value="$def"
+	# Strip leading zeros so the value is safe in cron and JSON.
+	value="$(printf '%s' "$value" | sed 's/^0*//')"
+	[ -n "$value" ] || value=0
+	[ "$value" -lt "$min" ] && value="$min"
+	[ "$value" -gt "$max" ] && value="$max"
+	printf '%s' "$value"
+}
+
+load_settings() {
+	local raw
+
+	config_load chord_cleanip
+
+	config_get_bool audit_enabled audit enabled 0
+	config_get audit_schedule audit schedule 'daily'
+	config_get audit_weekday audit weekday '1'
+	config_get audit_hour audit hour '3'
+	config_get audit_minute audit minute '0'
+	config_get audit_workers audit workers '4'
+	config_get audit_timeout_sec audit timeout_sec '8'
+	config_get audit_min_grade audit min_grade 'B'
+	config_get_bool audit_update_pure_group audit update_pure_group 1
+	config_get audit_pure_min_nodes audit pure_min_nodes '5'
+	config_get audit_skip_providers audit skip_providers ''
+	config_get_bool audit_probe_streaming audit probe_streaming 1
+	config_get_bool audit_tg_enabled audit tg_enabled 0
+	config_get audit_tg_bot_token audit tg_bot_token ''
+	config_get audit_tg_chat_id audit tg_chat_id ''
+	config_get audit_tg_proxy audit tg_proxy ''
+
+	config_get_bool monitor_enabled monitor enabled 1
+	config_get monitor_log_level monitor log_level 'info'
+	config_get_bool monitor_persist monitor persist 0
+	config_get monitor_flush_interval monitor flush_interval '60'
+	config_get monitor_persist_dir monitor persist_dir '/etc/chord/cleanip/agg'
+	config_get monitor_api_url monitor api_url 'http://127.0.0.1:9090'
+	config_get monitor_helper_url monitor helper_url 'http://127.0.0.1:1058'
+
+	case "$audit_schedule" in
+		daily|weekly|hourly) ;;
+		*) audit_schedule=daily ;;
+	esac
+	audit_minute="$(clamp_uint "$audit_minute" 0 0 59)"
+	audit_hour="$(clamp_uint "$audit_hour" 3 0 23)"
+	audit_weekday="$(clamp_uint "$audit_weekday" 1 0 7)"
+	audit_workers="$(clamp_uint "$audit_workers" 4 1 32)"
+	audit_timeout_sec="$(clamp_uint "$audit_timeout_sec" 8 1 120)"
+	audit_pure_min_nodes="$(clamp_uint "$audit_pure_min_nodes" 5 0 1000)"
+	monitor_flush_interval="$(clamp_uint "$monitor_flush_interval" 60 5 86400)"
+
+	raw="$(printf '%s' "$audit_min_grade" | tr '[:lower:]' '[:upper:]' | tr -cd 'SABCD')"
+	case "$raw" in
+		S|A|B|C|D) audit_min_grade="$raw" ;;
+		*) audit_min_grade=B ;;
+	esac
+	case "$monitor_log_level" in
+		debug|info|warning|error) ;;
+		*) monitor_log_level=info ;;
+	esac
+
+	[ -n "$monitor_persist_dir" ] || monitor_persist_dir=/etc/chord/cleanip/agg
+	[ -n "$monitor_api_url" ] || monitor_api_url=http://127.0.0.1:9090
+	[ -n "$monitor_helper_url" ] || monitor_helper_url=http://127.0.0.1:1058
+	[ -n "$audit_schedule" ] || audit_schedule=daily
+	[ -n "$monitor_log_level" ] || monitor_log_level=info
+}
+
+write_runtime_config() {
+	local tmp="$CONFIG_JSON.tmp.$$"
+
+	mkdir -p "$RUN_DIR/agg"
+	json_init
+	json_add_object audit
+	json_add_boolean enabled "$audit_enabled"
+	json_add_string schedule "$audit_schedule"
+	json_add_string weekday "$audit_weekday"
+	json_add_string hour "$audit_hour"
+	json_add_string minute "$audit_minute"
+	json_add_string workers "$audit_workers"
+	json_add_string timeout_sec "$audit_timeout_sec"
+	json_add_string min_grade "$audit_min_grade"
+	json_add_boolean update_pure_group "$audit_update_pure_group"
+	json_add_string pure_min_nodes "$audit_pure_min_nodes"
+	json_add_string skip_providers "$audit_skip_providers"
+	json_add_boolean probe_streaming "$audit_probe_streaming"
+	json_add_boolean tg_enabled "$audit_tg_enabled"
+	json_add_string tg_bot_token "$audit_tg_bot_token"
+	json_add_string tg_chat_id "$audit_tg_chat_id"
+	json_add_string tg_proxy "$audit_tg_proxy"
+	json_close_object
+	json_add_object monitor
+	json_add_boolean enabled "$monitor_enabled"
+	json_add_string log_level "$monitor_log_level"
+	json_add_boolean persist "$monitor_persist"
+	json_add_string flush_interval "$monitor_flush_interval"
+	json_add_string persist_dir "$monitor_persist_dir"
+	json_add_string api_url "$monitor_api_url"
+	json_add_string helper_url "$monitor_helper_url"
+	json_close_object
+	json_dump > "$tmp" 2>/dev/null || true
+	if [ ! -s "$tmp" ]; then
+		printf '%s\n' "$JSON" > "$tmp"
+	fi
+	chmod 600 "$tmp" 2>/dev/null || true
+	mv -f "$tmp" "$CONFIG_JSON"
+	chmod 600 "$CONFIG_JSON" 2>/dev/null || true
+}
+
+build_cron_expr() {
+	case "$audit_schedule" in
+		hourly) printf '%s * * * *' "$audit_minute" ;;
+		weekly) printf '%s %s * * %s' "$audit_minute" "$audit_hour" "$audit_weekday" ;;
+		*) printf '%s %s * * *' "$audit_minute" "$audit_hour" ;;
+	esac
+}
+
+sync_cron() {
+	local expr line tmp changed=0
+
+	[ -d "${CRON_FILE%/*}" ] || mkdir -p "${CRON_FILE%/*}" 2>/dev/null || true
+	tmp="${CRON_FILE}.cleanip.$$"
+	if [ -f "$CRON_FILE" ]; then
+		grep -v "$CRON_MARK" "$CRON_FILE" > "$tmp" 2>/dev/null || : > "$tmp"
+	else
+		: > "$tmp"
+	fi
+	if [ "$audit_enabled" = "1" ]; then
+		expr="$(build_cron_expr)"
+		line="$expr $BIN audit --config $CONFIG_JSON >>$RUN_DIR/audit.log 2>&1 $CRON_MARK"
+		printf '%s\n' "$line" >> "$tmp"
+	fi
+	if [ -f "$CRON_FILE" ]; then
+		if ! cmp -s "$tmp" "$CRON_FILE"; then
+			cat "$tmp" > "$CRON_FILE"
+			chmod 600 "$CRON_FILE" 2>/dev/null || true
+			changed=1
+		fi
+	elif [ -s "$tmp" ]; then
+		cat "$tmp" > "$CRON_FILE"
+		chmod 600 "$CRON_FILE" 2>/dev/null || true
+		changed=1
+	fi
+	rm -f "$tmp"
+	if [ "$changed" = "1" ]; then
+		/etc/init.d/cron restart >/dev/null 2>&1 || true
+	fi
+}
+
+start_service() {
+	load_settings
+	mkdir -p "$RUN_DIR/agg" "$RUN_DIR"
+	write_runtime_config
+	sync_cron
+
+	if [ "$monitor_enabled" != "1" ]; then
+		return 0
+	fi
+	if [ ! -x "$BIN" ]; then
+		logger -t chord-cleanip -p daemon.err "missing executable $BIN" 2>/dev/null || true
+		return 1
+	fi
+
+	procd_open_instance monitor
+	procd_set_param command "$BIN" monitor --config "$CONFIG_JSON"
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+stop_service() {
+	load_settings
+	audit_enabled=0
+	sync_cron
+}
+
+reload_service() {
+	stop
+	start
+}
+
+service_triggers() {
+	procd_add_reload_trigger "chord_cleanip"
+}
+
+extra_command "export_config" "Write runtime JSON config to tmpfs"
+export_config() {
+	load_settings
+	mkdir -p "$RUN_DIR/agg" "$RUN_DIR"
+	write_runtime_config
+}

@@ -3,3 +3,5 @@
 /etc/chord/geodata
 /etc/chord/ruleset
 /etc/chord/ui
+/etc/chord/overrides.d
+/etc/chord/nft.d

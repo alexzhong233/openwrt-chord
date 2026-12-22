@@ -4,6 +4,7 @@
 'require ui';
 'require rpc';
 'require uci';
+'require chord.ui as chordUI';
 
 var callListGroups = rpc.declare({
 	object: 'luci.chord',
@@ -16,7 +17,17 @@ var callListGroupsProfile = rpc.declare({
 	params: ['profile'],
 });
 
+var callPreviewDns = rpc.declare({
+	object: 'luci.chord',
+	method: 'preview_dns',
+});
+
 var ACTIONS = ['direct', 'proxy', 'block', 'allow'];
+var RULE_TYPES = [
+	'DOMAIN', 'DOMAIN-SUFFIX', 'DOMAIN-KEYWORD', 'DOMAIN-WILDCARD',
+	'GEOSITE', 'RULE-SET', 'MATCH', 'IP-CIDR', 'IP-CIDR6', 'GEOIP',
+	'PROCESS-NAME', 'AND', 'OR', 'NOT'
+];
 
 function trim(s) {
 	return String(s == null ? '' : s).trim();
@@ -79,6 +90,291 @@ function normalizeAction(v) {
 	if (s === 'allow' || s === 'whitelist')
 		return 'allow';
 	return 'direct';
+}
+
+function normalizeActionKey(v) {
+	var s = trim(v).toLowerCase();
+	if (!s)
+		return '';
+	if (s.indexOf('allow') >= 0 || s.indexOf('whitelist') >= 0)
+		return 'allow';
+	if (s.indexOf('block') >= 0 || s.indexOf('reject') >= 0 ||
+	    s.indexOf('refus') >= 0 || s.indexOf('nxdomain') >= 0 || s.indexOf('deny') >= 0)
+		return 'block';
+	if (s.indexOf('fake') >= 0 || s.indexOf('proxy') >= 0 || s.indexOf('remote') >= 0)
+		return 'proxy';
+	if (s.indexOf('real-ip') >= 0 || s.indexOf('real_ip') >= 0 || s.indexOf('direct') >= 0 || s.indexOf('local') >= 0)
+		return 'direct';
+	return '';
+}
+
+function actionTextFor(action, rawValue) {
+	var val = trim(rawValue);
+	if (action === 'allow')
+		return _('Allow');
+	if (action === 'direct')
+		return /real[-_]?ip/i.test(val) ? _('Real-IP') : _('Direct');
+	if (action === 'proxy')
+		return /fake[-_]?ip/i.test(val) ? _('Fake-IP') : _('Proxy');
+	if (action === 'block')
+		return _('Block');
+	if (val)
+		return val;
+	return _('Rule');
+}
+
+function normalizeSourceValue(v) {
+	var s = trim(v).toLowerCase();
+	if (s === 'user' || s === 'override' || s === 'overrides' || s === 'top' ||
+	    s === 'user_override' || s === 'user-override' || s === 'custom')
+		return 'user';
+	if (s === 'addon' || s === 'adblock' || s === 'ad' || s === 'ads' ||
+	    s === 'preset' || s === 'presets' || s === 'provider' || s === 'rule-provider')
+		return 'addon';
+	if (s === 'builtin' || s === 'built-in' || s === 'profile' || s === 'default' ||
+	    s === 'auto' || s === 'system')
+		return 'builtin';
+	return '';
+}
+
+function isAdblockHint(text) {
+	var s = trim(text).toLowerCase();
+	if (!s)
+		return false;
+	return /anti[_-]?ad|category[_-]?ads|adblock/.test(s);
+}
+
+function splitDomains(text) {
+	return String(text == null ? '' : text)
+		.split(/[\s,]+/)
+		.map(trim)
+		.filter(function(x) { return x.length > 0; })
+		.map(function(x) { return x.toLowerCase(); });
+}
+
+function cleanPattern(p) {
+	var s = trim(p).toLowerCase();
+	return s.replace(/^(full:|domain:|keyword:|regexp:)/, '');
+}
+
+function findUserOverride(condition, overrides) {
+	var text = trim(condition).toLowerCase();
+	if (!text || !Array.isArray(overrides) || !overrides.length)
+		return null;
+	for (var i = 0; i < overrides.length; i++) {
+		var pattern = cleanPattern(overrides[i].pattern);
+		if (pattern && (text.indexOf(pattern) >= 0 || pattern.indexOf(text) >= 0))
+			return overrides[i];
+	}
+	return null;
+}
+
+function parseFilterLine(line, overrides) {
+	var text = trim(line);
+	if (!text || text.charAt(0) === '#')
+		return null;
+
+	var parts = text.split(/\s*,\s*/).map(trim).filter(function(x) { return x.length > 0; });
+	var condition = text;
+	var value = '';
+
+	if (parts.length >= 2) {
+		var first = parts[0].toUpperCase();
+		if (first === 'MATCH') {
+			condition = 'MATCH';
+			value = parts.slice(1).join(', ');
+		} else if (RULE_TYPES.indexOf(first) >= 0) {
+			condition = parts[0] + ',' + parts[1];
+			if (parts.length > 2)
+				value = parts.slice(2).join(', ');
+		} else {
+			condition = parts[0];
+			value = parts.slice(1).join(', ');
+		}
+	}
+
+	var action = normalizeActionKey(value) || normalizeActionKey(condition);
+	var source;
+	var userRule = findUserOverride(condition, overrides);
+
+	if (isAdblockHint(text)) {
+		source = 'addon';
+	} else if (userRule) {
+		source = 'user';
+		if (!action)
+			action = userRule.action;
+	} else {
+		source = 'builtin';
+	}
+
+	return {
+		source: source,
+		action: action || 'builtin',
+		actionText: action ? actionTextFor(action, value) : _('Filter'),
+		condition: condition,
+		value: value
+	};
+}
+
+function rowFromPolicy(key, val, overrides) {
+	var valText = Array.isArray(val) ? val.join(', ') :
+		((val && typeof val === 'object') ? JSON.stringify(val) : String(val == null ? '' : val));
+	var action = normalizeActionKey(valText);
+	if (!action && /rcode:\/\//i.test(valText))
+		action = 'block';
+	if (!action && /fake[-_]?ip/i.test(valText))
+		action = 'proxy';
+	if (!action && /real[-_]?ip|direct/i.test(valText))
+		action = 'direct';
+
+	var source;
+	var userRule = findUserOverride(key, overrides);
+	if (isAdblockHint(key + ' ' + valText)) {
+		source = 'addon';
+	} else if (userRule) {
+		source = 'user';
+		if (!action)
+			action = userRule.action;
+	} else {
+		source = 'builtin';
+	}
+
+	return {
+		source: source,
+		action: action || 'builtin',
+		actionText: action ? actionTextFor(action, valText) : _('Policy'),
+		condition: key,
+		value: valText
+	};
+}
+
+function normalizeRulePreview(raw, overrides) {
+	var list = [];
+	if (Array.isArray(raw)) {
+		list = raw;
+	} else if (raw && typeof raw === 'object') {
+		if (Array.isArray(raw.rows))
+			list = raw.rows;
+		else if (Array.isArray(raw.rules))
+			list = raw.rules;
+		else if (Array.isArray(raw.items))
+			list = raw.items;
+	}
+
+	var out = [];
+	list.forEach(function(item) {
+		if (item == null)
+			return;
+		if (typeof item === 'string') {
+			var parsed = parseFilterLine(item, overrides);
+			if (parsed)
+				out.push(parsed);
+			return;
+		}
+		if (typeof item !== 'object')
+			return;
+
+		var condition = trim(
+			item.domain != null ? item.domain :
+			(item.condition != null ? item.condition :
+			(item.match != null ? item.match :
+			(item.pattern != null ? item.pattern :
+			(item.key != null ? item.key :
+			(item.rule != null ? item.rule :
+			(item.selector != null ? item.selector :
+			(item.name != null ? item.name : '')))))))
+		);
+
+		var targetRaw = item.target != null ? item.target :
+			(item.target_group != null ? item.target_group :
+			(item.group != null ? item.group :
+			(item.policy != null ? item.policy :
+			(item.value != null ? item.value :
+			(item.upstream != null ? item.upstream :
+			(item.nameserver != null ? item.nameserver :
+			(item.action_value != null ? item.action_value : '')))))));
+		var target = '';
+		if (Array.isArray(targetRaw))
+			target = targetRaw.join(', ');
+		else if (targetRaw && typeof targetRaw === 'object') {
+			try {
+				target = JSON.stringify(targetRaw);
+			} catch (e) {
+				target = String(targetRaw);
+			}
+		} else {
+			target = trim(targetRaw);
+		}
+
+		var rawAction = trim(item.action != null ? item.action :
+			(item.kind != null ? item.kind :
+			(item.type != null ? item.type :
+			(item.mode != null ? item.mode : ''))));
+		var sourceRaw = item.source != null ? item.source :
+			(item.origin != null ? item.origin :
+			(item.layer != null ? item.layer :
+			(item.category != null ? item.category : '')));
+		var source = normalizeSourceValue(sourceRaw);
+		var userRule = findUserOverride(condition, overrides);
+
+		if (!source) {
+			if (isAdblockHint(condition + ' ' + target + ' ' + rawAction))
+				source = 'addon';
+			else if (userRule)
+				source = 'user';
+			else
+				source = 'builtin';
+		}
+
+		var action = normalizeActionKey(rawAction) || normalizeActionKey(target);
+		if (!action && /rcode:\/\//i.test(target))
+			action = 'block';
+		if (!action && /fake[-_]?ip/i.test(target))
+			action = 'proxy';
+		if (!action && /real[-_]?ip|direct/i.test(target))
+			action = 'direct';
+		if (!action && userRule && source === 'user')
+			action = userRule.action;
+
+		var label = '';
+		if (rawAction && !/^(domain|match|rule|filter|policy|fake[-_]?ip|real[-_]?ip)$/i.test(rawAction))
+			label = rawAction;
+		if (!label)
+			label = action ? actionTextFor(action, target) : _('Rule');
+
+		out.push({
+			source: source,
+			action: action || 'builtin',
+			actionText: label,
+			condition: condition || '—',
+			value: target
+		});
+	});
+
+	return out;
+}
+
+function buildPreviewRows(preview, overrides) {
+	var hasRulePreview = preview && preview.rule_preview != null &&
+		(Array.isArray(preview.rule_preview) || typeof preview.rule_preview === 'object');
+	if (hasRulePreview)
+		return normalizeRulePreview(preview.rule_preview, overrides);
+
+	var rows = [];
+	var filter = (preview && Array.isArray(preview.fake_ip_filter)) ? preview.fake_ip_filter : [];
+	filter.forEach(function(line) {
+		var parsed = parseFilterLine(line, overrides);
+		if (parsed)
+			rows.push(parsed);
+	});
+
+	var policy = preview && preview.nameserver_policy;
+	if (policy && typeof policy === 'object' && !Array.isArray(policy)) {
+		Object.keys(policy).forEach(function(key) {
+			rows.push(rowFromPolicy(key, policy[key], overrides));
+		});
+	}
+	return rows;
 }
 
 function sectionName(sec) {
@@ -144,7 +440,7 @@ function confirmModal(title, message, okLabel, okClass, onOk) {
 
 	ui.showModal(title, [
 		E('p', {}, message),
-		E('div', { 'class': 'right', 'style': 'margin-top: 1em;' }, buttons)
+		E('div', { 'class': 'right', 'style': 'margin-top: 1em' }, buttons)
 	]);
 }
 
@@ -193,6 +489,20 @@ return view.extend({
 		this.keySeq = data.keySeq || 0;
 		this.groups = this.groupsData.groups || [];
 		this.matchTarget = this.groupsData.match_target || '';
+		this.activeTab = this.activeTab || 'overrides';
+		this.previewState = {
+			loaded: false,
+			loading: false,
+			error: null,
+			rows: [],
+			search: '',
+			source: 'all',
+			page: 1,
+			pageSize: 25,
+			default_group: '',
+			isp_dns: [],
+			warnings: []
+		};
 	},
 
 	nextKey: function() {
@@ -214,7 +524,10 @@ return view.extend({
 
 	buildGroupSelect: function(current, placeholder, onSelect, disabled) {
 		var self = this;
-		var sel = E('select', { 'class': 'cbi-input-select', 'style': 'width: 100%; min-width: 160px;' });
+		var sel = E('select', {
+			'class': 'cbi-input-select',
+			'style': 'width: 100%; max-width: 260px; box-sizing: border-box;'
+		});
 		if (disabled)
 			sel.disabled = true;
 
@@ -247,7 +560,7 @@ return view.extend({
 		var input = E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'style': 'width: 100%; min-width: 140px;',
+			'style': 'width: 100%; max-width: 260px; box-sizing: border-box;',
 			'value': current || '',
 			'placeholder': _('Enter target policy group name'),
 			'disabled': disabled ? 'disabled' : null
@@ -258,7 +571,6 @@ return view.extend({
 	},
 
 	buildTargetCell: function(row) {
-		var self = this;
 		if (row.action !== 'proxy')
 			return E('span', { 'style': 'opacity: 0.6;' }, '—');
 
@@ -293,7 +605,10 @@ return view.extend({
 	buildRow: function(row) {
 		var self = this;
 
-		var actionSel = E('select', { 'class': 'cbi-input-select' });
+		var actionSel = E('select', {
+			'class': 'cbi-input-select',
+			'style': 'width: 100%; max-width: 160px; box-sizing: border-box;'
+		});
 		ACTIONS.forEach(function(a) {
 			var o = E('option', { 'value': a }, actionLabel(a));
 			if (row.action === a)
@@ -310,7 +625,7 @@ return view.extend({
 		var domainInput = E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'style': 'width: 100%; min-width: 180px; font-family: monospace;',
+			'style': 'width: 100%; max-width: 360px; min-width: 160px; box-sizing: border-box; font-family: monospace;',
 			'value': row.domain || ''
 		});
 		domainInput.addEventListener('input', function() { row.domain = domainInput.value; });
@@ -344,9 +659,7 @@ return view.extend({
 
 		return E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0;' },
 			ACTIONS.map(function(a) {
-				return E('span', {
-					'style': 'padding: 2px 10px; border: 1px solid rgba(128,128,128,0.4); border-radius: 12px; font-size: 90%;'
-				}, actionLabel(a) + _(': ') + counts[a]);
+				return chordUI.badge(actionLabel(a) + _(': ') + counts[a], a);
 			}));
 	},
 
@@ -365,13 +678,13 @@ return view.extend({
 			});
 		}
 
-		return E('table', { 'class': 'table', 'style': 'width: 100%; border-collapse: collapse;' }, [
+		return E('table', { 'class': 'table chord-compact-table' }, [
 			E('thead', {}, E('tr', {}, [
-				E('th', { 'style': 'text-align: left;' }, _('Action')),
-				E('th', { 'style': 'text-align: left;' }, _('Domain / Match condition')),
-				E('th', { 'style': 'text-align: left;' }, _('Target Policy Group')),
-				E('th', { 'style': 'text-align: left;' }, _('Status / Fallback')),
-				E('th', { 'style': 'text-align: left;' }, _('Actions'))
+				E('th', {}, _('Action')),
+				E('th', {}, _('Domain / Match condition')),
+				E('th', {}, _('Target Policy Group')),
+				E('th', {}, _('Status / Fallback')),
+				E('th', {}, _('Actions'))
 			])),
 			tbody
 		]);
@@ -381,7 +694,10 @@ return view.extend({
 		var self = this;
 		var f = this.addForm;
 
-		var actionSel = E('select', { 'class': 'cbi-input-select' });
+		var actionSel = E('select', {
+			'class': 'cbi-input-select',
+			'style': 'width: 100%; max-width: 160px; box-sizing: border-box;'
+		});
 		ACTIONS.forEach(function(a) {
 			var o = E('option', { 'value': a }, actionLabel(a));
 			if (f.action === a)
@@ -398,7 +714,7 @@ return view.extend({
 		var domainInput = E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'style': 'width: 100%; min-width: 220px; font-family: monospace;',
+			'style': 'width: 100%; max-width: 520px; box-sizing: border-box; font-family: monospace;',
 			'value': f.domains || '',
 			'placeholder': _('Separate multiple domains with commas or newlines')
 		});
@@ -475,14 +791,277 @@ return view.extend({
 		]);
 	},
 
-	buildContent: function() {
+	userOverrides: function() {
+		var list = [];
+		(this.rows || []).forEach(function(row) {
+			splitDomains(row.domain).forEach(function(pattern) {
+				if (pattern)
+					list.push({ pattern: pattern, action: normalizeAction(row.action) });
+			});
+		});
+		return list;
+	},
+
+	loadPreview: function() {
 		var self = this;
+		var st = this.previewState;
+		if (!st || st.loading)
+			return Promise.resolve();
+
+		st.loading = true;
+		st.error = null;
+		this.renderPreviewResults();
+
+		return callPreviewDns().then(function(raw) {
+			var res = unwrapResult(raw);
+			if (res && res.ok === false)
+				throw new Error(res.error || _('Preview failed'));
+
+			var preview = (res && res.preview && typeof res.preview === 'object') ? res.preview : (res || {});
+			st.warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
+			st.default_group = trim(preview.default_proxy_group);
+			st.isp_dns = Array.isArray(preview.isp_dns) ? preview.isp_dns : [];
+			st.rows = buildPreviewRows(preview, self.userOverrides());
+			st.loaded = true;
+			st.loading = false;
+			self.renderPreviewResults();
+		}).catch(function(e) {
+			st.error = errText(e);
+			st.loading = false;
+			st.loaded = false;
+			self.renderPreviewResults();
+		});
+	},
+
+	renderPreviewSourceBar: function() {
+		var self = this;
+		var st = this.previewState;
+		var bar = this.previewSourceBar;
+		if (!bar)
+			return;
+		while (bar.firstChild)
+			bar.removeChild(bar.firstChild);
+
+		var sources = [
+			['all', _('All')],
+			['user', _('User Overrides')],
+			['addon', _('Addon')],
+			['builtin', _('Built-in')]
+		];
+		sources.forEach(function(def) {
+			var active = (st.source === def[0]);
+			bar.appendChild(E('button', {
+				'type': 'button',
+				'class': 'btn cbi-button' + (active ? ' cbi-button-action' : ''),
+				'click': function() {
+					st.source = def[0];
+					st.page = 1;
+					self.renderPreviewResults();
+				}
+			}, def[1]));
+		});
+	},
+
+	renderPreviewResults: function() {
+		var self = this;
+		var st = this.previewState;
+		if (!st)
+			return;
+
+		this.renderPreviewSourceBar();
+
+		if (this.previewMetaBox) {
+			while (this.previewMetaBox.firstChild)
+				this.previewMetaBox.removeChild(this.previewMetaBox.firstChild);
+		}
+		if (this.previewTableWrap) {
+			while (this.previewTableWrap.firstChild)
+				this.previewTableWrap.removeChild(this.previewTableWrap.firstChild);
+		}
+		if (this.previewPagerBox) {
+			while (this.previewPagerBox.firstChild)
+				this.previewPagerBox.removeChild(this.previewPagerBox.firstChild);
+		}
+		if (!this.previewTableWrap || !this.previewMetaBox)
+			return;
+
+		if (st.error) {
+			this.previewMetaBox.appendChild(E('div', {
+				'style': 'margin: 8px 0; padding: 8px 12px; border-left: 4px solid #d9534f;'
+			}, [
+				E('span', {}, _('Preview failed: ') + st.error),
+				' ',
+				E('button', {
+					'class': 'btn cbi-button cbi-button-action',
+					'style': 'padding: 2px 8px;',
+					'click': function() { self.loadPreview(); }
+				}, _('Retry'))
+			]));
+			return;
+		}
+
+		if (st.loading) {
+			this.previewMetaBox.appendChild(E('div', { 'style': 'margin: 8px 0; opacity: 0.75;' }, _('Loading...')));
+			return;
+		}
+
+		if (!st.loaded) {
+			this.previewMetaBox.appendChild(E('div', { 'style': 'margin: 8px 0; opacity: 0.75;' },
+				_('Select this tab or click Refresh Preview to compile and load the effective rules.')));
+			return;
+		}
+
+		var metaChildren = [
+			E('span', {}, _('Default proxy group: ') + (st.default_group || _('Not determined'))),
+			E('span', {}, _('Auto-detected ISP DNS: ') +
+				(st.isp_dns.length ? st.isp_dns.join(', ') : _('None')))
+		];
+
+		if (st.warnings.length) {
+			metaChildren.push(E('div', {
+				'style': 'flex-basis: 100%; margin-top: 4px; padding: 6px 10px; border-left: 4px solid #e6a23c;'
+			}, [
+				E('strong', {}, _('Compile warnings')),
+				E('ul', { 'style': 'margin: 4px 0 0 1.2em; padding: 0;' },
+					st.warnings.map(function(w) { return E('li', {}, String(w)); }))
+			]));
+		}
+
+		this.previewMetaBox.appendChild(E('div', {
+			'style': 'display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 8px 0;'
+		}, metaChildren));
+
+		var q = trim(st.search).toLowerCase();
+		var filtered = st.rows.filter(function(row) {
+			if (st.source !== 'all' && row.source !== st.source)
+				return false;
+			if (!q)
+				return true;
+			var haystack = (row.condition + ' ' + row.value + ' ' + row.actionText + ' ' + row.source).toLowerCase();
+			return haystack.indexOf(q) >= 0;
+		});
+
+		this.previewMetaBox.appendChild(E('div', { 'style': 'font-size: 90%; opacity: 0.78; margin-bottom: 6px;' },
+			_('Matching rules: ') + filtered.length + ' / ' + st.rows.length));
+
+		var pageSize = st.pageSize || 25;
+		var pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+		if (st.page > pageCount)
+			st.page = pageCount;
+		if (st.page < 1)
+			st.page = 1;
+
+		var tbody = E('tbody');
+		var start = (st.page - 1) * pageSize;
+		var pageRows = filtered.slice(start, start + pageSize);
+
+		if (!filtered.length) {
+			tbody.appendChild(E('tr', {}, [
+				E('td', { 'colspan': '4', 'style': 'text-align: center; opacity: 0.7; padding: 16px;' },
+					_('No matching preview rules.'))
+			]));
+		} else {
+			pageRows.forEach(function(row) {
+				var sourceLabel = row.source === 'user' ? _('User Override') :
+					(row.source === 'addon' ? _('Addon') : _('Built-in'));
+				var actionVariant = (ACTIONS.indexOf(row.action) >= 0) ? row.action : 'neutral';
+				var rowClass;
+				if (row.source === 'user')
+					rowClass = 'chord-row-' + actionVariant;
+				else if (row.source === 'addon')
+					rowClass = 'chord-row-addon';
+				else
+					rowClass = 'chord-row-builtin';
+
+				var badgeVariant = (row.source === 'builtin') ? 'builtin' : actionVariant;
+
+				tbody.appendChild(E('tr', { 'class': rowClass }, [
+					E('td', { 'style': 'white-space: nowrap;' }, sourceLabel),
+					E('td', { 'style': 'white-space: nowrap;' }, chordUI.badge(row.actionText, badgeVariant)),
+					E('td', { 'style': 'font-family: monospace; word-break: break-all;' }, row.condition),
+					E('td', { 'style': 'font-family: monospace; word-break: break-all;' }, row.value || '—')
+				]));
+			});
+		}
+
+		this.previewTableWrap.appendChild(E('table', { 'class': 'table chord-compact-table' }, [
+			E('thead', {}, E('tr', {}, [
+				E('th', {}, _('Source')),
+				E('th', {}, _('Action')),
+				E('th', {}, _('Domain / Match')),
+				E('th', {}, _('Target / Upstream'))
+			])),
+			tbody
+		]));
+
+		if (this.previewPagerBox) {
+			this.previewPagerBox.appendChild(chordUI.pager(
+				filtered.length, st.page, pageSize,
+				function(p) {
+					st.page = p;
+					self.renderPreviewResults();
+				},
+				function(size) {
+					st.pageSize = size;
+					st.page = 1;
+					self.renderPreviewResults();
+				}
+			));
+		}
+	},
+
+	buildPreviewPane: function() {
+		var self = this;
+		var st = this.previewState;
+
+		var searchInput = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'placeholder': _('Search domain, action, or target'),
+			'value': st.search || ''
+		});
+		searchInput.style.width = '100%';
+		searchInput.style.maxWidth = '320px';
+		searchInput.style.boxSizing = 'border-box';
+		searchInput.addEventListener('input', function() {
+			st.search = searchInput.value;
+			st.page = 1;
+			self.renderPreviewResults();
+		});
+
+		this.previewSourceBar = E('div', { 'class': 'chord-filter-buttons' });
+		this.previewMetaBox = E('div', {});
+		this.previewTableWrap = E('div', { 'style': 'overflow-x: auto; margin-top: 6px;' });
+		this.previewPagerBox = E('div', {});
+
+		var refreshBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function() { self.loadPreview(); }
+		}, _('Refresh Preview'));
+
+		var section = E('div', { 'class': 'cbi-section' }, [
+			E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 10px;' }, [
+				E('h3', { 'style': 'margin: 0;' }, _('Effective Rule Preview')),
+				E('div', { 'style': 'margin-left: auto;' }, refreshBtn)
+			]),
+			E('div', { 'class': 'cbi-map-descr' },
+				_('Preview compiled DNS rules from the active profile, user overrides, and addon presets. User overrides are highlighted and color-coded by action; profile and built-in rules are muted.')),
+			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0;' }, [
+				searchInput,
+				this.previewSourceBar
+			]),
+			this.previewMetaBox,
+			this.previewTableWrap,
+			this.previewPagerBox
+		]);
+
+		this.renderPreviewResults();
+		return section;
+	},
+
+	buildOverridesPane: function() {
 		var gd = this.groupsData;
 		var children = [];
-
-		children.push(E('h2', {}, _('Chord Top Overrides')));
-		children.push(E('div', { 'class': 'cbi-map-descr' },
-			_('PassWall-style top overrides. Rules are injected at the top of the config during compile, ahead of built-in rules: Allow exempts adblock and routes normally; Direct forces real-ip direct; Proxy forces fake-ip proxy ahead of geosite_cn; Block forces real-ip to hit the DNS reject policy.')));
 
 		if (gd.error) {
 			children.push(E('div', {
@@ -498,40 +1077,56 @@ return view.extend({
 			children.push(E('div', {
 				'style': 'margin: 8px 0; padding: 8px 12px; border-left: 4px solid #3b82f6;'
 			}, [
-				E('span', {}, _('Loaded policy groups: ') + this.groups.length + _('; MATCH target group: ') + (this.matchTarget || _('Not detected'))),
-				this.groupsData.rule_providers.length
-					? E('span', {}, _('; ') + _('Rule providers: ') + this.groupsData.rule_providers.join(', '))
-					: ''
+				E('span', {}, _('Loaded policy groups: ') + this.groups.length + _('; MATCH target group: ') + (this.matchTarget || _('Not detected')))
 			]));
 		}
 
 		children.push(this.buildSummary());
-
 		children.push(E('div', { 'class': 'cbi-section' }, [
 			E('h3', {}, _('Override Rules')),
 			this.buildTable()
 		]));
-
 		children.push(this.buildAddForm());
 
-		children.push(E('div', { 'class': 'cbi-section' }, [
-			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px;' }, [
-				E('button', {
-					'class': 'btn cbi-button cbi-button-apply',
-					'click': function(ev) { self.handleSaveApply(ev, '0'); }
-				}, _('Save & Apply')),
-				E('button', {
-					'class': 'btn cbi-button cbi-button-save',
-					'click': function(ev) { self.handleSave(ev); }
-				}, _('Save')),
-				E('button', {
-					'class': 'btn cbi-button cbi-button-reset',
-					'click': function(ev) { self.handleReset(ev); }
-				}, _('Revert Changes'))
-			])
-		]));
+		return E('div', {}, children);
+	},
 
-		return E('div', { 'class': 'cbi-map' }, children);
+	buildContent: function() {
+		var self = this;
+
+		chordUI.ensureStyles();
+
+		var tabsEl = chordUI.tabs([
+			{ key: 'overrides', label: _('My Top Overrides'), content: this.buildOverridesPane() },
+			{ key: 'preview', label: _('Effective Rule Preview'), content: this.buildPreviewPane() }
+		], this.activeTab, function(key) {
+			self.activeTab = key;
+			if (key === 'preview' && !self.previewState.loaded && !self.previewState.loading)
+				self.loadPreview();
+		});
+
+		return E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, _('Chord Top Overrides')),
+			E('div', { 'class': 'cbi-map-descr' },
+				_('PassWall-style top overrides. Rules are injected at the top of the config during compile, ahead of built-in rules: Allow exempts adblock and routes normally; Direct forces real-ip direct; Proxy forces fake-ip proxy ahead of geosite_cn; Block forces real-ip to hit the DNS reject policy.')),
+			tabsEl,
+			E('div', { 'class': 'cbi-section' }, [
+				E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px;' }, [
+					E('button', {
+						'class': 'btn cbi-button cbi-button-apply',
+						'click': function(ev) { self.handleSaveApply(ev, '0'); }
+					}, _('Save & Apply')),
+					E('button', {
+						'class': 'btn cbi-button cbi-button-save',
+						'click': function(ev) { self.handleSave(ev); }
+					}, _('Save')),
+					E('button', {
+						'class': 'btn cbi-button cbi-button-reset',
+						'click': function(ev) { self.handleReset(ev); }
+					}, _('Revert Changes'))
+				])
+			])
+		]);
 	},
 
 	render: function(data) {
@@ -547,6 +1142,8 @@ return view.extend({
 		while (this.root.firstChild)
 			this.root.removeChild(this.root.firstChild);
 		this.root.appendChild(this.buildContent());
+		if (this.activeTab === 'preview' && !this.previewState.loaded && !this.previewState.loading)
+			this.loadPreview();
 	},
 
 	validateRows: function() {
@@ -626,6 +1223,11 @@ return view.extend({
 			self.groupsData = res[1];
 			self.groups = self.groupsData.groups || [];
 			self.matchTarget = self.groupsData.match_target || '';
+			if (self.previewState) {
+				self.previewState.loaded = false;
+				self.previewState.rows = [];
+				self.previewState.error = null;
+			}
 			self.rerender();
 		});
 	},

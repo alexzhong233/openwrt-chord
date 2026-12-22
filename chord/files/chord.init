@@ -423,7 +423,8 @@ prepare_runtime_mounts() {
 
 	mkdir -p "$home_dir" "$home_dir/ui" "$home_dir/geodata" "$home_dir/ruleset" \
 		"$run_dir" "$CONFIG_DIR/profiles" "$CONFIG_DIR/geodata" \
-		"$CONFIG_DIR/ruleset" "$CONFIG_DIR/ui" 2>/dev/null || true
+		"$CONFIG_DIR/ruleset" "$CONFIG_DIR/ui" "$CONFIG_DIR/overrides.d" \
+		"$CONFIG_DIR/nft.d" 2>/dev/null || true
 
 	# Prefer on-demand updated UI in /etc/chord/ui, otherwise use the
 	# prepackaged chord-ui-zashboard files in /usr/share/chord/ui.
@@ -479,18 +480,21 @@ compile_config() {
 	local out rc
 
 	# Stage with: chord-helper compile --profile <path> --config-json
-	# /tmp/chord/run/uci-export.json --output <staging> [--resolv ...].
+	# /tmp/chord/run/uci-export.json --output <staging>
+	# --overrides-dir /etc/chord/overrides.d [--resolv ...].
 	rm -f "$new_file"
 
 	if [ -f "$RESOLV_AUTO" ]; then
 		out=$("$HELPER" compile --profile "$profile_path" \
 			--config-json "$run_dir/uci-export.json" \
-			--output "$new_file" --resolv "$RESOLV_AUTO" 2>&1)
+			--output "$new_file" --resolv "$RESOLV_AUTO" \
+			--overrides-dir "$CONFIG_DIR/overrides.d" 2>&1)
 		rc=$?
 	else
 		out=$("$HELPER" compile --profile "$profile_path" \
 			--config-json "$run_dir/uci-export.json" \
-			--output "$new_file" 2>&1)
+			--output "$new_file" \
+			--overrides-dir "$CONFIG_DIR/overrides.d" 2>&1)
 		rc=$?
 	fi
 
@@ -588,7 +592,8 @@ start_service() {
 		return 1
 	}
 
-	mkdir -p "$home_dir" "$run_dir" "$CONFIG_DIR/profiles" "$CONFIG_DIR/geodata" "$CONFIG_DIR/ui" 2>/dev/null || true
+	mkdir -p "$home_dir" "$run_dir" "$CONFIG_DIR/profiles" "$CONFIG_DIR/geodata" "$CONFIG_DIR/ui" \
+		"$CONFIG_DIR/overrides.d" "$CONFIG_DIR/nft.d" 2>/dev/null || true
 
 	# Runtime config snapshot: /tmp/chord/run/uci-export.json (when run_dir is
 	# left at its default).

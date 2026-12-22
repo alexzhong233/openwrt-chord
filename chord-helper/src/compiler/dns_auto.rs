@@ -1,9 +1,11 @@
 use super::graph::{map_get, GraphInfo};
 use super::isp_dns::resolve_direct_dns;
-use crate::config::{ChordConfig, OverrideAction, OverrideRule};
-use serde_json::{Map as JsonMap, Value as JsonValue};
+use crate::config::{
+    AddonHost, ChordConfig, OverrideAction, OverrideRule, RuleSource, SourcedOverride,
+};
+use serde_json::{json, Map as JsonMap, Value as JsonValue};
 use serde_yaml::{Mapping, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 pub const DEFAULT_PROXY_DOH: [&str; 2] = [
@@ -19,6 +21,119 @@ pub enum DomainMatcher {
 }
 
 #[derive(Debug, Clone)]
+pub struct RulePreviewEntry {
+    pub stage: String,
+    pub source: RuleSource,
+    pub action: String,
+    pub pattern: String,
+    pub target: String,
+}
+
+impl RulePreviewEntry {
+    pub fn to_json(&self, order: usize) -> JsonValue {
+        json!({
+            "order": order,
+            "stage": self.stage,
+            "source": self.source.as_str(),
+            "action": self.action,
+            "pattern": self.pattern,
+            "target": self.target,
+        })
+    }
+}
+
+pub fn fake_filter_preview_entry(rule: &str, source: RuleSource) -> RulePreviewEntry {
+    let verdict = rule.rsplit(',').next().unwrap_or("").trim();
+    let pattern = rule.rsplit_once(',').map(|(l, _)| l).unwrap_or(rule).trim();
+    RulePreviewEntry {
+        stage: "fake_ip_filter".into(),
+        source,
+        action: verdict.to_string(),
+        pattern: pattern.to_string(),
+        target: verdict.to_string(),
+    }
+}
+
+pub fn policy_preview_entry(key: &str, value: &Value, source: RuleSource) -> RulePreviewEntry {
+    let (action, target) = match value {
+        Value::String(s) if s.starts_with("rcode://") => ("block", s.clone()),
+        Value::String(s) => ("nameserver", s.clone()),
+        Value::Sequence(seq) => (
+            "nameserver",
+            seq.iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
+        other => ("nameserver", yaml_value_preview_string(other)),
+    };
+    RulePreviewEntry {
+        stage: "nameserver_policy".into(),
+        source,
+        action: action.to_string(),
+        pattern: key.to_string(),
+        target,
+    }
+}
+
+pub fn policy_json_preview_entry(
+    key: &str,
+    value: &JsonValue,
+    source: RuleSource,
+) -> RulePreviewEntry {
+    let (action, target) = match value {
+        JsonValue::String(s) if s.starts_with("rcode://") => ("block", s.clone()),
+        JsonValue::String(s) => ("nameserver", s.clone()),
+        JsonValue::Array(arr) => (
+            "nameserver",
+            arr.iter()
+                .filter_map(JsonValue::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
+        other => ("nameserver", other.to_string()),
+    };
+    RulePreviewEntry {
+        stage: "nameserver_policy".into(),
+        source,
+        action: action.to_string(),
+        pattern: key.to_string(),
+        target,
+    }
+}
+
+pub fn host_preview_entry(domain: &str, value: &Value, source: RuleSource) -> RulePreviewEntry {
+    let target = match value {
+        Value::String(s) => s.clone(),
+        Value::Sequence(seq) => seq
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", "),
+        other => yaml_value_preview_string(other),
+    };
+    RulePreviewEntry {
+        stage: "hosts".into(),
+        source,
+        action: "DIRECT".into(),
+        pattern: domain.to_string(),
+        target,
+    }
+}
+
+fn yaml_value_preview_string(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Sequence(seq) => seq
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", "),
+        other => yaml_value_to_json(other).to_string(),
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct DnsPreview {
     pub dns_yaml: String,
     pub fake_ip_filter: Vec<String>,
@@ -26,6 +141,7 @@ pub struct DnsPreview {
     pub default_proxy_group: String,
     pub isp_dns: Vec<String>,
     pub warnings: Vec<String>,
+    pub rule_preview: Vec<RulePreviewEntry>,
 }
 
 impl DnsPreview {
@@ -67,6 +183,16 @@ impl DnsPreview {
                 self.warnings
                     .iter()
                     .map(|s| JsonValue::String(s.clone()))
+                    .collect(),
+            ),
+        );
+        obj.insert(
+            "rule_preview".into(),
+            JsonValue::Array(
+                self.rule_preview
+                    .iter()
+                    .enumerate()
+                    .map(|(i, entry)| entry.to_json(i + 1))
                     .collect(),
             ),
         );
@@ -217,17 +343,17 @@ pub fn resolve_override_group(
 }
 
 #[derive(Debug, Default)]
-pub struct OverrideRuleset {
-    pub allow: Vec<OverrideRule>,
-    pub direct: Vec<OverrideRule>,
-    pub proxy: Vec<OverrideRule>,
-    pub block: Vec<OverrideRule>,
+pub struct SourcedOverrideRuleset {
+    pub allow: Vec<SourcedOverride>,
+    pub direct: Vec<SourcedOverride>,
+    pub proxy: Vec<SourcedOverride>,
+    pub block: Vec<SourcedOverride>,
 }
 
-pub fn group_overrides(overrides: &[OverrideRule]) -> OverrideRuleset {
-    let mut out = OverrideRuleset::default();
+pub fn group_sourced_overrides(overrides: &[SourcedOverride]) -> SourcedOverrideRuleset {
+    let mut out = SourcedOverrideRuleset::default();
     for o in overrides {
-        match o.action {
+        match o.rule.action {
             OverrideAction::Allow => out.allow.push(o.clone()),
             OverrideAction::Direct => out.direct.push(o.clone()),
             OverrideAction::Proxy => out.proxy.push(o.clone()),
@@ -514,80 +640,190 @@ fn mapping_remove(map: &mut Mapping, key: &str) {
     }
 }
 
-fn push_unique(out: &mut Vec<String>, seen: &mut HashSet<String>, s: String) {
-    if seen.insert(s.clone()) {
-        out.push(s);
+fn policy_set(
+    policy: &mut Mapping,
+    sources: &mut HashMap<String, RuleSource>,
+    key: &str,
+    value: Value,
+    source: RuleSource,
+) {
+    mapping_set(policy, key, value);
+    sources.insert(key.to_string(), source);
+}
+
+fn build_rule_preview(
+    fake_tagged: &[(String, RuleSource)],
+    policy: &Mapping,
+    policy_sources: &HashMap<String, RuleSource>,
+) -> Vec<RulePreviewEntry> {
+    let mut out = Vec::new();
+    for (rule, source) in fake_tagged {
+        out.push(fake_filter_preview_entry(rule, *source));
+    }
+    for (k, v) in policy {
+        if let Some(key) = k.as_str() {
+            let source = policy_sources
+                .get(key)
+                .copied()
+                .unwrap_or(RuleSource::SystemDefault);
+            out.push(policy_preview_entry(key, v, source));
+        }
+    }
+    out
+}
+
+fn push_tagged(
+    out: &mut Vec<(String, RuleSource)>,
+    seen: &mut HashSet<String>,
+    rule: String,
+    source: RuleSource,
+) {
+    if seen.insert(rule.clone()) {
+        out.push((rule, source));
     }
 }
 
-pub fn build_fake_ip_filter(
+pub fn insert_addon_host_filter_rules(
+    tagged: &mut Vec<(String, RuleSource)>,
+    hosts: &[AddonHost],
+) {
+    if hosts.is_empty() {
+        return;
+    }
+    let mut seen: HashSet<String> = tagged.iter().map(|(rule, _)| rule.clone()).collect();
+    let mut additions: Vec<(String, RuleSource)> = Vec::new();
+    for host in hosts {
+        let rule = format!("DOMAIN,{},real-ip", host.domain);
+        if seen.insert(rule.clone()) {
+            additions.push((rule, RuleSource::Addon));
+        }
+    }
+    if additions.is_empty() {
+        return;
+    }
+    let pos = tagged
+        .iter()
+        .rposition(|(rule, _)| rule == "MATCH,fake-ip")
+        .unwrap_or(tagged.len());
+    tagged.splice(pos..pos, additions);
+}
+
+fn build_fake_ip_filter_tagged(
     profile: &Value,
     cfg: &ChordConfig,
     graph: &GraphInfo,
-    overrides: &[OverrideRule],
+    overrides: &[SourcedOverride],
     direct_matchers: &[DomainMatcher],
-) -> Vec<String> {
-    let grouped = group_overrides(overrides);
-    let mut out: Vec<String> = Vec::new();
+) -> Vec<(String, RuleSource)> {
+    let grouped = group_sourced_overrides(overrides);
+    let mut out: Vec<(String, RuleSource)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
     // 1. User Allow overrides -> follow normal routing (exempt from adblock;
     //    direct/local targets become real-ip, others are omitted from block rules).
     for o in &grouped.allow {
-        if let Some(m) = parse_domain_spec(&o.domain) {
+        if let Some(m) = parse_domain_spec(&o.rule.domain) {
             if is_local_or_direct_matcher(&m, &cfg.dns.local_domain, direct_matchers) {
-                push_unique(&mut out, &mut seen, rule_for_matcher(&m, "real-ip"));
+                push_tagged(
+                    &mut out,
+                    &mut seen,
+                    rule_for_matcher(&m, "real-ip"),
+                    o.source,
+                );
             }
         }
     }
 
     // 2. User Direct overrides -> real-ip
     for o in &grouped.direct {
-        if let Some(m) = parse_domain_spec(&o.domain) {
-            push_unique(&mut out, &mut seen, rule_for_matcher(&m, "real-ip"));
+        if let Some(m) = parse_domain_spec(&o.rule.domain) {
+            push_tagged(
+                &mut out,
+                &mut seen,
+                rule_for_matcher(&m, "real-ip"),
+                o.source,
+            );
         }
     }
 
     // 3. User Proxy overrides -> fake-ip (placed before geosite_cn)
     for o in &grouped.proxy {
-        if let Some(m) = parse_domain_spec(&o.domain) {
-            push_unique(&mut out, &mut seen, rule_for_matcher(&m, "fake-ip"));
+        if let Some(m) = parse_domain_spec(&o.rule.domain) {
+            push_tagged(
+                &mut out,
+                &mut seen,
+                rule_for_matcher(&m, "fake-ip"),
+                o.source,
+            );
         }
     }
 
     // 4. User Block overrides & enabled Adblock rule-sets -> real-ip
     for o in &grouped.block {
-        if let Some(m) = parse_domain_spec(&o.domain) {
-            push_unique(&mut out, &mut seen, rule_for_matcher(&m, "real-ip"));
+        if let Some(m) = parse_domain_spec(&o.rule.domain) {
+            push_tagged(
+                &mut out,
+                &mut seen,
+                rule_for_matcher(&m, "real-ip"),
+                o.source,
+            );
         }
     }
     for adblock in cfg.adblock_rule_sets() {
-        push_unique(
+        push_tagged(
             &mut out,
             &mut seen,
             format!("RULE-SET,{},real-ip", adblock),
+            RuleSource::Adblock,
         );
     }
 
     // 5. Private / local / NTP / STUN / Direct rules: & geosite_cn / Game_Download_CDN
     let local_domain = clean_domain(&cfg.dns.local_domain);
-    push_unique(&mut out, &mut seen, "DOMAIN-SUFFIX,local,real-ip".into());
-    push_unique(&mut out, &mut seen, "DOMAIN-SUFFIX,localhost,real-ip".into());
-    push_unique(&mut out, &mut seen, "DOMAIN-SUFFIX,lan,real-ip".into());
+    push_tagged(
+        &mut out,
+        &mut seen,
+        "DOMAIN-SUFFIX,local,real-ip".into(),
+        RuleSource::SystemDefault,
+    );
+    push_tagged(
+        &mut out,
+        &mut seen,
+        "DOMAIN-SUFFIX,localhost,real-ip".into(),
+        RuleSource::SystemDefault,
+    );
+    push_tagged(
+        &mut out,
+        &mut seen,
+        "DOMAIN-SUFFIX,lan,real-ip".into(),
+        RuleSource::SystemDefault,
+    );
     if !local_domain.is_empty() {
-        push_unique(
+        push_tagged(
             &mut out,
             &mut seen,
             format!("DOMAIN-SUFFIX,{local_domain},real-ip"),
+            RuleSource::SystemDefault,
         );
     }
-    push_unique(
+    push_tagged(
         &mut out,
         &mut seen,
         "DOMAIN-SUFFIX,home.arpa,real-ip".into(),
+        RuleSource::SystemDefault,
     );
-    push_unique(&mut out, &mut seen, "DOMAIN-SUFFIX,arpa,real-ip".into());
-    push_unique(&mut out, &mut seen, "DOMAIN-SUFFIX,internal,real-ip".into());
+    push_tagged(
+        &mut out,
+        &mut seen,
+        "DOMAIN-SUFFIX,arpa,real-ip".into(),
+        RuleSource::SystemDefault,
+    );
+    push_tagged(
+        &mut out,
+        &mut seen,
+        "DOMAIN-SUFFIX,internal,real-ip".into(),
+        RuleSource::SystemDefault,
+    );
 
     // Note: concord's dns.fake-ip-filter only accepts domain-based rules (not IP-CIDR/IP-CIDR6).
     // Private IP literals do not go through DNS fake-ip allocation and are handled by firewall/rules.
@@ -600,34 +836,66 @@ pub fn build_fake_ip_filter(
         "time.nist.gov",
         "time.cloudflare.com",
     ] {
-        push_unique(
+        push_tagged(
             &mut out,
             &mut seen,
             format!("DOMAIN-SUFFIX,{ntp},real-ip"),
+            RuleSource::SystemDefault,
         );
     }
-    push_unique(&mut out, &mut seen, "DOMAIN-KEYWORD,stun,real-ip".into());
+    push_tagged(
+        &mut out,
+        &mut seen,
+        "DOMAIN-KEYWORD,stun,real-ip".into(),
+        RuleSource::SystemDefault,
+    );
 
-    push_unique(&mut out, &mut seen, "GEOSITE,cn,real-ip".into());
+    push_tagged(
+        &mut out,
+        &mut seen,
+        "GEOSITE,cn,real-ip".into(),
+        RuleSource::SystemDefault,
+    );
     for provider in &graph.rule_providers {
         if provider == "geosite_cn" || provider == "Game_Download_CDN" {
-            push_unique(
+            push_tagged(
                 &mut out,
                 &mut seen,
                 format!("RULE-SET,{provider},real-ip"),
+                RuleSource::ProfileBuiltin,
             );
         }
     }
 
     let (direct_entries, _) = extract_profile_direct_rules(profile);
     for entry in direct_entries {
-        push_unique(&mut out, &mut seen, entry);
+        push_tagged(&mut out, &mut seen, entry, RuleSource::ProfileBuiltin);
     }
 
     // 6. Fallback
-    push_unique(&mut out, &mut seen, "MATCH,fake-ip".into());
+    push_tagged(
+        &mut out,
+        &mut seen,
+        "MATCH,fake-ip".into(),
+        RuleSource::SystemDefault,
+    );
 
     out
+}
+
+#[allow(dead_code)]
+pub fn build_fake_ip_filter(
+    profile: &Value,
+    cfg: &ChordConfig,
+    graph: &GraphInfo,
+    overrides: &[OverrideRule],
+    direct_matchers: &[DomainMatcher],
+) -> Vec<String> {
+    let sourced = cfg.merged_overrides(overrides);
+    let mut tagged =
+        build_fake_ip_filter_tagged(profile, cfg, graph, &sourced, direct_matchers);
+    insert_addon_host_filter_rules(&mut tagged, &cfg.addons.hosts);
+    tagged.into_iter().map(|(rule, _)| rule).collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -667,67 +935,94 @@ pub fn compile_dns(
     );
 
     let (direct_entries, direct_matchers) = extract_profile_direct_rules(profile);
+    let sourced_overrides = cfg.merged_overrides(overrides);
 
     let manual_locked = cfg.manual_dns_locked();
-    let fake_ip_filter = if manual_locked {
+    let mut fake_tagged: Vec<(String, RuleSource)> = if manual_locked {
         if let Some(manual) = &cfg.dns.fake_ip_filter {
-            manual.clone()
+            manual
+                .iter()
+                .cloned()
+                .map(|rule| (rule, RuleSource::UserOverride))
+                .collect()
         } else {
-            build_fake_ip_filter(
+            build_fake_ip_filter_tagged(
                 profile,
                 cfg,
                 graph,
-                overrides,
+                &sourced_overrides,
                 &direct_matchers,
             )
         }
     } else {
-        build_fake_ip_filter(profile, cfg, graph, overrides, &direct_matchers)
+        build_fake_ip_filter_tagged(
+            profile,
+            cfg,
+            graph,
+            &sourced_overrides,
+            &direct_matchers,
+        )
     };
+    insert_addon_host_filter_rules(&mut fake_tagged, &cfg.addons.hosts);
+    let fake_ip_filter: Vec<String> =
+        fake_tagged.iter().map(|(rule, _)| rule.clone()).collect();
 
     // --- nameserver-policy ---
     let mut policy = Mapping::new();
+    let mut policy_sources: HashMap<String, RuleSource> = HashMap::new();
     if manual_locked {
         if let Some(manual) = &cfg.dns.nameserver_policy {
             for (k, v) in manual {
                 policy.insert(Value::String(k.clone()), json_value_to_yaml(v));
+                policy_sources.insert(k.clone(), RuleSource::UserOverride);
             }
         }
     }
     if policy.is_empty() {
-        let grouped = group_overrides(overrides);
+        let grouped = group_sourced_overrides(&sourced_overrides);
         let rcode = block_action_to_rcode(&cfg.adblock.block_action);
 
-        let insert_server_key = |policy: &mut Mapping, key: String, servers: &[String]| {
-            mapping_set(policy, &key, server_list_value(servers));
-        };
+        let insert_server_key =
+            |policy: &mut Mapping,
+             sources: &mut HashMap<String, RuleSource>,
+             key: String,
+             servers: &[String],
+             source: RuleSource| {
+                policy_set(policy, sources, &key, server_list_value(servers), source);
+            };
 
         // Explicit domain keys (used for Adblock Allow overrides and to keep
         // overrides authoritative over generic rule-set policies).
         for o in &grouped.direct {
-            if let Some(m) = parse_domain_spec(&o.domain) {
+            if let Some(m) = parse_domain_spec(&o.rule.domain) {
                 if let Some(k) = nameserver_key_for_matcher(&m) {
-                    insert_server_key(&mut policy, k, &direct_dns);
+                    insert_server_key(&mut policy, &mut policy_sources, k, &direct_dns, o.source);
                 }
             }
         }
         for o in &grouped.proxy {
-            if let Some(m) = parse_domain_spec(&o.domain) {
+            if let Some(m) = parse_domain_spec(&o.rule.domain) {
                 if let Some(k) = nameserver_key_for_matcher(&m) {
-                    insert_server_key(&mut policy, k, &proxy_dns);
+                    insert_server_key(&mut policy, &mut policy_sources, k, &proxy_dns, o.source);
                 }
             }
         }
         for o in &grouped.block {
-            if let Some(m) = parse_domain_spec(&o.domain) {
+            if let Some(m) = parse_domain_spec(&o.rule.domain) {
                 if let Some(k) = nameserver_key_for_matcher(&m) {
-                    mapping_set(&mut policy, &k, Value::String(rcode.to_string()));
+                    policy_set(
+                        &mut policy,
+                        &mut policy_sources,
+                        &k,
+                        Value::String(rcode.to_string()),
+                        o.source,
+                    );
                 }
             }
         }
         // Allow explicit keys are inserted last so they win over block/rule-set.
         for o in &grouped.allow {
-            if let Some(m) = parse_domain_spec(&o.domain) {
+            if let Some(m) = parse_domain_spec(&o.rule.domain) {
                 if let Some(k) = nameserver_key_for_matcher(&m) {
                     let target = if is_local_or_direct_matcher(
                         &m,
@@ -738,7 +1033,7 @@ pub fn compile_dns(
                     } else {
                         &proxy_dns
                     };
-                    insert_server_key(&mut policy, k, target);
+                    insert_server_key(&mut policy, &mut policy_sources, k, target, o.source);
                 }
             }
         }
@@ -749,25 +1044,31 @@ pub fn compile_dns(
                 .strip_prefix("rule-set:")
                 .unwrap_or(&adblock)
                 .to_string();
-            mapping_set(
+            policy_set(
                 &mut policy,
+                &mut policy_sources,
                 &format!("rule-set:{preset}"),
                 Value::String(rcode.to_string()),
+                RuleSource::Adblock,
             );
         }
 
         // Direct upstream policy for CN / direct rule-sets.
-        mapping_set(
+        policy_set(
             &mut policy,
+            &mut policy_sources,
             "geosite:cn",
             server_list_value(&direct_dns),
+            RuleSource::SystemDefault,
         );
         for provider in &graph.rule_providers {
             if provider == "geosite_cn" || provider == "Game_Download_CDN" {
-                mapping_set(
+                policy_set(
                     &mut policy,
+                    &mut policy_sources,
                     &format!("rule-set:{provider}"),
                     server_list_value(&direct_dns),
+                    RuleSource::ProfileBuiltin,
                 );
             }
         }
@@ -779,10 +1080,12 @@ pub fn compile_dns(
                 if !provider.is_empty()
                     && !policy.contains_key(Value::String(format!("rule-set:{provider}")))
                 {
-                    mapping_set(
+                    policy_set(
                         &mut policy,
+                        &mut policy_sources,
                         &format!("rule-set:{provider}"),
                         server_list_value(&direct_dns),
+                        RuleSource::ProfileBuiltin,
                     );
                 }
             }
@@ -807,11 +1110,23 @@ pub fn compile_dns(
     if !local_dom.is_empty() {
         let key = format!("+.{local_dom}");
         if !policy.contains_key(Value::String(key.clone())) {
-            mapping_set(&mut policy, &key, Value::Sequence(vec![Value::String(dnsmasq_addr.clone())]));
+            policy_set(
+                &mut policy,
+                &mut policy_sources,
+                &key,
+                Value::Sequence(vec![Value::String(dnsmasq_addr.clone())]),
+                RuleSource::SystemDefault,
+            );
         }
     }
     if !policy.contains_key(Value::String("+.arpa".into())) {
-        mapping_set(&mut policy, "+.arpa", Value::Sequence(vec![Value::String(dnsmasq_addr)]));
+        policy_set(
+            &mut policy,
+            &mut policy_sources,
+            "+.arpa",
+            Value::Sequence(vec![Value::String(dnsmasq_addr)]),
+            RuleSource::SystemDefault,
+        );
     }
 
     let core_port = cfg.dns.core_dns_port.trim();
@@ -905,6 +1220,7 @@ pub fn compile_dns(
         default_proxy_group,
         isp_dns,
         warnings,
+        rule_preview: build_rule_preview(&fake_tagged, &policy, &policy_sources),
     };
 
     DnsOutcome {
@@ -921,15 +1237,22 @@ pub fn preview_from_dns_section(
 ) -> DnsPreview {
     let mut fake_ip_filter = Vec::new();
     let mut policy_json = JsonMap::new();
+    let mut rule_preview = Vec::new();
     if let Some(Value::Mapping(map)) = dns {
         if let Some(Value::Sequence(seq)) = map_get(map, "fake-ip-filter") {
             for item in seq {
                 if let Some(s) = item.as_str() {
                     fake_ip_filter.push(s.to_string());
+                    rule_preview.push(fake_filter_preview_entry(s, RuleSource::ProfileBuiltin));
                 }
             }
         }
         if let Some(Value::Mapping(pmap)) = map_get(map, "nameserver-policy") {
+            for (k, v) in pmap {
+                if let Some(key) = k.as_str() {
+                    rule_preview.push(policy_preview_entry(key, v, RuleSource::ProfileBuiltin));
+                }
+            }
             if let JsonValue::Object(obj) = yaml_value_to_json(&Value::Mapping(pmap.clone())) {
                 policy_json = obj;
             }
@@ -946,6 +1269,7 @@ pub fn preview_from_dns_section(
         default_proxy_group: default_proxy_group.unwrap_or("").to_string(),
         isp_dns,
         warnings,
+        rule_preview,
     }
 }
 

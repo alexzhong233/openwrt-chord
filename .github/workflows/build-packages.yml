@@ -55,10 +55,12 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: chord-helper -> target
+          workspaces: |
+            chord-helper -> target
+            chord-cleanip -> target
           key: ${{ matrix.target }}
 
-      - name: Build static release binary
+      - name: Build static release binaries (chord-helper & chord-cleanip)
         env:
           RUSTFLAGS: -C target-feature=+crt-static
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: ${{ matrix.linker }}
@@ -67,45 +69,52 @@ jobs:
           cargo build --release \
             --target "${{ matrix.target }}" \
             --manifest-path chord-helper/Cargo.toml
+          cargo build --release \
+            --target "${{ matrix.target }}" \
+            --manifest-path chord-cleanip/Cargo.toml
 
       - name: Verify static linkage and size limit (< 3 MB)
         run: |
           set -euo pipefail
-          binary="chord-helper/target/${{ matrix.target }}/release/chord-helper"
-          if [ ! -f "$binary" ]; then
-            echo "::error::Build output not found: $binary"
-            exit 1
-          fi
+          for bin_name in chord-helper chord-cleanip; do
+            binary="${bin_name}/target/${{ matrix.target }}/release/${bin_name}"
+            if [ ! -f "$binary" ]; then
+              echo "::error::Build output not found: $binary"
+              exit 1
+            fi
 
-          size_bytes=$(stat -c '%s' "$binary")
-          size_kb=$(( size_bytes / 1024 ))
-          echo "chord-helper (${{ matrix.target }}): ${size_bytes} bytes (${size_kb} KiB)" | tee -a "$GITHUB_STEP_SUMMARY"
+            size_bytes=$(stat -c '%s' "$binary")
+            size_kb=$(( size_bytes / 1024 ))
+            echo "${bin_name} (${{ matrix.target }}): ${size_bytes} bytes (${size_kb} KiB)" | tee -a "$GITHUB_STEP_SUMMARY"
 
-          if file "$binary" | grep -qi 'dynamically linked'; then
-            echo "::error::chord-helper (${{ matrix.target }}) is dynamically linked; expected a static musl binary"
-            exit 1
-          fi
+            if file "$binary" | grep -qi 'dynamically linked'; then
+              echo "::error::${bin_name} (${{ matrix.target }}) is dynamically linked; expected a static musl binary"
+              exit 1
+            fi
 
-          if [ "$size_bytes" -ge "$HELPER_MAX_BYTES" ]; then
-            echo "::error::chord-helper (${{ matrix.target }}) is ${size_bytes} bytes, exceeding the 3 MB limit (${HELPER_MAX_BYTES} bytes)"
-            exit 1
-          fi
+            if [ "$size_bytes" -ge "$HELPER_MAX_BYTES" ]; then
+              echo "::error::${bin_name} (${{ matrix.target }}) is ${size_bytes} bytes, exceeding the 3 MB limit (${HELPER_MAX_BYTES} bytes)"
+              exit 1
+            fi
 
-          file "$binary"
+            file "$binary"
+          done
 
-      - name: Stage helper artifact
+      - name: Stage Rust artifacts
         run: |
           set -euo pipefail
           mkdir -p staging
           cp "chord-helper/target/${{ matrix.target }}/release/chord-helper" \
             "staging/chord-helper-${{ matrix.target }}"
-          chmod 0755 "staging/chord-helper-${{ matrix.target }}"
+          cp "chord-cleanip/target/${{ matrix.target }}/release/chord-cleanip" \
+            "staging/chord-cleanip-${{ matrix.target }}"
+          chmod 0755 "staging/chord-helper-${{ matrix.target }}" "staging/chord-cleanip-${{ matrix.target }}"
 
-      - name: Upload helper binary
+      - name: Upload helper & cleanip binaries
         uses: actions/upload-artifact@v4
         with:
           name: chord-helper-${{ matrix.target }}
-          path: staging/chord-helper-${{ matrix.target }}
+          path: staging/*
           if-no-files-found: error
           retention-days: 7
 
@@ -211,22 +220,24 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "sdk_file=${sdk_file}" >> "$GITHUB_OUTPUT"
 
-      - name: Stage packages and helper into SDK
+      - name: Stage packages and binaries into SDK
         env:
           SDK_ROOT: ${{ steps.sdk.outputs.sdk_root }}
           RUST_TARGET: ${{ matrix.rust_target }}
         run: |
           set -euo pipefail
-          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord; do
+          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord chord-addon-xbox chord-addon-cleanip; do
             rm -rf "$SDK_ROOT/package/$pkg"
             cp -a "$pkg" "$SDK_ROOT/package/$pkg"
           done
           rm -rf "$SDK_ROOT/package/tools"
           cp -a tools "$SDK_ROOT/package/tools"
 
-          chmod 0755 "prebuilt-helper/chord-helper-${RUST_TARGET}"
+          chmod 0755 "prebuilt-helper/chord-helper-${RUST_TARGET}" "prebuilt-helper/chord-cleanip-${RUST_TARGET}"
           install -Dm755 "prebuilt-helper/chord-helper-${RUST_TARGET}" \
             "$SDK_ROOT/staging_dir/host/bin/chord-helper"
+          install -Dm755 "prebuilt-helper/chord-cleanip-${RUST_TARGET}" \
+            "$SDK_ROOT/staging_dir/host/bin/chord-cleanip"
 
       - name: Configure and compile packages
         env:
@@ -236,8 +247,9 @@ jobs:
         run: |
           set -euo pipefail
           HELPER_ABS="$(realpath "prebuilt-helper/chord-helper-${RUST_TARGET}")"
+          CLEANIP_ABS="$(realpath "prebuilt-helper/chord-cleanip-${RUST_TARGET}")"
           cd "$SDK_ROOT"
-          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord luci-i18n-chord-zh-cn; do
+          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord luci-i18n-chord-zh-cn chord-addon-xbox luci-i18n-chord-xbox-zh-cn chord-addon-cleanip luci-i18n-chord-cleanip-zh-cn; do
             echo "CONFIG_PACKAGE_${pkg}=y" >> .config
           done
           if [ "$PKG_EXT" = "apk" ]; then
@@ -245,9 +257,9 @@ jobs:
           fi
           make defconfig
 
-          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord; do
+          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord chord-addon-xbox chord-addon-cleanip; do
             echo "::group::Compile ${pkg} (OpenWrt ${{ matrix.release }} ${{ matrix.target }}/${{ matrix.subtarget }})"
-            make -j"$(nproc)" "package/${pkg}/compile" CHORD_HELPER_BIN="$HELPER_ABS" V=s
+            make -j"$(nproc)" "package/${pkg}/compile" CHORD_HELPER_BIN="$HELPER_ABS" CHORD_CLEANIP_BIN="$CLEANIP_ABS" V=s
             echo "::endgroup::"
           done
 
@@ -260,7 +272,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord luci-i18n-chord-zh-cn; do
+          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord luci-i18n-chord-zh-cn chord-addon-xbox luci-i18n-chord-xbox-zh-cn chord-addon-cleanip luci-i18n-chord-cleanip-zh-cn; do
             found=0
             while IFS= read -r -d '' pkg_file; do
               cp "$pkg_file" "dist/${RELEASE}-${TARGET_TAG}-$(basename "$pkg_file")"

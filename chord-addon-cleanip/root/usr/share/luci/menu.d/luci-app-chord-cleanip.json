@@ -1,0 +1,14 @@
+{
+	"admin/services/chord/cleanip": {
+		"title": "Clean IP & Analytics",
+		"order": 80,
+		"action": {
+			"type": "view",
+			"path": "chord/cleanip"
+		},
+		"depends": {
+			"acl": ["luci-app-chord-cleanip"],
+			"uci": { "chord_cleanip": true }
+		}
+	}
+}

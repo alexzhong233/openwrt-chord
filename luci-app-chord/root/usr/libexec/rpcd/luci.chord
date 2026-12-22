@@ -1543,6 +1543,231 @@ function method_update_adblock(req) {
 }
 
 /* -------------------------------------------------------------------------
+ * ubus methods: Concord core version check & atomic self-update
+ * ------------------------------------------------------------------------- */
+
+function detect_concord_triple() {
+	let r = run("uname -m");
+	let arch = trim(as_str(r.output));
+	if (arch == "aarch64" || arch == "arm64")
+		return "aarch64-unknown-linux-musl";
+	if (arch == "x86_64" || arch == "amd64")
+		return "x86_64-unknown-linux-musl";
+	return arch != "" ? (arch + "-unknown-linux-musl") : "";
+}
+
+function fetch_text_url(url, timeout_sec) {
+	if (!valid_url(url))
+		return { ok: false, error: "invalid URL" };
+	let tool = detect_downloader();
+	if (tool == "")
+		return { ok: false, error: "no download tool found (need curl, wget or uclient-fetch)" };
+	let t = timeout_sec > 0 ? timeout_sec : 20;
+	let cmd;
+	if (tool == "curl")
+		cmd = "curl -fsSL -H 'Accept: application/vnd.github+json' -H 'User-Agent: openwrt-chord' --connect-timeout 10 --max-time " + t + " " + shquote(url);
+	else if (tool == "wget")
+		cmd = "wget -q -T " + t + " -O - " + shquote(url);
+	else
+		cmd = "uclient-fetch -q -T " + t + " -O - " + shquote(url);
+	let r = run(cmd);
+	if (r.code != 0)
+		return { ok: false, error: "request failed (" + tool + ")", output: truncate(r.output, 800) };
+	return { ok: true, body: as_str(r.output) };
+}
+
+function download_large_file(url, dest, max_bytes) {
+	if (!valid_url(url))
+		return { ok: false, error: "invalid download URL" };
+	let tool = detect_downloader();
+	if (tool == "")
+		return { ok: false, error: "no download tool found (need curl, wget or uclient-fetch)" };
+	fs.unlink(dest);
+	let cmd;
+	if (tool == "curl")
+		cmd = "curl -fsSL -H 'User-Agent: openwrt-chord' --connect-timeout 20 --max-time 300 -o " + shquote(dest) + " " + shquote(url);
+	else if (tool == "wget")
+		cmd = "wget -q -O " + shquote(dest) + " " + shquote(url);
+	else
+		cmd = "uclient-fetch -q -O " + shquote(dest) + " " + shquote(url);
+	let r = run(cmd);
+	if (r.code != 0 || !fs.access(dest)) {
+		fs.unlink(dest);
+		return { ok: false, error: "download failed (" + tool + ")", output: truncate(r.output, 1000) };
+	}
+	let st = profile_stat(dest);
+	if (st.size <= 0 || (max_bytes > 0 && st.size > max_bytes)) {
+		fs.unlink(dest);
+		return { ok: false, error: "downloaded archive has invalid size (" + st.size + " bytes)" };
+	}
+	return { ok: true, size: st.size };
+}
+
+function norm_ver_token(v) {
+	let s = lower_ascii(trim(as_str(v)));
+	let m = match(s, /v?([0-9]+\.[0-9]+\.[0-9]+([.+][0-9a-z-]+)?)/);
+	if (m != null && length(m) > 1)
+		return replace(m[1], "+", ".");
+	return s;
+}
+
+function method_check_core_update(req) {
+	let triple = detect_concord_triple();
+	if (triple == "")
+		return { ok: false, error: "unable to detect system architecture" };
+	let current = concord_version();
+	let api_url = trim(as_str(req.api_url));
+	if (api_url == "")
+		api_url = "https://api.github.com/repos/concord-net/concord/releases/latest";
+
+	let resp = fetch_text_url(api_url, 20);
+	if (!resp.ok)
+		return { ok: false, current_version: current, arch: triple, error: resp.error, output: resp.output ?? "" };
+
+	let rel = parse_json_output(resp.body);
+	if (rel == null || type(rel) != "object")
+		return { ok: false, current_version: current, arch: triple, error: "invalid GitHub release JSON" };
+
+	let tag = trim(as_str(rel.tag_name));
+	let assets = (type(rel.assets) == "array") ? rel.assets : [];
+	let asset_name = "";
+	let download_url = "";
+	let suffix = "-" + triple + ".tar.gz";
+
+	for (let i = 0; i < length(assets); i++) {
+		let a = assets[i];
+		if (type(a) != "object")
+			continue;
+		let name = as_str(a.name);
+		let url = as_str(a.browser_download_url);
+		if (substr(name, 0, 8) == "concord-" && length(name) > length(suffix) &&
+		    substr(name, length(name) - length(suffix)) == suffix && url != "") {
+			asset_name = name;
+			download_url = url;
+			break;
+		}
+	}
+
+	if (download_url == "")
+		return { ok: false, current_version: current, latest_tag: tag, arch: triple, error: "no release asset found for " + triple };
+
+	let cur_norm = norm_ver_token(current);
+	let tag_norm = norm_ver_token(tag);
+	let update_available = (cur_norm == "" || tag_norm == "") ? true : (cur_norm != tag_norm);
+
+	return {
+		ok: true,
+		arch: triple,
+		current_version: current,
+		latest_tag: tag,
+		asset_name: asset_name,
+		download_url: download_url,
+		release_url: as_str(rel.html_url),
+		update_available: update_available
+	};
+}
+
+function method_update_core(req) {
+	let sections = read_uci_sections();
+	let run_dir = get_run_dir(sections);
+	let prev_ver = concord_version();
+	let url = trim(as_str(req.url));
+	let tag = "";
+
+	if (url == "") {
+		let chk = method_check_core_update(req);
+		if (!chk.ok)
+			return chk;
+		url = chk.download_url;
+		tag = chk.latest_tag;
+	} else if (!valid_url(url)) {
+		return { ok: false, error: "invalid download URL" };
+	}
+
+	let work_dir = "/tmp/chord/core-update";
+	run("rm -rf " + shquote(work_dir));
+	if (!ensure_dir(work_dir + "/extract"))
+		return { ok: false, error: "failed to create staging directory in tmpfs" };
+
+	let archive = work_dir + "/concord.tar.gz";
+	let dl = download_large_file(url, archive, 64 * 1024 * 1024);
+	if (!dl.ok) {
+		run("rm -rf " + shquote(work_dir));
+		return dl;
+	}
+
+	let ext = run("tar -xzf " + shquote(archive) + " -C " + shquote(work_dir + "/extract"));
+	if (ext.code != 0) {
+		run("rm -rf " + shquote(work_dir));
+		return { ok: false, error: "failed to extract concord archive", output: truncate(ext.output, 1000) };
+	}
+
+	let find_bin = run("find " + shquote(work_dir + "/extract") + " -maxdepth 2 -type f \\( -name 'concord' -o -name 'concord-v*' \\) | head -n 1");
+	let staged = trim(as_str(find_bin.output));
+	if (staged == "" || !fs.access(staged)) {
+		run("rm -rf " + shquote(work_dir));
+		return { ok: false, error: "concord binary not found inside downloaded archive" };
+	}
+	run("chmod 0755 " + shquote(staged));
+
+	// Verify the new binary runs and parses the current runtime config (never pass -d to -t).
+	let ver_chk = run(shquote(staged) + " --version || " + shquote(staged) + " -v");
+	let new_ver = trim(split(as_str(ver_chk.output), "\n")[0] ?? "");
+	if (ver_chk.code != 0 || new_ver == "") {
+		run("rm -rf " + shquote(work_dir));
+		return { ok: false, error: "downloaded binary failed version self-check", output: truncate(ver_chk.output, 800) };
+	}
+
+	let active_cfg = run_dir + "/config.yaml";
+	if (fs.access(active_cfg)) {
+		let cfg_chk = run(shquote(staged) + " -t -c " + shquote(active_cfg));
+		if (cfg_chk.code != 0) {
+			run("rm -rf " + shquote(work_dir));
+			return { ok: false, error: "new concord binary rejected current runtime config", output: truncate(cfg_chk.output, 1000) };
+		}
+	}
+
+	// Backup old binary, atomically install new binary, restart service, rollback on failure.
+	let bak = work_dir + "/concord.bak";
+	if (fs.access(CONCORD))
+		run("cp -f " + shquote(CONCORD) + " " + shquote(bak));
+
+	let inst = run("cp -f " + shquote(staged) + " " + shquote(CONCORD + ".new") +
+		" && chmod 0755 " + shquote(CONCORD + ".new") +
+		" && mv -f " + shquote(CONCORD + ".new") + " " + shquote(CONCORD));
+	if (inst.code != 0) {
+		run("rm -f " + shquote(CONCORD + ".new") + "; rm -rf " + shquote(work_dir));
+		return { ok: false, error: "failed to install new concord binary", output: truncate(inst.output, 1000) };
+	}
+
+	let restart_out = run(shquote(INIT_SCRIPT) + " restart");
+	let pids = get_pids("concord");
+	if (restart_out.code != 0 || length(pids) == 0) {
+		if (fs.access(bak)) {
+			run("cp -f " + shquote(bak) + " " + shquote(CONCORD + ".rollback") +
+				" && chmod 0755 " + shquote(CONCORD + ".rollback") +
+				" && mv -f " + shquote(CONCORD + ".rollback") + " " + shquote(CONCORD) +
+				" && " + shquote(INIT_SCRIPT) + " restart");
+		}
+		run("rm -rf " + shquote(work_dir));
+		return {
+			ok: false,
+			rolled_back: true,
+			error: "service restart failed after core update; rolled back to previous binary",
+			output: truncate(restart_out.output, 1000)
+		};
+	}
+
+	run("rm -rf " + shquote(work_dir));
+	return {
+		ok: true,
+		previous_version: prev_ver,
+		new_version: new_ver,
+		latest_tag: tag
+	};
+}
+
+/* -------------------------------------------------------------------------
  * rpcd dispatcher
  * ------------------------------------------------------------------------- */
 
@@ -1563,7 +1788,9 @@ function methods_spec() {
 		dns_stats: {},
 		dns_devices: {},
 		install_ui: {},
-		update_adblock: {}
+		update_adblock: {},
+		check_core_update: { api_url: "string" },
+		update_core: { url: "string", api_url: "string" }
 	};
 }
 
@@ -1634,6 +1861,10 @@ else if (method == "install_ui")
 	result = method_install_ui(req);
 else if (method == "update_adblock")
 	result = method_update_adblock(req);
+else if (method == "check_core_update")
+	result = method_check_core_update(req);
+else if (method == "update_core")
+	result = method_update_core(req);
 else
 	result = { ok: false, error: "unknown method: " + method };
 

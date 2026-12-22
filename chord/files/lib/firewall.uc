@@ -14,10 +14,57 @@
 
 'use strict';
 
-import { readfile, writefile, popen, access, unlink, rename, mkdir } from 'fs';
+import { readfile, writefile, popen, access, unlink, rename, mkdir, lsdir } from 'fs';
 import * as uci from 'uci';
 
 const NFT_TABLE = "chord";
+const NFT_DROPIN_DIR = "/etc/chord/nft.d";
+
+function escape_include_path(path) {
+	let out = "";
+	let str = "" + path;
+	for (let i = 0; i < length(str); i++) {
+		let c = substr(str, i, 1);
+		if (c == "\\" || c == "\"")
+			out += "\\";
+		out += c;
+	}
+	return out;
+}
+
+function collect_nft_dropins(dir) {
+	let out = [];
+	let names = lsdir(dir);
+	if (names == null)
+		return out;
+	let files = [];
+	for (let i = 0; i < length(names); i++) {
+		let name = "" + names[i];
+		if (length(name) < 5 || substr(name, length(name) - 4, 4) != ".nft")
+			continue;
+		files[length(files)] = name;
+	}
+	// Deterministic ASCII order regardless of filesystem readdir order.
+	for (let i = 0; i < length(files); i++) {
+		for (let j = i + 1; j < length(files); j++) {
+			if (files[j] < files[i]) {
+				let tmp = files[i];
+				files[i] = files[j];
+				files[j] = tmp;
+			}
+		}
+	}
+	for (let i = 0; i < length(files); i++) {
+		let full = dir + "/" + files[i];
+		let data = readfile(full);
+		if (data == null)
+			continue;
+		if (trim(data) == "")
+			continue;
+		out[length(out)] = full;
+	}
+	return out;
+}
 
 function log_warn(msg) {
 	warn("chord-firewall: " + msg + "\n");
@@ -776,6 +823,9 @@ function build_ruleset(s) {
 	emit_sets(lines, s);
 	emit_proxy_chains(lines, s);
 	lines[length(lines)] = "}";
+	let dropins = collect_nft_dropins(NFT_DROPIN_DIR);
+	for (let i = 0; i < length(dropins); i++)
+		lines[length(lines)] = "include \"" + escape_include_path(dropins[i]) + "\"";
 	return join("\n", lines) + "\n";
 }
 

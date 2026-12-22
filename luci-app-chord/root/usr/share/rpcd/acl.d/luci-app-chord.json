@@ -11,7 +11,8 @@
 					"preview_dns",
 					"dns_logs",
 					"dns_stats",
-					"dns_devices"
+					"dns_devices",
+					"check_core_update"
 				]
 			},
 			"uci": ["chord"]
@@ -26,7 +27,8 @@
 					"import_auto_dns",
 					"quick_override",
 					"install_ui",
-					"update_adblock"
+					"update_adblock",
+					"update_core"
 				]
 			},
 			"uci": ["chord"]

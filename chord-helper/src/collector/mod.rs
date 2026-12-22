@@ -326,6 +326,17 @@ impl CollectorState {
         client: Option<&str>,
         status: Option<&str>,
     ) -> Vec<JsonValue> {
+        self.logs_json_since(limit, q, client, status, None)
+    }
+
+    pub fn logs_json_since(
+        &self,
+        limit: usize,
+        q: Option<&str>,
+        client: Option<&str>,
+        status: Option<&str>,
+        since_id: Option<u64>,
+    ) -> Vec<JsonValue> {
         let table = self.current_table();
         let mut snapshot = self.ring_snapshot();
         for e in &mut snapshot {
@@ -335,13 +346,22 @@ impl CollectorState {
                 }
             }
         }
-        ring::filter_logs(
+        ring::filter_logs_since(
             snapshot.into_iter().rev(),
             limit,
             q,
             client,
             status,
+            since_id,
         )
+    }
+
+    pub fn latest_id(&self) -> u64 {
+        self.ring_snapshot()
+            .iter()
+            .map(|e| e.id)
+            .max()
+            .unwrap_or(0)
     }
 
     pub fn stats_json(&self) -> JsonValue {

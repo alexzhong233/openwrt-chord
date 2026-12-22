@@ -1,0 +1,35 @@
+﻿# Flat game CDN domain catalog for chord-xbox log filtering and rules.
+# Columns: platform<TAB>domain
+xbox_main	assets1.xboxlive.com
+xbox_main	assets2.xboxlive.com
+xbox_main	assets1.xboxlive.cn
+xbox_main	assets2.xboxlive.cn
+xbox_main	d1.xboxlive.com
+xbox_main	d2.xboxlive.com
+xbox_main	d1.xboxlive.cn
+xbox_main	d2.xboxlive.cn
+xbox_main	xvcf1.xboxlive.com
+xbox_main	xvcf2.xboxlive.com
+xbox_main	5.xb.delivery.microsoft.com
+xbox_legacy	dlassets.xboxlive.com
+xbox_legacy	dlassets.xboxlive.cn
+xbox_legacy	dlassets2.xboxlive.com
+xbox_legacy	dlassets2.xboxlive.cn
+xbox_legacy	dlassets-ssl.xboxlive.com
+xbox_legacy	dlassets2-ssl.xboxlive.com
+ms_store	dl.delivery.mp.microsoft.com
+ms_store	tlu.dl.delivery.mp.microsoft.com
+ms_store	1d.tlu.dl.delivery.mp.microsoft.com
+playstation	gst.prod.dl.playstation.net
+playstation	gs2.ww.prod.dl.playstation.net
+playstation	zeus.dl.playstation.net
+playstation	ares.dl.playstation.net
+nintendo	atum.hac.lp1.d4c.nintendo.net
+nintendo	nemof.*.srv.nintendo.net
+nintendo	ctest-*.cdn.nintendo.net
+ea	origin-a.akamaihd.net
+battlenet	blzddist1-a.akamaihd.net
+battlenet	downloader.battle.net
+battlenet	us.cdn.blizzard.com
+battlenet	eu.cdn.blizzard.com
+battlenet	kr.cdn.blizzard.com

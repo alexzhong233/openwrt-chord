@@ -1,0 +1,37 @@
+﻿# Game CDN host catalog for chord-xbox.
+# Columns: platform<TAB>slot<TAB>domain
+# slot maps to /etc/config/chord_xbox main.<slot>.
+# main2_ip falls back to main_ip and legacy2_ip falls back to legacy_ip.
+xbox_main	main_ip	assets1.xboxlive.com
+xbox_main	main_ip	assets2.xboxlive.com
+xbox_main	main_ip	assets1.xboxlive.cn
+xbox_main	main_ip	assets2.xboxlive.cn
+xbox_main	main_ip	d1.xboxlive.com
+xbox_main	main_ip	d2.xboxlive.com
+xbox_main	main_ip	d1.xboxlive.cn
+xbox_main	main_ip	d2.xboxlive.cn
+xbox_main	main2_ip	xvcf1.xboxlive.com
+xbox_main	main2_ip	xvcf2.xboxlive.com
+xbox_main	main2_ip	5.xb.delivery.microsoft.com
+xbox_legacy	legacy_ip	dlassets.xboxlive.com
+xbox_legacy	legacy_ip	dlassets.xboxlive.cn
+xbox_legacy	legacy_ip	dlassets2.xboxlive.com
+xbox_legacy	legacy_ip	dlassets2.xboxlive.cn
+xbox_legacy	legacy2_ip	dlassets-ssl.xboxlive.com
+xbox_legacy	legacy2_ip	dlassets2-ssl.xboxlive.com
+ms_store	app_ip	dl.delivery.mp.microsoft.com
+ms_store	app_ip	tlu.dl.delivery.mp.microsoft.com
+ms_store	app_ip	1d.tlu.dl.delivery.mp.microsoft.com
+playstation	ps_ip	gst.prod.dl.playstation.net
+playstation	ps_ip	gs2.ww.prod.dl.playstation.net
+playstation	ps_ip	zeus.dl.playstation.net
+playstation	ps_ip	ares.dl.playstation.net
+nintendo	ns_ip	atum.hac.lp1.d4c.nintendo.net
+nintendo	ns_ip	nemof.*.srv.nintendo.net
+nintendo	ns_ip	ctest-*.cdn.nintendo.net
+ea	ea_ip	origin-a.akamaihd.net
+battlenet	battle_ip	blzddist1-a.akamaihd.net
+battlenet	battle_ip	downloader.battle.net
+battlenet	battle_ip	us.cdn.blizzard.com
+battlenet	battle_ip	eu.cdn.blizzard.com
+battlenet	battle_ip	kr.cdn.blizzard.com

@@ -93,8 +93,12 @@ pub fn route(state: &CollectorState, method: &str, target: &str) -> (u16, JsonVa
                 .get("status")
                 .map(String::as_str)
                 .filter(|s| !s.is_empty());
-            let items = state.logs_json(limit, q, client, status);
-            (200, json!({ "items": items }))
+            let since_id = query
+                .get("since_id")
+                .and_then(|v| v.trim().parse::<u64>().ok());
+            let items = state.logs_json_since(limit, q, client, status, since_id);
+            let latest_id = state.latest_id();
+            (200, json!({ "items": items, "latest_id": latest_id }))
         }
         "/api/stats" => (200, state.stats_json()),
         "/api/devices" => {
@@ -302,6 +306,31 @@ mod tests {
         assert_eq!(devs[0]["mac"], "aa:bb:cc:dd:ee:01");
         assert_eq!(devs[0]["queries"], 2);
         assert_eq!(devs[0]["blocked"], 1);
+    }
+
+    #[test]
+    fn logs_since_id_cursor_and_latest_id() {
+        let state = test_state();
+        let (code, all) = route(&state, "GET", "/api/logs?since_id=0");
+        assert_eq!(code, 200);
+        let items = all["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["id"], 2);
+        assert_eq!(items[1]["id"], 1);
+        assert_eq!(all["latest_id"], 2);
+
+        let (code, cursor) = route(&state, "GET", "/api/logs?since_id=1");
+        assert_eq!(code, 200);
+        let items = cursor["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], 2);
+        assert_eq!(items[0]["domain"], "ads.test");
+        assert_eq!(cursor["latest_id"], 2);
+
+        let (code, empty) = route(&state, "GET", "/api/logs?since_id=2");
+        assert_eq!(code, 200);
+        assert!(empty["items"].as_array().unwrap().is_empty());
+        assert_eq!(empty["latest_id"], 2);
     }
 
     #[test]

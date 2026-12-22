@@ -1,0 +1,23 @@
+{
+	"luci-app-chord-xbox": {
+		"description": "Grant access to the Chord Game CDN Accelerator addon",
+		"read": {
+			"ubus": {
+				"luci.chord.xbox": [
+					"status",
+					"test_cdn",
+					"logs"
+				]
+			},
+			"uci": ["chord_xbox"]
+		},
+		"write": {
+			"ubus": {
+				"luci.chord.xbox": [
+					"apply"
+				]
+			},
+			"uci": ["chord_xbox"]
+		}
+	}
+}

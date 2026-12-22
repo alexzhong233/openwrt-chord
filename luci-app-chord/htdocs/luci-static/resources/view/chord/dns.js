@@ -4,6 +4,7 @@
 'require ui';
 'require rpc';
 'require uci';
+'require chord.ui as chordUI';
 
 var callPreviewDns = rpc.declare({
 	object: 'luci.chord',
@@ -206,6 +207,13 @@ function validPort(v) {
 	return n >= 1 && n <= 65535;
 }
 
+function applyWidth(el, maxWidth) {
+	el.style.width = '100%';
+	el.style.maxWidth = maxWidth || '260px';
+	el.style.boxSizing = 'border-box';
+	return el;
+}
+
 return view.extend({
 	load: function() {
 		return uci.load('chord').then(function() {
@@ -213,9 +221,9 @@ return view.extend({
 		});
 	},
 
-	buildSelect: function(key, options, onAfterChange) {
+	buildSelect: function(key, options, onAfterChange, maxWidth) {
 		var self = this;
-		var sel = E('select', { 'class': 'cbi-input-select' });
+		var sel = applyWidth(E('select', { 'class': 'cbi-input-select' }), maxWidth || '260px');
 		options.forEach(function(opt) {
 			var o = E('option', { 'value': opt[0] }, opt[1]);
 			if (String(self.state[key]) === String(opt[0]))
@@ -230,27 +238,26 @@ return view.extend({
 		return sel;
 	},
 
-	buildInput: function(key) {
+	buildInput: function(key, maxWidth) {
 		var self = this;
-		var input = E('input', {
+		var input = applyWidth(E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'style': 'width: 100%;',
 			'value': self.state[key] || ''
-		});
+		}), maxWidth || '260px');
 		input.addEventListener('input', function() { self.state[key] = input.value; });
 		input.addEventListener('change', function() { self.state[key] = input.value; });
 		return input;
 	},
 
-	buildTextarea: function(key, rows) {
+	buildTextarea: function(key, rows, maxWidth) {
 		var self = this;
-		var ta = E('textarea', {
+		var ta = applyWidth(E('textarea', {
 			'class': 'cbi-input-textarea',
 			'rows': String(rows || 4),
-			'spellcheck': 'false',
-			'style': 'width: 100%; font-family: monospace;'
-		}, self.state[key] || '');
+			'spellcheck': 'false'
+		}, self.state[key] || ''), maxWidth || chordUI.WIDTH.TEXTAREA);
+		ta.style.fontFamily = 'monospace';
 		ta.addEventListener('input', function() { self.state[key] = ta.value; });
 		ta.addEventListener('change', function() { self.state[key] = ta.value; });
 		return ta;
@@ -526,22 +533,20 @@ return view.extend({
 				this.buildSelect('access_mode', [
 					['dnat', _('DNAT Mode (default, dnsmasq on :53 + Chord DNS Tap)')],
 					['exclusive_53', _('Exclusive :53 Mode (Chord listens on :53, dnsmasq uses backup port)')]
-				], function() { this.rerender(); })
+				], function() { this.rerender(); }, chordUI.WIDTH.MEDIUM)
 			),
 			notice,
 			compareTable,
-			fieldRow(_('DNS Tap Port'), _('Receives LAN DNS requests in DNAT mode.'), this.buildInput('tap_port')),
-			fieldRow(_('Core DNS Port'), _('DNS port listened on by the concord core; forwarded by the Tap.'), this.buildInput('core_dns_port')),
-			fieldRow(_('dnsmasq Backup Port'), _('Port dnsmasq moves to in Exclusive :53 mode.'), this.buildInput('dnsmasq_backup_port'))
+			fieldRow(_('DNS Tap Port'), _('Receives LAN DNS requests in DNAT mode.'), this.buildInput('tap_port', chordUI.WIDTH.PORT)),
+			fieldRow(_('Core DNS Port'), _('DNS port listened on by the concord core; forwarded by the Tap.'), this.buildInput('core_dns_port', chordUI.WIDTH.PORT)),
+			fieldRow(_('dnsmasq Backup Port'), _('Port dnsmasq moves to in Exclusive :53 mode.'), this.buildInput('dnsmasq_backup_port', chordUI.WIDTH.PORT))
 		]);
 	},
 
-	buildDnsSection: function() {
+	buildResolutionSection: function() {
 		var self = this;
-		var locked = this.isLocked();
-		var children = [];
 
-		children.push(E('div', { 'class': 'cbi-section' }, [
+		return E('div', { 'class': 'cbi-section' }, [
 			E('h3', {}, _('Dual-Axis DNS and Resolution Mode')),
 			fieldRow(
 				_('DNS Working Mode'),
@@ -549,7 +554,7 @@ return view.extend({
 				this.buildSelect('mode', [
 					['managed', _('Managed (automatic dual-axis DNS)')],
 					['passthrough', _('Passthrough (keep profile DNS as-is)')]
-				])
+				], null, chordUI.WIDTH.MEDIUM)
 			),
 			fieldRow(
 				_('Resolution Mode'),
@@ -557,7 +562,7 @@ return view.extend({
 				this.buildSelect('enhanced_mode', [
 					['fake-ip', _('Fake-IP')],
 					['real-ip', _('Real-IP (redir-host)')]
-				])
+				], null, '260px')
 			),
 			fieldRow(
 				_('Rule Axis'),
@@ -571,7 +576,7 @@ return view.extend({
 					else
 						this.state.manual_dirty = '0';
 					this.rerender();
-				})
+				}, '260px')
 			),
 			fieldRow(
 				_('Direct Axis'),
@@ -586,12 +591,12 @@ return view.extend({
 			fieldRow(
 				_('Fake-IP Range'),
 				_('Fake-IP address pool range, for example 198.18.0.1/16.'),
-				this.buildInput('fake_ip_range')
+				this.buildInput('fake_ip_range', '260px')
 			),
 			fieldRow(
 				_('Local Domain Suffix'),
 				_('LAN and local domains use direct DNS first.'),
-				this.buildInput('local_domain')
+				this.buildInput('local_domain', '260px')
 			),
 			fieldRow(
 				_('Real-IP Proxy DNS Binding'),
@@ -599,25 +604,29 @@ return view.extend({
 				this.buildSelect('real_ip_proxy_mode', [
 					['group_suffix', _('group_suffix (append proxy group suffix)')],
 					['respect_rules', _('respect_rules (follow routing rules)')]
-				])
+				], null, '260px')
 			),
 			fieldRow(
 				_('Default Proxy Group'),
 				_('Default proxy group for Real-IP mode and override fallback; leave empty to use the MATCH target group.'),
-				this.buildInput('default_proxy_group')
+				this.buildInput('default_proxy_group', '260px')
 			),
 			fieldRow(
 				_('Direct DNS Upstreams'),
 				_('One upstream per line. The direct axis handles CN and direct rules; when auto_isp_dns is available, system-detected DNS takes precedence.'),
-				this.buildTextarea('direct_dns_text', 4)
+				this.buildTextarea('direct_dns_text', 4, chordUI.WIDTH.TEXTAREA)
 			),
 			fieldRow(
 				_('Proxy DNS Upstreams'),
 				_('One upstream per line. The proxy axis resolves overseas and proxied domains to avoid DNS leaks.'),
-				this.buildTextarea('proxy_dns_text', 4)
+				this.buildTextarea('proxy_dns_text', 4, chordUI.WIDTH.TEXTAREA)
 			)
-		]));
+		]);
+	},
 
+	buildManualSection: function() {
+		var self = this;
+		var locked = this.isLocked();
 		var manualChildren = [];
 
 		if (locked) {
@@ -643,51 +652,68 @@ return view.extend({
 			fieldRow(
 				_('Fake-IP Filter Rules'),
 				_('Active in Manual mode. One fake-ip-filter rule per line in priority order. Order semantics: Allow → Direct → Proxy → Block/Adblock → local and direct rules → MATCH,fake-ip.'),
-				this.buildTextarea('fake_ip_filter_text', 6)
+				this.buildTextarea('fake_ip_filter_text', 6, chordUI.WIDTH.TEXTAREA)
 			),
 			fieldRow(
 				_('nameserver-policy'),
 				_('Active in Manual mode. One "key = value" per line. Explicit domain keys take precedence over rule-set: keys, useful for Allow exceptions.'),
-				this.buildTextarea('nameserver_policy_text', 6)
+				this.buildTextarea('nameserver_policy_text', 6, chordUI.WIDTH.TEXTAREA)
 			)
 		);
 
-		children.push(E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('Manual Axis (Advanced)')),
-			E('div', {}, manualChildren)
-		]));
+		return E('div', {}, [
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Manual Axis (Advanced)')),
+				E('div', {}, manualChildren)
+			]),
+			this.buildPreviewSection()
+		]);
+	},
 
-		return E('div', {}, children);
+	buildPreviewSection: function() {
+		var self = this;
+
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('DNS Compile Preview and Auto-Derivation')),
+			E('p', { 'class': 'cbi-value-description' },
+				_('"Preview DNS Compile" calls chord-helper preview-dns to show generated filter rules, nameserver-policy, and full DNS YAML. "Import Auto-Derived Results" writes derived results into UCI manual fields.')),
+			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;' }, [
+				E('button', {
+					'class': 'btn cbi-button cbi-button-action',
+					'click': function() { self.showPreview(); }
+				}, _('Preview DNS Compile')),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-apply',
+					'click': function() { self.requestImportAuto(); }
+				}, _('Import Auto-Derived Results')),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-reset',
+					'click': function() { self.requestReset(); }
+				}, _('Reset to Auto'))
+			])
+		]);
 	},
 
 	buildContent: function() {
 		var self = this;
 
+		chordUI.ensureStyles();
+		if (!this.activeTab)
+			this.activeTab = 'resolution';
+
+		var tabsEl = chordUI.tabs([
+			{ key: 'resolution', label: _('Dual-Axis Resolution'), content: this.buildResolutionSection() },
+			{ key: 'access', label: _('Access & Ports'), content: this.buildAccessModeSection() },
+			{ key: 'manual', label: _('Manual Rules & Preview'), content: this.buildManualSection() }
+		], this.activeTab, function(key) {
+			self.activeTab = key;
+		});
+
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Chord DNS Settings')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Configure DNS access mode, Fake-IP / Real-IP resolution axis, and Auto / Manual rule axis. Save & Apply recompiles and validates the configuration.')),
-			this.buildDnsSection(),
-			this.buildAccessModeSection(),
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('DNS Compile Preview and Auto-Derivation')),
-				E('p', { 'class': 'cbi-value-description' },
-					_('"Preview DNS Compile" calls chord-helper preview-dns to show generated filter rules, nameserver-policy, and full DNS YAML. "Import Auto-Derived Results" writes derived results into UCI manual fields.')),
-				E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;' }, [
-					E('button', {
-						'class': 'btn cbi-button cbi-button-action',
-						'click': function() { self.showPreview(); }
-					}, _('Preview DNS Compile')),
-					E('button', {
-						'class': 'btn cbi-button cbi-button-apply',
-						'click': function() { self.requestImportAuto(); }
-					}, _('Import Auto-Derived Results')),
-					E('button', {
-						'class': 'btn cbi-button cbi-button-reset',
-						'click': function() { self.requestReset(); }
-					}, _('Reset to Auto'))
-				])
-			]),
+			tabsEl,
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px;' }, [
 					E('button', {

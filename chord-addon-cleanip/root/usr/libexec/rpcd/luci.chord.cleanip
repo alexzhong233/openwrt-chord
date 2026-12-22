@@ -1,0 +1,398 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+#
+# rpcd backend for luci-app-chord-cleanip (ubus object: luci.chord.cleanip).
+#
+# Methods:
+#   status, run_audit, stop_audit, audit_log, results, agg_stats,
+#   flush_agg, clear_agg, apply
+
+. /usr/share/libubox/jshn.sh
+
+BIN=/usr/bin/chord-cleanip
+INIT=/etc/init.d/chord-cleanip
+RUN_DIR=/tmp/chord-cleanip
+CONFIG_JSON=$RUN_DIR/config.json
+AUDIT_PID=$RUN_DIR/audit.pid
+AUDIT_LOG=$RUN_DIR/audit.log
+RESULTS=$RUN_DIR/results.json
+AGG_DIR=$RUN_DIR/agg
+SUMMARY=$AGG_DIR/summary.json
+MONITOR_PID=$RUN_DIR/monitor.pid
+
+REQUEST='{}'
+
+load_request() {
+	json_load "$REQUEST" 2>/dev/null || json_init
+}
+
+strip_digits() {
+	printf '%s' "$1" | tr -cd '0-9'
+}
+
+clamp_int() {
+	local value="$1"
+	local def="$2"
+	local min="$3"
+	local max="$4"
+	value="$(strip_digits "$value")"
+	[ -n "$value" ] || value="$def"
+	value="$(printf '%s' "$value" | sed 's/^0*//')"
+	[ -n "$value" ] || value=0
+	[ "$value" -lt "$min" ] && value="$min"
+	[ "$value" -gt "$max" ] && value="$max"
+	printf '%s' "$value"
+}
+
+detect_pid() {
+	local mode="$1"
+	local pidfile="$2"
+	local p cmd
+
+	if [ -f "$pidfile" ]; then
+		p="$(strip_digits "$(cat "$pidfile" 2>/dev/null)")"
+		if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
+			printf '%s' "$p"
+			return 0
+		fi
+	fi
+	for p in $(pidof chord-cleanip 2>/dev/null); do
+		cmd="$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)"
+		case " $cmd " in
+			*" $mode "*) printf '%s' "$p"; return 0 ;;
+		esac
+	done
+	return 1
+}
+
+file_mtime() {
+	if [ -f "$1" ]; then
+		stat -c %Y "$1" 2>/dev/null || date -r "$1" +%s 2>/dev/null || echo 0
+	else
+		echo 0
+	fi
+}
+
+ensure_config() {
+	if [ -x "$INIT" ]; then
+		"$INIT" export_config >/dev/null 2>&1 || true
+	fi
+	[ -s "$CONFIG_JSON" ]
+}
+
+emit_error() {
+	json_init
+	json_add_boolean ok 0
+	json_add_string error "$1"
+	json_dump
+}
+
+method_status() {
+	local monitor_pid audit_pid results_ready=0 pure_ready=0 log_exists=0
+	local persist persist_dir agg_dir hits_total=0 hits_unique=0
+	local dns_total=0 dns_unique=0 errs_total=0 errs_unique=0 cursor=0
+	local summary_ts=0 last_event=0 log_level=info _v=''
+
+	monitor_pid="$(detect_pid monitor "$MONITOR_PID" 2>/dev/null || true)"
+	audit_pid="$(detect_pid audit "$AUDIT_PID" 2>/dev/null || true)"
+	[ -s "$RESULTS" ] && results_ready=1
+	[ -s "/etc/chord/proxy_provider/cleanip-pure.yaml" ] && pure_ready=1
+	[ -f "$AUDIT_LOG" ] && log_exists=1
+
+	persist="$(uci -q get chord_cleanip.monitor.persist 2>/dev/null || true)"
+	[ -n "$persist" ] || persist=0
+	persist_dir="$(uci -q get chord_cleanip.monitor.persist_dir 2>/dev/null || true)"
+	[ -n "$persist_dir" ] || persist_dir=/etc/chord/cleanip/agg
+	log_level="$(uci -q get chord_cleanip.monitor.log_level 2>/dev/null || true)"
+	[ -n "$log_level" ] || log_level=info
+	agg_dir="$AGG_DIR"
+
+	if [ -f "$SUMMARY" ]; then
+		if json_load "$(cat "$SUMMARY" 2>/dev/null)" 2>/dev/null; then
+			_v=''; json_get_var _v hits_total; [ -n "$_v" ] && hits_total="$_v"
+			_v=''; json_get_var _v hits_unique; [ -n "$_v" ] && hits_unique="$_v"
+			_v=''; json_get_var _v dns_total; [ -n "$_v" ] && dns_total="$_v"
+			_v=''; json_get_var _v dns_unique; [ -n "$_v" ] && dns_unique="$_v"
+			_v=''; json_get_var _v errs_total; [ -n "$_v" ] && errs_total="$_v"
+			_v=''; json_get_var _v errs_unique; [ -n "$_v" ] && errs_unique="$_v"
+			_v=''; json_get_var _v cursor; [ -n "$_v" ] && cursor="$_v"
+			_v=''; json_get_var _v timestamp; [ -n "$_v" ] && summary_ts="$_v"
+			_v=''; json_get_var _v last_event; [ -n "$_v" ] && last_event="$_v"
+			_v=''; json_get_var _v persist_dir; [ -n "$_v" ] && [ "$persist_dir" = "/etc/chord/cleanip/agg" ] && persist_dir="$_v"
+		fi
+	fi
+
+	json_init
+	json_add_boolean ok 1
+	if [ -n "$monitor_pid" ]; then
+		json_add_boolean monitor_running 1
+		json_add_int monitor_pid "$monitor_pid"
+	else
+		json_add_boolean monitor_running 0
+		json_add_int monitor_pid 0
+	fi
+	if [ -n "$audit_pid" ]; then
+		json_add_boolean audit_running 1
+		json_add_int audit_pid "$audit_pid"
+	else
+		json_add_boolean audit_running 0
+		json_add_int audit_pid 0
+	fi
+	json_add_boolean results_ready "$results_ready"
+	json_add_int results_mtime "$(file_mtime "$RESULTS")"
+	json_add_boolean audit_log_exists "$log_exists"
+	json_add_boolean pure_file_exists "$pure_ready"
+	json_add_boolean persist "$persist"
+	json_add_string persist_dir "$persist_dir"
+	json_add_string agg_dir "$agg_dir"
+	json_add_string log_level "$log_level"
+	json_add_int hits_total "$hits_total"
+	json_add_int hits_unique "$hits_unique"
+	json_add_int dns_total "$dns_total"
+	json_add_int dns_unique "$dns_unique"
+	json_add_int errs_total "$errs_total"
+	json_add_int errs_unique "$errs_unique"
+	json_add_int cursor "$cursor"
+	json_add_int summary_timestamp "$summary_ts"
+	json_add_int last_event "$last_event"
+	json_dump
+}
+
+method_run_audit() {
+	local pid
+
+	pid="$(detect_pid audit "$AUDIT_PID" 2>/dev/null || true)"
+	if [ -n "$pid" ]; then
+		json_init
+		json_add_boolean ok 1
+		json_add_boolean already_running 1
+		json_add_int pid "$pid"
+		json_dump
+		return 0
+	fi
+	if [ ! -x "$BIN" ]; then
+		emit_error "chord-cleanip binary is missing"
+		return 0
+	fi
+	if ! ensure_config; then
+		emit_error "unable to generate runtime config"
+		return 0
+	fi
+	mkdir -p "$RUN_DIR" "$RUN_DIR/agg"
+	: > "$AUDIT_LOG"
+	if command -v nohup >/dev/null 2>&1; then
+		nohup "$BIN" audit --config "$CONFIG_JSON" </dev/null >>"$AUDIT_LOG" 2>&1 &
+	else
+		"$BIN" audit --config "$CONFIG_JSON" </dev/null >>"$AUDIT_LOG" 2>&1 &
+	fi
+	pid=$!
+	printf '%s\n' "$pid" > "$AUDIT_PID"
+
+	json_init
+	json_add_boolean ok 1
+	json_add_boolean already_running 0
+	json_add_int pid "$pid"
+	json_add_string log "$AUDIT_LOG"
+	json_dump
+}
+
+method_stop_audit() {
+	local pid
+
+	pid="$(detect_pid audit "$AUDIT_PID" 2>/dev/null || true)"
+	if [ -z "$pid" ]; then
+		rm -f "$AUDIT_PID"
+		json_init
+		json_add_boolean ok 1
+		json_add_boolean stopped 0
+		json_add_int pid 0
+		json_dump
+		return 0
+	fi
+	kill -TERM "$pid" 2>/dev/null || true
+	sleep 1 2>/dev/null || true
+	if kill -0 "$pid" 2>/dev/null; then
+		kill -KILL "$pid" 2>/dev/null || true
+	fi
+	rm -f "$AUDIT_PID"
+	json_init
+	json_add_boolean ok 1
+	json_add_boolean stopped 1
+	json_add_int pid "$pid"
+	json_dump
+}
+
+method_audit_log() {
+	local lines=200 logtext='' pid=''
+
+	load_request
+	json_get_var lines lines
+	lines="$(clamp_int "$lines" 200 1 2000)"
+	if [ -f "$AUDIT_LOG" ]; then
+		logtext="$(tail -n "$lines" "$AUDIT_LOG" 2>/dev/null)"
+	fi
+	pid="$(detect_pid audit "$AUDIT_PID" 2>/dev/null || true)"
+	json_init
+	json_add_boolean ok 1
+	if [ -n "$pid" ]; then
+		json_add_boolean running 1
+		json_add_int pid "$pid"
+	else
+		json_add_boolean running 0
+		json_add_int pid 0
+	fi
+	json_add_int lines "$lines"
+	json_add_string log "$logtext"
+	json_dump
+}
+
+method_results() {
+	if [ ! -s "$RESULTS" ]; then
+		emit_error "no audit results available"
+		return 0
+	fi
+	case "$(head -c 1 "$RESULTS" 2>/dev/null)" in
+		'{')
+			cat "$RESULTS"
+			printf '\n'
+			;;
+		*)
+			emit_error "results file is not valid JSON"
+			;;
+	esac
+}
+
+method_agg_stats() {
+	local kind='hits' q='' page=1 page_size=25 out='' rc=0
+
+	load_request
+	json_get_var kind kind
+	json_get_var q q
+	json_get_var page page
+	json_get_var page_size page_size
+	case "$kind" in
+		hits|dns|errs) ;;
+		*) kind=hits ;;
+	esac
+	page="$(clamp_int "$page" 1 1 100000)"
+	page_size="$(clamp_int "$page_size" 25 1 200)"
+	if [ ! -x "$BIN" ]; then
+		emit_error "chord-cleanip binary is missing"
+		return 0
+	fi
+	mkdir -p "$AGG_DIR"
+	out="$("$BIN" query-agg --dir "$AGG_DIR" --kind "$kind" --q "$q" --page "$page" --page-size "$page_size" 2>&1)"
+	rc=$?
+	if [ "$rc" -eq 0 ]; then
+		case "$out" in
+			'{'*) printf '%s\n' "$out" ;;
+			*) emit_error "query-agg returned invalid JSON" ;;
+		esac
+	else
+		emit_error "$(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"
+	fi
+}
+
+method_flush_agg() {
+	local pid
+
+	pid="$(detect_pid monitor "$MONITOR_PID" 2>/dev/null || true)"
+	if [ -z "$pid" ]; then
+		emit_error "monitor is not running"
+		return 0
+	fi
+	if ! kill -USR1 "$pid" 2>/dev/null; then
+		emit_error "failed to signal monitor"
+		return 0
+	fi
+	json_init
+	json_add_boolean ok 1
+	json_add_boolean flushed 1
+	json_add_int pid "$pid"
+	json_dump
+}
+
+method_clear_agg() {
+	local pid
+
+	pid="$(detect_pid monitor "$MONITOR_PID" 2>/dev/null || true)"
+	if [ -n "$pid" ]; then
+		if kill -USR2 "$pid" 2>/dev/null; then
+			json_init
+			json_add_boolean ok 1
+			json_add_boolean cleared 1
+			json_add_boolean running 1
+			json_add_int pid "$pid"
+			json_dump
+			return 0
+		fi
+	fi
+	mkdir -p "$AGG_DIR"
+	rm -f "$AGG_DIR/hits.tsv" "$AGG_DIR/dns.tsv" "$AGG_DIR/errs.tsv" "$SUMMARY"
+	json_init
+	json_add_boolean ok 1
+	json_add_boolean cleared 1
+	json_add_boolean running 0
+	json_add_int pid 0
+	json_dump
+}
+
+method_apply() {
+	local out='' rc=0
+
+	if [ ! -x "$INIT" ]; then
+		emit_error "init script is missing"
+		return 0
+	fi
+	out="$("$INIT" restart 2>&1)"
+	rc=$?
+	json_init
+	if [ "$rc" -eq 0 ]; then
+		json_add_boolean ok 1
+	else
+		json_add_boolean ok 0
+		json_add_string error "service restart failed"
+	fi
+	json_add_string output "$(printf '%s' "$out" | cut -c1-2000)"
+	json_dump
+}
+
+list_methods() {
+	cat <<'EOF'
+{
+	"status": {},
+	"run_audit": {},
+	"stop_audit": {},
+	"audit_log": { "lines": "integer" },
+	"results": {},
+	"agg_stats": { "kind": "string", "q": "string", "page": "integer", "page_size": "integer" },
+	"flush_agg": {},
+	"clear_agg": {},
+	"apply": {}
+}
+EOF
+}
+
+call_method() {
+	local method="$1"
+	REQUEST="$(cat 2>/dev/null || true)"
+	[ -n "$REQUEST" ] || REQUEST='{}'
+	case "$method" in
+		status) method_status ;;
+		run_audit) method_run_audit ;;
+		stop_audit) method_stop_audit ;;
+		audit_log) method_audit_log ;;
+		results) method_results ;;
+		agg_stats) method_agg_stats ;;
+		flush_agg) method_flush_agg ;;
+		clear_agg) method_clear_agg ;;
+		apply) method_apply ;;
+		*) emit_error "unknown method: $method" ;;
+	esac
+}
+
+case "$1" in
+	list) list_methods ;;
+	call) call_method "$2" ;;
+	*) echo '{"ok":false,"error":"unsupported invocation"}' ; exit 1 ;;
+esac

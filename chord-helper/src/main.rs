@@ -12,7 +12,9 @@ const USAGE: &str = r#"chord-helper <command> [options]
 
 Commands:
   compile      --profile <path> --config-json <path> --output <path> [--resolv <path>]
+               [--overrides-dir /etc/chord/overrides.d]
   preview-dns  --profile <path> --config-json <path> [--resolv <path>]
+               [--overrides-dir /etc/chord/overrides.d]
   list-groups  --profile <path>
   daemon       --tap-listen <addr:port> --upstream <addr:port> --api-listen <addr:port>
                [--ring-capacity 2000] [--leases /tmp/dhcp.leases] [--hosts /etc/hosts]
@@ -68,6 +70,8 @@ fn require_flag(flags: &[(String, String)], name: &str) -> Result<String, String
     get_flag(flags, name).ok_or_else(|| format!("missing required --{name}"))
 }
 
+const DEFAULT_OVERRIDES_DIR: &str = "/etc/chord/overrides.d";
+
 fn load_config(path: &str) -> Result<ChordConfig, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("unable to read config JSON {path}: {e}"))?;
@@ -96,8 +100,11 @@ fn cmd_compile(flags: &[(String, String)]) -> Result<(), String> {
     let config_path = require_flag(flags, "config-json")?;
     let output_path = require_flag(flags, "output")?;
     let resolv_path = get_flag(flags, "resolv");
+    let overrides_dir =
+        get_flag(flags, "overrides-dir").unwrap_or_else(|| DEFAULT_OVERRIDES_DIR.into());
 
-    let cfg = load_config(&config_path)?;
+    let mut cfg = load_config(&config_path)?;
+    cfg.load_addons(Path::new(&overrides_dir));
     let profile_yaml = load_profile(&profile_path)?;
     let resolv = resolv_path.as_deref().map(Path::new);
     let outcome = compiler::compile_yaml(&profile_yaml, &cfg, resolv)
@@ -139,8 +146,11 @@ fn cmd_preview_dns(flags: &[(String, String)]) -> Result<(), String> {
     let profile_path = require_flag(flags, "profile")?;
     let config_path = require_flag(flags, "config-json")?;
     let resolv_path = get_flag(flags, "resolv");
+    let overrides_dir =
+        get_flag(flags, "overrides-dir").unwrap_or_else(|| DEFAULT_OVERRIDES_DIR.into());
 
-    let cfg = load_config(&config_path)?;
+    let mut cfg = load_config(&config_path)?;
+    cfg.load_addons(Path::new(&overrides_dir));
     let profile_yaml = load_profile(&profile_path)?;
     let resolv = resolv_path.as_deref().map(Path::new);
     let preview = compiler::preview_dns_yaml(&profile_yaml, &cfg, resolv)

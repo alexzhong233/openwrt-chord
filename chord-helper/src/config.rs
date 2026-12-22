@@ -1,4 +1,5 @@
 use serde_json::{Map, Value as JsonValue};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
 pub struct ChordConfig {
@@ -7,6 +8,48 @@ pub struct ChordConfig {
     pub dns: DnsConfig,
     pub adblock: AdblockConfig,
     pub overrides: Vec<OverrideRule>,
+    pub addons: AddonConfig,
+}
+
+/// Origin of a generated rule, surfaced in `rule_preview`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleSource {
+    UserOverride,
+    Addon,
+    Adblock,
+    ProfileBuiltin,
+    SystemDefault,
+}
+
+impl RuleSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UserOverride => "user_override",
+            Self::Addon => "addon",
+            Self::Adblock => "adblock",
+            Self::ProfileBuiltin => "profile_builtin",
+            Self::SystemDefault => "system_default",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AddonConfig {
+    pub overrides: Vec<OverrideRule>,
+    pub hosts: Vec<AddonHost>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddonHost {
+    pub domain: String,
+    pub targets: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SourcedOverride {
+    pub rule: OverrideRule,
+    pub source: RuleSource,
 }
 
 #[derive(Debug, Clone)]
@@ -198,6 +241,7 @@ impl Default for ChordConfig {
             dns: DnsConfig::default(),
             adblock: AdblockConfig::default(),
             overrides: Vec::new(),
+            addons: AddonConfig::default(),
         }
     }
 }
@@ -269,6 +313,190 @@ impl ChordConfig {
 
     pub fn manual_dns_locked(&self) -> bool {
         parse_bool(&self.dns.manual_dirty)
+    }
+
+    /// Load addon drop-in JSON files from `dir` into `self.addons`.
+    pub fn load_addons(&mut self, dir: &Path) {
+        self.addons = load_addons_from_dir(dir);
+    }
+
+    /// UCI overrides tagged as `user_override`, followed by addon overrides.
+    pub fn merged_overrides(&self, user_overrides: &[OverrideRule]) -> Vec<SourcedOverride> {
+        let mut out = Vec::with_capacity(user_overrides.len() + self.addons.overrides.len());
+        for rule in user_overrides {
+            out.push(SourcedOverride {
+                rule: rule.clone(),
+                source: RuleSource::UserOverride,
+            });
+        }
+        for rule in &self.addons.overrides {
+            out.push(SourcedOverride {
+                rule: rule.clone(),
+                source: RuleSource::Addon,
+            });
+        }
+        out
+    }
+}
+
+pub fn load_addons_from_dir(dir: &Path) -> AddonConfig {
+    let mut out = AddonConfig::default();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return out,
+    };
+    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.to_ascii_lowercase().ends_with(".json") {
+            continue;
+        }
+        files.push((name, path));
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+
+    for (name, path) in files {
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) => {
+                out.warnings
+                    .push(format!("addon file {name} skipped: unable to read: {e}"));
+                continue;
+            }
+        };
+        let value: JsonValue = match serde_json::from_str(text.trim_start_matches('\u{FEFF}')) {
+            Ok(value) => value,
+            Err(e) => {
+                out.warnings
+                    .push(format!("addon file {name} skipped: invalid JSON: {e}"));
+                continue;
+            }
+        };
+        parse_addon_document(&value, &name, &mut out);
+    }
+    out
+}
+
+fn parse_addon_document(value: &JsonValue, name: &str, out: &mut AddonConfig) {
+    let Some(obj) = value.as_object() else {
+        out.warnings
+            .push(format!("addon file {name} skipped: root must be a JSON object"));
+        return;
+    };
+
+    if let Some(v) = obj.get("overrides") {
+        match v {
+            JsonValue::Null => {}
+            JsonValue::Array(items) => {
+                for item in items {
+                    parse_addon_override(item, name, out);
+                }
+            }
+            _ => out
+                .warnings
+                .push(format!("addon file {name}: 'overrides' must be an array")),
+        }
+    }
+
+    if let Some(v) = obj.get("hosts") {
+        match v {
+            JsonValue::Null => {}
+            JsonValue::Object(map) => {
+                for (domain, targets) in map {
+                    parse_addon_host(domain, targets, name, out);
+                }
+            }
+            _ => out
+                .warnings
+                .push(format!("addon file {name}: 'hosts' must be an object")),
+        }
+    }
+}
+
+fn parse_addon_override(value: &JsonValue, name: &str, out: &mut AddonConfig) {
+    let Some(obj) = value.as_object() else {
+        out.warnings
+            .push(format!("addon file {name}: override entry must be an object"));
+        return;
+    };
+    let action_str = obj
+        .get("action")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+    let Some(action) = OverrideAction::parse(action_str) else {
+        out.warnings.push(format!(
+            "addon file {name}: invalid override action '{action_str}'"
+        ));
+        return;
+    };
+    let domain = obj
+        .get("domain")
+        .and_then(JsonValue::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let Some(domain) = domain else {
+        out.warnings
+            .push(format!("addon file {name}: override entry missing domain"));
+        return;
+    };
+    let target_group = obj
+        .get("target_group")
+        .and_then(JsonValue::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    out.overrides.push(OverrideRule {
+        action,
+        domain: domain.to_string(),
+        target_group,
+    });
+}
+
+fn parse_addon_host(domain: &str, value: &JsonValue, name: &str, out: &mut AddonConfig) {
+    let domain = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+    if domain.is_empty() {
+        return;
+    }
+    let mut targets: Vec<String> = Vec::new();
+    match value {
+        JsonValue::String(s) => {
+            let t = s.trim();
+            if !t.is_empty() {
+                targets.push(t.to_string());
+            }
+        }
+        JsonValue::Array(arr) => {
+            for item in arr {
+                let Some(s) = item.as_str() else {
+                    continue;
+                };
+                let t = s.trim();
+                if !t.is_empty() && !targets.iter().any(|x| x == t) {
+                    targets.push(t.to_string());
+                }
+            }
+        }
+        _ => {
+            out.warnings
+                .push(format!("addon file {name}: invalid host target for '{domain}'"));
+            return;
+        }
+    }
+    if targets.is_empty() {
+        return;
+    }
+    if let Some(existing) = out.hosts.iter_mut().find(|h| h.domain == domain) {
+        for t in targets {
+            if !existing.targets.iter().any(|x| x == &t) {
+                existing.targets.push(t);
+            }
+        }
+    } else {
+        out.hosts.push(AddonHost { domain, targets });
     }
 }
 
@@ -631,6 +859,7 @@ fn parse_override_section(opts: &Map<String, JsonValue>, out: &mut Vec<OverrideR
             domain: domain.to_string(),
             target_group: target.clone(),
         });
+        // parsed from UCI; source is tracked by ChordConfig::merged_overrides
     }
 }
 

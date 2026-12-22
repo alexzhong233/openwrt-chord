@@ -5,6 +5,7 @@
 'require rpc';
 'require uci';
 'require poll';
+'require chord.ui as chordUI';
 
 var callUpdateAdblock = rpc.declare({
 	object: 'luci.chord',
@@ -208,14 +209,12 @@ function formatLatency(us) {
 
 function statCard(label, value, hint) {
 	var children = [
-		E('div', { 'style': 'font-size: 85%; opacity: 0.75;' }, label),
-		E('div', { 'style': 'font-size: 150%; font-weight: 600; margin-top: 4px; word-break: break-all;' }, String(value))
+		E('div', { 'class': 'chord-stat-label' }, label),
+		E('div', { 'class': 'chord-stat-value' }, String(value))
 	];
 	if (hint)
-		children.push(E('div', { 'style': 'font-size: 80%; opacity: 0.65; margin-top: 2px;' }, hint));
-	return E('div', {
-		'style': 'flex: 1 1 150px; min-width: 150px; padding: 10px 14px; border: 1px solid rgba(128,128,128,0.35); border-radius: 6px;'
-	}, children);
+		children.push(E('div', { 'class': 'chord-stat-hint' }, hint));
+	return E('div', { 'class': 'chord-stat' }, children);
 }
 
 return view.extend({
@@ -245,6 +244,10 @@ return view.extend({
 		this.logsResult = data.logsResult || { items: [], error: null };
 		this.presetIds = this.buildPresetIds();
 		this.customPresetInput = '';
+		this.activeTab = this.activeTab || 'logs';
+		this.logPage = 1;
+		this.logPageSize = 25;
+		this._paused = false;
 		this._updating = false;
 		this._quickBusy = false;
 		this._pollBusy = false;
@@ -424,7 +427,7 @@ return view.extend({
 		var customInput = E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'style': 'width: 16em; font-family: monospace;',
+			'style': 'width: 100%; max-width: 260px; box-sizing: border-box; font-family: monospace;',
 			'placeholder': _('Enter custom preset ID'),
 			'value': this.customPresetInput || ''
 		});
@@ -486,7 +489,7 @@ return view.extend({
 		var customInput = E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'style': 'width: 16em; font-family: monospace;',
+			'style': 'width: 100%; max-width: 260px; box-sizing: border-box; font-family: monospace;',
 			'placeholder': _('Enter custom preset ID'),
 			'value': this.customPresetInput || ''
 		});
@@ -562,9 +565,7 @@ return view.extend({
 			? String(topBlocked[0].domain || '—') + ' (' + String(topBlocked[0].count || 0) + ')'
 			: '—';
 
-		this.statsBox.appendChild(E('div', {
-			'style': 'display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px;'
-		}, [
+		this.statsBox.appendChild(E('div', { 'class': 'chord-stat-strip' }, [
 			statCard(_('Total Queries'), total),
 			statCard(_('Blocked'), blocked),
 			statCard(_('Block Rate'), (rate * 100).toFixed(1) + '%'),
@@ -581,9 +582,11 @@ return view.extend({
 			'type': 'text',
 			'class': 'cbi-input-text',
 			'placeholder': _('Domain keyword'),
-			'style': 'width: 14em;',
 			'value': f.q || ''
 		});
+		qInput.style.width = '180px';
+		qInput.style.maxWidth = '200px';
+		qInput.style.boxSizing = 'border-box';
 		qInput.addEventListener('input', function() { f.q = qInput.value; });
 		qInput.addEventListener('keydown', function(ev) {
 			if (ev.key === 'Enter') {
@@ -596,9 +599,11 @@ return view.extend({
 			'type': 'text',
 			'class': 'cbi-input-text',
 			'placeholder': _('Client IP or name'),
-			'style': 'width: 14em;',
 			'value': f.client || ''
 		});
+		clientInput.style.width = '180px';
+		clientInput.style.maxWidth = '200px';
+		clientInput.style.boxSizing = 'border-box';
 		clientInput.addEventListener('input', function() { f.client = clientInput.value; });
 		clientInput.addEventListener('keydown', function(ev) {
 			if (ev.key === 'Enter') {
@@ -608,6 +613,9 @@ return view.extend({
 		});
 
 		var statusSel = E('select', { 'class': 'cbi-input-select' });
+		statusSel.style.width = '100%';
+		statusSel.style.maxWidth = '160px';
+		statusSel.style.boxSizing = 'border-box';
 		[
 			['', _('All statuses')],
 			['blocked', _('Blocked')],
@@ -625,6 +633,9 @@ return view.extend({
 		});
 
 		var limitSel = E('select', { 'class': 'cbi-input-select' });
+		limitSel.style.width = '100%';
+		limitSel.style.maxWidth = '100px';
+		limitSel.style.boxSizing = 'border-box';
 		[['100', '100'], ['200', '200'], ['500', '500'], ['1000', '1000']].forEach(function(opt) {
 			var o = E('option', { 'value': opt[0] }, opt[1]);
 			if (String(f.limit || '200') === opt[0])
@@ -641,20 +652,26 @@ return view.extend({
 			'click': function() { self.applyFilters(); }
 		}, _('Filter'));
 
+		this.pollToggleBtn = E('button', {
+			'class': 'btn cbi-button',
+			'click': function() { self.togglePoll(); }
+		}, _('Pause Auto-Refresh'));
+
 		this.logErrorBox = E('div', {});
 		this.logBody = E('tbody', {});
+		this.logPagerBox = E('div', {});
 
-		var table = E('table', { 'class': 'table', 'style': 'width: 100%; border-collapse: collapse; font-size: 92%;' }, [
+		var table = E('table', { 'class': 'table chord-compact-table' }, [
 			E('thead', {}, E('tr', {}, [
-				E('th', { 'style': 'text-align: left;' }, _('Time')),
-				E('th', { 'style': 'text-align: left;' }, _('Client')),
-				E('th', { 'style': 'text-align: left;' }, _('Domain')),
-				E('th', { 'style': 'text-align: left;' }, _('Type')),
-				E('th', { 'style': 'text-align: left;' }, _('Status')),
-				E('th', { 'style': 'text-align: left;' }, _('RCODE')),
-				E('th', { 'style': 'text-align: left;' }, _('Answer')),
-				E('th', { 'style': 'text-align: left;' }, _('Latency')),
-				E('th', { 'style': 'text-align: left;' }, _('Quick Override'))
+				E('th', {}, _('Time')),
+				E('th', {}, _('Client')),
+				E('th', {}, _('Domain')),
+				E('th', {}, _('Type')),
+				E('th', {}, _('Status')),
+				E('th', {}, _('RCODE')),
+				E('th', {}, _('Answer')),
+				E('th', {}, _('Latency')),
+				E('th', {}, _('Quick Override'))
 			])),
 			this.logBody
 		]);
@@ -662,7 +679,8 @@ return view.extend({
 		return E('div', { 'class': 'cbi-section' }, [
 			E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 10px;' }, [
 				E('h3', { 'style': 'margin: 0;' }, _('Live DNS Query Log')),
-				E('span', { 'style': 'font-size: 85%; opacity: 0.7;' }, _('Auto-refresh every 5 seconds'))
+				E('span', { 'style': 'font-size: 85%; opacity: 0.7;' }, _('Auto-refresh every 5 seconds')),
+				E('div', { 'style': 'margin-left: auto;' }, this.pollToggleBtn)
 			]),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Logs come from the DNS Tap in-memory ring buffer and keep the real client source IP. Add a direct, proxy, block, or allow top override for any domain in one click; the backend compiles, validates, and hot-reloads.')),
@@ -677,7 +695,8 @@ return view.extend({
 				filterBtn
 			]),
 			this.logErrorBox,
-			E('div', { 'style': 'overflow-x: auto;' }, table)
+			E('div', { 'style': 'overflow-x: auto;' }, table),
+			this.logPagerBox
 		]);
 	},
 
@@ -706,7 +725,18 @@ return view.extend({
 			}
 		}
 
+		if (this.logPagerBox) {
+			while (this.logPagerBox.firstChild)
+				this.logPagerBox.removeChild(this.logPagerBox.firstChild);
+		}
+
 		var items = (this.logsResult && Array.isArray(this.logsResult.items)) ? this.logsResult.items : [];
+		var pageSize = this.logPageSize || 25;
+		var pageCount = Math.max(1, Math.ceil(items.length / pageSize));
+		if (this.logPage > pageCount)
+			this.logPage = pageCount;
+		if (this.logPage < 1)
+			this.logPage = 1;
 
 		if (!items.length) {
 			var emptyText = (this.logsResult && this.logsResult.error)
@@ -718,7 +748,10 @@ return view.extend({
 			return;
 		}
 
-		items.forEach(function(item) {
+		var start = (this.logPage - 1) * pageSize;
+		var pageItems = items.slice(start, start + pageSize);
+
+		pageItems.forEach(function(item) {
 			var domain = trim(item.domain) || '—';
 			var answers = Array.isArray(item.answers) ? item.answers.join(', ') : (item.answers ? String(item.answers) : '');
 			var clientText = item.client_name
@@ -753,12 +786,30 @@ return view.extend({
 				E('td', {}, btnGroup)
 			]));
 		});
+
+		if (this.logPagerBox) {
+			this.logPagerBox.appendChild(chordUI.pager(
+				items.length,
+				this.logPage,
+				pageSize,
+				function(page) {
+					self.logPage = page;
+					self.renderLogRows();
+				},
+				function(size) {
+					self.logPageSize = size;
+					self.logPage = 1;
+					self.renderLogRows();
+				}
+			));
+		}
 	},
 
 	applyFilters: function() {
 		if (!this.logBody)
 			return Promise.resolve();
 		var self = this;
+		this.logPage = 1;
 		while (this.logBody.firstChild)
 			this.logBody.removeChild(this.logBody.firstChild);
 		this.logBody.appendChild(E('tr', {}, [
@@ -768,6 +819,12 @@ return view.extend({
 			self.logsResult = res;
 			self.renderLogRows();
 		});
+	},
+
+	togglePoll: function() {
+		this._paused = !this._paused;
+		if (this.pollToggleBtn)
+			this.pollToggleBtn.textContent = this._paused ? _('Resume Auto-Refresh') : _('Pause Auto-Refresh');
 	},
 
 	refreshStats: function() {
@@ -842,14 +899,26 @@ return view.extend({
 	buildContent: function() {
 		var self = this;
 
+		chordUI.ensureStyles();
+
+		var logsPane = E('div', {}, [
+			this.buildStatsSection(),
+			this.buildLogsSection()
+		]);
+
+		var tabsEl = chordUI.tabs([
+			{ key: 'logs', label: _('Live Query Logs'), content: logsPane },
+			{ key: 'presets', label: _('.mrs Presets'), content: this.buildPresetsSection() },
+			{ key: 'settings', label: _('Adblock Settings'), content: this.buildSettingsSection() }
+		], this.activeTab, function(key) {
+			self.activeTab = key;
+		});
+
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Chord Adblock and Query Logs')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Manage single-core DNS-level adblock .mrs presets, blocking statistics, and live query logs from the DNS Tap.')),
-			this.buildSettingsSection(),
-			this.buildPresetsSection(),
-			this.buildStatsSection(),
-			this.buildLogsSection(),
+			tabsEl,
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px;' }, [
 					E('button', {
@@ -872,13 +941,14 @@ return view.extend({
 	render: function(data) {
 		var self = this;
 		this.initState(data);
+		chordUI.ensureStyles();
 		this.root = E('div', { 'class': 'chord-adblock-view' });
 		this.root.appendChild(this.buildContent());
 		this.renderStats();
 		this.renderLogRows();
 
 		poll.add(function() {
-			if (self._pollBusy)
+			if (self._pollBusy || self._paused)
 				return Promise.resolve();
 			self._pollBusy = true;
 			return Promise.all([self.refreshStats(), self.refreshLogs()]).then(function() {

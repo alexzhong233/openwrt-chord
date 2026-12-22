@@ -1,0 +1,28 @@
+{
+	"luci-app-chord-cleanip": {
+		"description": "Grant access to Chord Clean IP audit results, aggregated analytics and settings",
+		"read": {
+			"ubus": {
+				"luci.chord.cleanip": [
+					"status",
+					"audit_log",
+					"results",
+					"agg_stats"
+				]
+			},
+			"uci": ["chord_cleanip"]
+		},
+		"write": {
+			"ubus": {
+				"luci.chord.cleanip": [
+					"run_audit",
+					"stop_audit",
+					"flush_agg",
+					"clear_agg",
+					"apply"
+				]
+			},
+			"uci": ["chord_cleanip"]
+		}
+	}
+}
