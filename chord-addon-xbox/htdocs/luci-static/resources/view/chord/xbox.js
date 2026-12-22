@@ -5,6 +5,7 @@
 'require dom';
 'require rpc';
 'require uci';
+'require poll';
 'require chord.ui as chordUi';
 
 var callStatus = rpc.declare({
@@ -477,6 +478,8 @@ return view.extend({
 		this.platformInputs = {};
 		this.testStates = {};
 		this.selectedPlatform = PLATFORM_GROUPS[0].id;
+		this.activeTab = 'status';
+		this._pendingAutoSelectTicks = 0;
 		this.ensureTestStates();
 
 		var self = this;
@@ -497,11 +500,35 @@ return view.extend({
 				content: function() { return self.buildLogsPane(); }
 			}
 		], 'status', function(key) {
-			if (key === 'logs' && !self.logsLoaded)
-				self.loadLogs(false);
-			if (key === 'speed')
+			self.activeTab = key;
+			if (key === 'logs')
+				self.loadLogs(true, self.logsLoaded);
+			else if (key === 'status')
+				self.refreshStatus(false);
+			else if (key === 'speed')
 				self.populateSpeedDetail();
 		});
+
+		poll.add(function() {
+			if (self.activeTab === 'logs' && !self.logsLoading)
+				return self.loadLogs(true, true);
+			if (self._pendingAutoSelectTicks > 0 && !self.applying && !self._autoSelecting) {
+				self._pendingAutoSelectTicks--;
+				return self.reloadConfig().then(function() {
+					self.syncAllInputs();
+					return self.refreshStatus(false);
+				}).then(function() {
+					self.updateSpeedDetails();
+					var stillAuto = PLATFORM_GROUPS.some(function(g) {
+						var st = self.platformStatusEntry(g.id);
+						return st && st.enabled && st.mode === 'auto';
+					});
+					if (!stillAuto)
+						self._pendingAutoSelectTicks = 0;
+				}).catch(function() {});
+			}
+			return Promise.resolve();
+		}, 5);
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Game CDN Accelerator')),
@@ -1309,8 +1336,12 @@ return view.extend({
 			res = unwrapResult(res) || {};
 			if (res.ok === false || res.error)
 				notify('error', _('Apply failed: ') + errText(res));
-			else if (successMessage)
-				notify('info', successMessage);
+			else {
+				if (res.auto_select_pending)
+					self._pendingAutoSelectTicks = 12;
+				if (successMessage)
+					notify('info', successMessage);
+			}
 		}).catch(function(err) {
 			notify('error', _('Apply failed: ') + errText(err));
 		}).then(function() {
@@ -1379,7 +1410,7 @@ return view.extend({
 		]);
 	},
 
-	loadLogs: function(force) {
+	loadLogs: function(force, silent) {
 		var self = this;
 		if (this.logsLoading)
 			return Promise.resolve();
@@ -1389,20 +1420,24 @@ return view.extend({
 		this.logsLoaded = true;
 		this.logsLoading = true;
 		this.logsError = '';
-		if (this.logsRefreshBtn)
-			this.logsRefreshBtn.disabled = true;
-		this.renderLogsTable();
+		if (!silent) {
+			if (this.logsRefreshBtn)
+				this.logsRefreshBtn.disabled = true;
+			this.renderLogsTable();
+		}
 
 		return callLogs().then(function(res) {
 			res = unwrapResult(res) || {};
 			self.logs = Array.isArray(res.items) ? res.items : [];
-			self.logsPage = 1;
+			if (!silent)
+				self.logsPage = 1;
 			self.logsLoading = false;
 			if (self.logsRefreshBtn)
 				self.logsRefreshBtn.disabled = false;
 			self.renderLogsTable();
 		}, function(err) {
-			self.logs = [];
+			if (!silent)
+				self.logs = [];
 			self.logsError = errText(err);
 			self.logsLoading = false;
 			if (self.logsRefreshBtn)
