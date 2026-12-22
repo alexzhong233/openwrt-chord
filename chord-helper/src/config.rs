@@ -415,7 +415,7 @@ impl ChordConfig {
             out.push(AdblockPresetRule {
                 preset: preset.to_string(),
                 provider_name,
-                path: format!("/etc/chord/geodata/{preset}.mrs"),
+                path: format!("./geodata/{preset}.mrs"),
                 url,
             });
         }
@@ -440,9 +440,13 @@ impl ChordConfig {
                 } else {
                     let stem = strip_mrs_suffix(entry.rsplit('/').next().unwrap_or(entry));
                     let slug = safe_slug(stem);
+                    let path = entry
+                        .strip_prefix("/etc/chord/geodata/")
+                        .map(|rel| format!("./geodata/{rel}"))
+                        .unwrap_or_else(|| entry.to_string());
                     Some(CustomMrsRule {
                         provider_name: format!("custom_{slug}"),
-                        path: entry.to_string(),
+                        path,
                         url: None,
                     })
                 }
@@ -450,7 +454,7 @@ impl ChordConfig {
                 let slug = safe_slug(name);
                 Some(CustomMrsRule {
                     provider_name: format!("custom_{slug}"),
-                    path: format!("/etc/chord/geodata/custom_{slug}.mrs"),
+                    path: format!("./geodata/custom_{slug}.mrs"),
                     url: Some(url.to_string()),
                 })
             } else if is_valid_https_mrs_url(entry) {
@@ -458,7 +462,7 @@ impl ChordConfig {
                 let slug = safe_slug(base);
                 Some(CustomMrsRule {
                     provider_name: format!("custom_{slug}"),
-                    path: format!("/etc/chord/geodata/custom_{slug}.mrs"),
+                    path: format!("./geodata/custom_{slug}.mrs"),
                     url: Some(entry.to_string()),
                 })
             } else {
@@ -1741,16 +1745,16 @@ mod tests {
         let entries = cfg.custom_mrs_entries();
         assert_eq!(entries.len(), 3);
         assert_eq!(entries[0].provider_name, "custom_my_rules");
-        assert_eq!(entries[0].path, "/etc/chord/geodata/custom_my_rules.mrs");
+        assert_eq!(entries[0].path, "./geodata/custom_my_rules.mrs");
         assert_eq!(
             entries[0].url.as_deref(),
             Some("https://github.com/example/rules.mrs")
         );
         assert_eq!(entries[1].provider_name, "custom_local");
-        assert_eq!(entries[1].path, "/etc/chord/geodata/local.mrs");
+        assert_eq!(entries[1].path, "./geodata/local.mrs");
         assert!(entries[1].url.is_none());
         assert_eq!(entries[2].provider_name, "custom_ads_list");
-        assert_eq!(entries[2].path, "/etc/chord/geodata/custom_ads_list.mrs");
+        assert_eq!(entries[2].path, "./geodata/custom_ads_list.mrs");
         let sets = cfg.adblock_rule_sets();
         assert!(sets.contains(&"chord_adblock_anti_ad".to_string()));
         assert!(sets.contains(&"custom_my_rules".to_string()));
@@ -1758,7 +1762,7 @@ mod tests {
         let presets = cfg.adblock_preset_entries();
         assert_eq!(presets.len(), 1);
         assert_eq!(presets[0].provider_name, "chord_adblock_anti_ad");
-        assert_eq!(presets[0].path, "/etc/chord/geodata/anti_ad.mrs");
+        assert_eq!(presets[0].path, "./geodata/anti_ad.mrs");
         assert!(presets[0].url.ends_with("/category-ads-all.mrs"));
 
         let mut disabled = cfg.clone();

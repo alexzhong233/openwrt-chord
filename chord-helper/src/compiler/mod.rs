@@ -1448,7 +1448,7 @@ dns:
         );
         assert_eq!(
             yaml_map_get(preset, "path").and_then(Value::as_str),
-            Some("/etc/chord/geodata/anti_ad.mrs")
+            Some("./geodata/anti_ad.mrs")
         );
         let custom = yaml_map_get(providers, "custom_my_rules")
             .and_then(Value::as_mapping)
@@ -1467,14 +1467,14 @@ dns:
         );
         assert_eq!(
             yaml_map_get(custom, "path").and_then(Value::as_str),
-            Some("/etc/chord/geodata/custom_my_rules.mrs")
+            Some("./geodata/custom_my_rules.mrs")
         );
         let local = yaml_map_get(providers, "custom_local")
             .and_then(Value::as_mapping)
             .unwrap();
         assert_eq!(
             yaml_map_get(local, "path").and_then(Value::as_str),
-            Some("/etc/chord/geodata/local.mrs")
+            Some("./geodata/local.mrs")
         );
 
         assert!(outcome
