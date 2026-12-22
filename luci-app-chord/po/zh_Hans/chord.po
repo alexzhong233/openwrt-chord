@@ -2475,3 +2475,21 @@ msgstr "当前无生效的 inet chord 规则表"
 
 msgid "Failed to load active nftables"
 msgstr "加载生效 nftables 失败"
+
+msgid "Fake-IP returns synthetic addresses for proxied domains except filter matches. Redir-Host returns real IP addresses and lets routing rules choose where traffic goes."
+msgstr "Fake-IP 为境外代理域名返回虚拟地址，国内/白名单走真实 IP（响应更快）；Redir-Host 全部返回真实 IP 再由路由规则分流。"
+
+msgid "Redir-Host (return real IP, route by rules)"
+msgstr "Redir-Host（返回真实 IP，按规则分流）"
+
+msgid "Overseas Redir-Host DNS routing mode"
+msgstr "Redir-Host 境外解析走法"
+
+msgid "In Redir-Host mode, \"Append proxy group suffix\" adds #<default proxy group> to proxy DNS upstreams. \"Follow routing rules\" enables respect-rules so DNS queries use the routing rules."
+msgstr "在 Redir-Host 模式下，“按默认代理组走”会为境外 DNS 自动追加 #<默认代理组> 走代理查询；“跟随路由规则”则开启 respect-rules 按分流规则决定查询出口。"
+
+msgid "Used for Redir-Host DNS binding and proxy override fallback. Choose Auto to fall back to the profile MATCH target group."
+msgstr "用于 Redir-Host 境外查询绑定与未指定策略组的代理覆写；选“自动”则使用订阅末尾 MATCH 兜底策略组。"
+
+msgid "Auto generates DNS rules from the profile, overrides, and adblock on every compile. Manual locks and uses the custom rules below."
+msgstr "自动模式每次编译时根据订阅、置顶覆写和去广告动态生成解析规则；手动模式则锁定并使用下方自定义规则。"

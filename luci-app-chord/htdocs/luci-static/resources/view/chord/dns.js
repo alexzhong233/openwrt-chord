@@ -753,10 +753,10 @@ return view.extend({
 		var rows = [
 			fieldRow(
 				_('Resolution Mode'),
-				_('Fake-IP returns synthetic addresses for proxied domains except filter matches. Real-IP returns real addresses and lets routing rules choose where traffic goes.'),
+				_('Fake-IP returns synthetic addresses for proxied domains except filter matches. Redir-Host returns real IP addresses and lets routing rules choose where traffic goes.'),
 				this.buildSelect('enhanced_mode', [
 					['fake-ip', _('Fake-IP (synthetic address for proxied domains)')],
-					['redir-host', _('Real-IP (real address, route by rules)')]
+					['redir-host', _('Redir-Host (return real IP, route by rules)')]
 				], function() { this.rerender(); }, '260px')
 			)
 		];
@@ -771,8 +771,8 @@ return view.extend({
 
 		if (isRealIp) {
 			rows.push(fieldRow(
-				_('Overseas Real-IP DNS routing mode'),
-				_('In Real-IP mode, "Append proxy group suffix" adds #<default proxy group> to proxy DNS upstreams. "Follow routing rules" enables respect-rules so DNS queries use the routing rules.'),
+				_('Overseas Redir-Host DNS routing mode'),
+				_('In Redir-Host mode, "Append proxy group suffix" adds #<default proxy group> to proxy DNS upstreams. "Follow routing rules" enables respect-rules so DNS queries use the routing rules.'),
 				this.buildSelect('real_ip_proxy_mode', [
 					['group_suffix', _('Append proxy group suffix (group_suffix)')],
 					['respect_rules', _('Follow routing rules (respect_rules)')]
@@ -782,7 +782,7 @@ return view.extend({
 
 		rows.push(fieldRow(
 			_('Default Proxy Group'),
-			_('Used for Real-IP DNS binding and proxy override fallback. Choose Auto to fall back to the profile MATCH target group.'),
+			_('Used for Redir-Host DNS binding and proxy override fallback. Choose Auto to fall back to the profile MATCH target group.'),
 			this.buildDefaultGroupSelect()
 		));
 
@@ -835,10 +835,11 @@ return view.extend({
 			}, _('Currently in Auto mode (manual_dirty=0): DNS rules are generated from the profile, top overrides, and adblock rules at compile time.')));
 		}
 
+		var isRedirHost = (this.state.enhanced_mode === 'redir-host');
 		manualChildren.push(
 			fieldRow(
 				_('Rule Axis'),
-				_('Auto generates DNS rules from the profile, overrides, and adblock on every compile. Manual locks and uses the Fake-IP filter and nameserver-policy fields below.'),
+				_('Auto generates DNS rules from the profile, overrides, and adblock on every compile. Manual locks and uses the custom rules below.'),
 				this.buildSelect('rule_mode', [
 					['auto', _('Auto (recommended)')],
 					['manual', _('Manual (custom rules)')]
@@ -849,12 +850,18 @@ return view.extend({
 						this.state.manual_dirty = '0';
 					this.rerender();
 				}, '260px')
-			),
-			fieldRow(
-				_('Manual Fake-IP Filter (fake-ip-filter)'),
-				_('Active in Manual mode. One fake-ip-filter rule per line in priority order: Allow, Direct, Proxy, Block/Adblock, local and direct rules, then MATCH,fake-ip.'),
-				this.buildTextarea('fake_ip_filter_text', 6, chordUI.WIDTH.TEXTAREA)
-			),
+			)
+		);
+		if (!isRedirHost) {
+			manualChildren.push(
+				fieldRow(
+					_('Manual Fake-IP Filter (fake-ip-filter)'),
+					_('Active in Manual mode. One fake-ip-filter rule per line in priority order: Allow, Direct, Proxy, Block/Adblock, local and direct rules, then MATCH,fake-ip.'),
+					this.buildTextarea('fake_ip_filter_text', 6, chordUI.WIDTH.TEXTAREA)
+				)
+			);
+		}
+		manualChildren.push(
 			fieldRow(
 				_('Manual nameserver-policy'),
 				_('Active in Manual mode. One "key = value" per line. Explicit domain keys take precedence over rule-set keys and are useful for Allow exceptions.'),
@@ -934,23 +941,7 @@ return view.extend({
 			E('h2', {}, _('Chord DNS Settings')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Configure plain-language Dual-Axis DNS, upstream servers, DNS access mode and ports, then manage Auto or Manual resolution rules and preview the resolved result. Save & Apply recompiles and validates the configuration.')),
-			E('div', { 'class': 'cbi-section' }, [tabsEl]),
-			E('div', { 'class': 'cbi-page-actions' }, [
-				E('div', {}, [
-					E('button', {
-						'class': 'btn cbi-button cbi-button-apply',
-						'click': function(ev) { self.handleSaveApply(ev, '0'); }
-					}, _('Save & Apply')),
-					E('button', {
-						'class': 'btn cbi-button cbi-button-save',
-						'click': function(ev) { self.handleSave(ev); }
-					}, _('Save')),
-					E('button', {
-						'class': 'btn cbi-button cbi-button-reset',
-						'click': function(ev) { self.handleReset(ev); }
-					}, _('Revert Changes'))
-				])
-			])
+			E('div', { 'class': 'cbi-section' }, [tabsEl])
 		]);
 	},
 

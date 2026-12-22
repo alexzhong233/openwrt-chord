@@ -1147,6 +1147,21 @@ pub fn compile_dns(
                 }
             }
         }
+        // Also map profile-level DIRECT domain/domain-suffix rules into nameserver-policy
+        // so redir-host + group_suffix resolves them via the direct DNS axis instead of proxy DoH.
+        for matcher in &direct_matchers {
+            if let Some(k) = nameserver_key_for_matcher(matcher) {
+                if !policy.contains_key(Value::String(k.clone())) {
+                    insert_server_key(
+                        &mut policy,
+                        &mut policy_sources,
+                        k,
+                        &direct_dns,
+                        RuleSource::ProfileBuiltin,
+                    );
+                }
+            }
+        }
     }
 
     let enhanced_mode = match cfg.dns.enhanced_mode.as_str() {
@@ -1205,6 +1220,7 @@ pub fn compile_dns(
     mapping_set(&mut dns_map, "enable", Value::Bool(true));
     mapping_set(&mut dns_map, "listen", Value::String(listen_addr));
     mapping_set(&mut dns_map, "use-hosts", Value::Bool(true));
+    let is_redir_host = enhanced_mode == "redir-host";
     mapping_set(
         &mut dns_map,
         "enhanced-mode",
@@ -1221,26 +1237,34 @@ pub fn compile_dns(
         "proxy-server-nameserver",
         server_list_value(&direct_dns),
     );
-    mapping_set(
-        &mut dns_map,
-        "fake-ip-range",
-        Value::String(cfg.dns.fake_ip_range.clone()),
-    );
-    mapping_set(
-        &mut dns_map,
-        "fake-ip-filter-mode",
-        Value::String("rule".into()),
-    );
-    mapping_set(
-        &mut dns_map,
-        "fake-ip-filter",
-        Value::Sequence(
-            fake_ip_filter
-                .iter()
-                .map(|s| Value::String(s.clone()))
-                .collect(),
-        ),
-    );
+    let (preview_fake_filter, preview_fake_tagged) = if is_redir_host {
+        mapping_remove(&mut dns_map, "fake-ip-range");
+        mapping_remove(&mut dns_map, "fake-ip-filter-mode");
+        mapping_remove(&mut dns_map, "fake-ip-filter");
+        (Vec::new(), Vec::new())
+    } else {
+        mapping_set(
+            &mut dns_map,
+            "fake-ip-range",
+            Value::String(cfg.dns.fake_ip_range.clone()),
+        );
+        mapping_set(
+            &mut dns_map,
+            "fake-ip-filter-mode",
+            Value::String("rule".into()),
+        );
+        mapping_set(
+            &mut dns_map,
+            "fake-ip-filter",
+            Value::Sequence(
+                fake_ip_filter
+                    .iter()
+                    .map(|s| Value::String(s.clone()))
+                    .collect(),
+            ),
+        );
+        (fake_ip_filter, fake_tagged)
+    };
     mapping_set(
         &mut dns_map,
         "nameserver",
@@ -1272,12 +1296,12 @@ pub fn compile_dns(
 
     let preview = DnsPreview {
         dns_yaml,
-        fake_ip_filter,
+        fake_ip_filter: preview_fake_filter,
         nameserver_policy: policy_json,
         default_proxy_group,
         isp_dns,
         warnings,
-        rule_preview: build_rule_preview(&fake_tagged, &policy, &policy_sources),
+        rule_preview: build_rule_preview(&preview_fake_tagged, &policy, &policy_sources),
         routing_rules_preview: Vec::new(),
         routing_rules_summary: RoutingRulesSummary::default(),
     };
@@ -1699,5 +1723,32 @@ dns:
             Some(DomainMatcher::Keyword("tracker".into()))
         );
         assert_eq!(parse_domain_spec("   "), None);
+    }
+
+    #[test]
+    fn redir_host_omits_fake_ip_filter_and_maps_profile_direct_domains() {
+        let profile = profile();
+        let graph = graph::analyze(&profile);
+        let mut cfg = base_cfg();
+        cfg.dns.enhanced_mode = "redir-host".into();
+        let outcome = compile_dns(&profile, None, &cfg, &graph, &[], None);
+        let dns_map = outcome.dns.as_mapping().unwrap();
+        assert_eq!(
+            map_get(dns_map, "enhanced-mode").and_then(Value::as_str),
+            Some("redir-host")
+        );
+        assert!(map_get(dns_map, "fake-ip-filter").is_none());
+        assert!(map_get(dns_map, "fake-ip-range").is_none());
+        assert!(map_get(dns_map, "fake-ip-filter-mode").is_none());
+        assert!(outcome.preview.fake_ip_filter.is_empty());
+        // Profile DIRECT domain rules are mapped into nameserver-policy for direct DNS resolution.
+        assert!(outcome
+            .preview
+            .nameserver_policy
+            .contains_key("+.corp.example"));
+        assert!(outcome
+            .preview
+            .nameserver_policy
+            .contains_key("+.direct-rule.example"));
     }
 }

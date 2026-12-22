@@ -9,6 +9,8 @@ var STYLE_CSS = [
 	'.chord-tab-pane { min-width: 0; }',
 	'.chord-tab-pane .cbi-section { background: transparent !important; box-shadow: none !important; border: none !important; border-radius: 0 !important; padding: 0 !important; margin: 0 !important; }',
 	'.chord-tab-pane > .cbi-section + .cbi-section, .chord-tab-pane > div > .cbi-section + .cbi-section { margin-top: 16px !important; padding-top: 14px !important; border-top: 1px solid rgba(128,128,128,0.22) !important; }',
+	'.chord-tab-pane .cbi-value-field { min-width: 0; max-width: 100%; }',
+	'.chord-tab-pane .cbi-value-description { overflow-wrap: anywhere; white-space: normal; }',
 	'.chord-w-port, .chord-w-short, .chord-w-medium, .chord-w-long, .chord-w-textarea, .chord-w-260 { width: 100%; box-sizing: border-box; }',
 	'.chord-w-port { max-width: 110px; }',
 	'.chord-w-short { max-width: 240px; }',

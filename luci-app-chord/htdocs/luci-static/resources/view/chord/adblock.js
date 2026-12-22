@@ -1313,23 +1313,7 @@ return view.extend({
 			E('h2', {}, _('Chord Adblock and Query Logs')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Manage single-core DNS-level adblock .mrs presets, custom .mrs rules, manual block and allow rules, blocking statistics, and live query logs from the DNS Tap.')),
-			E('div', { 'class': 'cbi-section' }, [tabsEl]),
-			E('div', { 'class': 'cbi-page-actions' }, [
-				E('div', {}, [
-					E('button', {
-						'class': 'btn cbi-button cbi-button-apply',
-						'click': function(ev) { self.handleSaveApply(ev, '0'); }
-					}, _('Save & Apply')),
-					E('button', {
-						'class': 'btn cbi-button cbi-button-save',
-						'click': function(ev) { self.handleSave(ev); }
-					}, _('Save')),
-					E('button', {
-						'class': 'btn cbi-button cbi-button-reset',
-						'click': function(ev) { self.handleReset(ev); }
-					}, _('Revert Changes'))
-				])
-			])
+			E('div', { 'class': 'cbi-section' }, [tabsEl])
 		]);
 	},
 
