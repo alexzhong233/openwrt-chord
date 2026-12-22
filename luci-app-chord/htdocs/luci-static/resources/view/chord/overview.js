@@ -742,5 +742,9 @@ return view.extend({
 			}
 			return next;
 		});
-	}
+	},
+
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null
 });

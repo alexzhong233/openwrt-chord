@@ -627,11 +627,7 @@ return view.extend({
 			self.data.custom_hosts_text = v;
 		}, chordUi.WIDTH.LONG, 4);
 
-		this.applyBtn = E('button', {
-			'type': 'button',
-			'class': 'btn cbi-button cbi-button-apply',
-			'click': function() { return self.handleApply(); }
-		}, _('Save & Apply'));
+		this.applyBtn = null;
 
 		var advancedCard = E('div', {
 			'style': 'margin-top:16px;padding:14px 16px;border:1px solid rgba(128,128,128,0.3);border-radius:8px;'
@@ -665,10 +661,7 @@ return view.extend({
 			this.clientsRow,
 			this.portRow,
 			this.aaaaRow,
-			advancedCard,
-			E('div', {
-				'style': 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:16px;'
-			}, [this.applyBtn])
+			advancedCard
 		]);
 		this.updateModeFields();
 
@@ -1480,5 +1473,11 @@ return view.extend({
 				self.renderLogsTable();
 			}));
 		}
-	}
+	},
+
+	handleSaveApply: function() {
+		return this.handleApply();
+	},
+	handleSave: null,
+	handleReset: null
 });

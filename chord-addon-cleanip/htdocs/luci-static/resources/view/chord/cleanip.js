@@ -1323,18 +1323,11 @@ return view.extend({
 			fieldRow(_('Proxy'), tgProxyInput, _('Optional proxy URL for Telegram requests.'))
 		]);
 
-		var saveBtn = E('button', {
-			'type': 'button',
-			'class': 'btn cbi-button cbi-button-positive',
-			'click': function() { return self.saveSettings(); }
-		}, _('Save & Apply'));
-
 		return E('div', {}, [
 			auditSection,
 			highRiskSection,
 			monitorSection,
-			telegramSection,
-			E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;' }, [saveBtn])
+			telegramSection
 		]);
 	},
 
@@ -1406,5 +1399,11 @@ return view.extend({
 		}).catch(function(e) {
 			notify('error', _('Failed to save settings') + ': ' + errText(e));
 		});
-	}
+	},
+
+	handleSaveApply: function() {
+		return this.saveSettings();
+	},
+	handleSave: null,
+	handleReset: null
 });

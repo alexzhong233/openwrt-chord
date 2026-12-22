@@ -1442,5 +1442,9 @@ return view.extend({
 		this.renderProfiles();
 		this.renderSubs();
 		return this.root;
-	}
+	},
+
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null
 });
