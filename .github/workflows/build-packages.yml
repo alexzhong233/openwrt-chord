@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-packages-${{ github.ref }}
@@ -291,6 +291,14 @@ jobs:
           sdk_root="${RUNNER_TEMP}/openwrt-sdk"
           mkdir -p "$sdk_root"
           curl -fsSL "$sdk_url" -o "${RUNNER_TEMP}/${sdk_file}"
+          sums_url="${releases_base}/${version}/targets/${target}/${subtarget}/sha256sums"
+          curl -fsSL "$sums_url" -o "${RUNNER_TEMP}/sha256sums"
+          sdk_sha_line=$(awk -v f="$sdk_file" '$2 == f || $2 == ("*" f) { print $1 "  " f; exit }' "${RUNNER_TEMP}/sha256sums")
+          if [ -z "$sdk_sha_line" ]; then
+            echo "::error::SHA-256 entry for ${sdk_file} not found in ${sums_url}"
+            exit 1
+          fi
+          (cd "${RUNNER_TEMP}" && printf '%s\n' "$sdk_sha_line" | sha256sum -c -)
           case "$sdk_file" in
             *.tar.zst) tar --zstd -xf "${RUNNER_TEMP}/${sdk_file}" -C "$sdk_root" --strip-components=1 ;;
             *.tar.xz)  tar -xJf "${RUNNER_TEMP}/${sdk_file}" -C "$sdk_root" --strip-components=1 ;;
@@ -403,6 +411,8 @@ jobs:
 
   release:
     name: Publish GitHub Release
+    permissions:
+      contents: write
     needs:
       - build-helper
       - build-packages
