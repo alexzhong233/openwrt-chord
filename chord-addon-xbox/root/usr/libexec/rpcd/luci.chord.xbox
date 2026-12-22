@@ -254,9 +254,10 @@ xbox_run_direct() {
 
 # Sets RES_OK (true/false), RES_LAT (ms), RES_SPEED (kbps), RES_CODE into the
 # caller shell. RES_LAT prefers direct ICMP RTT and falls back to direct curl
-# connect time. Optional $4=range_end (default 8388607 = 8 MiB), $5=max_time (default 4).
+# connect time. Optional $4=range_end (default 8388607 = 8 MiB), $5=max_time (default 4),
+# $6=skip_ping (default 0).
 xbox_measure_target() {
-	local ip="$1" host="${2:-}" platform="${3:-}" range_end="${4:-8388607}" max_time="${5:-4}"
+	local ip="$1" host="${2:-}" platform="${3:-}" range_end="${4:-8388607}" max_time="${5:-4}" skip_ping="${6:-0}"
 	local result rc code=0 conn_ms=0 size=0 speed=0 parsed ping_ms=''
 	local start end elapsed body_ok=0 code_ok=0
 
@@ -270,9 +271,11 @@ xbox_measure_target() {
 	fi
 	xbox_probe_spec "$platform"
 
-	ping_ms=$(xbox_ping_rtt_ms "$ip" 2>/dev/null) || ping_ms=''
-	if [ -n "$ping_ms" ]; then
-		RES_LAT="$ping_ms"
+	if [ "$skip_ping" != "1" ]; then
+		ping_ms=$(xbox_ping_rtt_ms "$ip" 2>/dev/null) || ping_ms=''
+		if [ -n "$ping_ms" ]; then
+			RES_LAT="$ping_ms"
+		fi
 	fi
 
 	if command -v curl >/dev/null 2>&1; then
@@ -678,7 +681,7 @@ rpc_auto_select() {
 	local rows='' gname cip note best1_ip='' best1_lat='' best1_spd=0 best2_ip='' best2_lat='' best2_spd=0
 	local p_opt='' b_opt='' changed=0 oknum work idx running i f_idx
 	local r_ip r_note r_ok r_lat r_spd r_code better
-	local tab max_cands=18 batch_size=6 lock_file="$XBOX_RUNTIME_DIR/auto_select.lock"
+	local tab max_cands=16 batch_size=8 lock_file="$XBOX_RUNTIME_DIR/auto_select.lock"
 
 	if [ "${XBOX_AUTO_LOCKED:-0}" != "1" ] && command -v flock >/dev/null 2>&1; then
 		mkdir -p "$XBOX_RUNTIME_DIR" 2>/dev/null || true
@@ -747,8 +750,8 @@ rpc_auto_select() {
 			idx=$((idx + 1))
 			[ "$idx" -le "$max_cands" ] || { idx="$max_cands"; break; }
 			(
-				# Stage 1: fast parallel screening (2 MiB, 2.5s max)
-				xbox_measure_target "$cip" "$host" "$g" 2097151 3
+				# Stage 1: fast parallel screening (1 MiB, 2s max, skip ICMP ping)
+				xbox_measure_target "$cip" "$host" "$g" 1048575 2 1
 				printf '%s|%s|%s|%s|%s|%s\n' \
 					"$cip" "${RES_OK:-false}" "${RES_LAT:-0}" "${RES_SPEED:-0}" "${RES_CODE:-0}" "$note" \
 					> "$work/$idx"
@@ -763,9 +766,8 @@ $rows
 EOF
 		wait
 
-		# Stage 2: for throughput-measured platforms, re-benchmark the top 3
-		# finalists sequentially with an uncontested 8 MiB single stream so TCP
-		# slow-start and concurrent contention do not distort ranking or speed.
+		# Stage 2: re-benchmark the top 2 finalists sequentially with an uncontested
+		# 8 MiB single stream (3s max) to stay well under LuCI's 20s XHR timeout.
 		xbox_probe_spec "$g"
 		if [ "$PROBE_REQUIRE_BODY" = "1" ] && [ "$idx" -gt 0 ]; then
 			for f_idx in $(
@@ -773,11 +775,11 @@ EOF
 				while [ "$i" -le "$idx" ]; do
 					[ -r "$work/$i" ] && printf '%s|%s\n' "$i" "$(cat "$work/$i")"
 					i=$((i + 1))
-				done | awk -F '|' '$3 == "true" { print ($5 + 0), ($4 + 0), $1 }' | sort -k1,1nr -k2,2n | head -n 3 | awk '{ print $3 }'
+				done | awk -F '|' '$3 == "true" { print ($5 + 0), ($4 + 0), $1 }' | sort -k1,1nr -k2,2n | head -n 2 | awk '{ print $3 }'
 			); do
 				[ -r "$work/$f_idx" ] || continue
 				IFS='|' read -r r_ip r_ok r_lat r_spd r_code r_note < "$work/$f_idx"
-				xbox_measure_target "$r_ip" "$host" "$g" 8388607 4
+				xbox_measure_target "$r_ip" "$host" "$g" 8388607 3 0
 				printf '%s|%s|%s|%s|%s|%s\n' \
 					"$r_ip" "${RES_OK:-false}" "${RES_LAT:-0}" "${RES_SPEED:-0}" "${RES_CODE:-0}" "$r_note" \
 					> "$work/$f_idx"

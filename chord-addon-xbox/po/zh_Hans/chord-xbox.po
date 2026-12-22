@@ -487,6 +487,9 @@ msgstr "选择要测试或配置的游戏 CDN 平台。"
 msgid "Selected fastest IPs: "
 msgstr "已选择最快 IP："
 
+msgid "Selected fastest IPs"
+msgstr "已选择最快 IP"
+
 msgid "Set Backup"
 msgstr "设为备用"
 

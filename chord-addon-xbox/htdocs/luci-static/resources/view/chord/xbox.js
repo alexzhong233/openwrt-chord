@@ -891,7 +891,7 @@ return view.extend({
 			self.updateSpeedDetails();
 			notify('info', group.title + ' -> ' + r.primary + '. ' + _('Click "Save & Apply" to activate.'));
 		}).catch(function(err) {
-			notify('error', _('Auto-select failed: ') + errText(err));
+			notify('error', _('Auto-select failed') + ': ' + errText(err));
 		}).then(function() {
 			self.cardTesting[group.id] = false;
 			self.setSpeedBusy(false);
@@ -1359,9 +1359,9 @@ return view.extend({
 			var parts = selected.map(function(r) {
 				return (r.name || r.group || '') + ' -> ' + (r.primary || '-');
 			});
-			notify('info', _('Selected fastest IPs: ') + parts.join('; ') + '. ' + _('Click "Save & Apply" to activate.'), { id: 'xbox-auto-select' });
+			notify('info', _('Selected fastest IPs') + ': ' + parts.join('; ') + '. ' + _('Click "Save & Apply" to activate.'), { id: 'xbox-auto-select' });
 		}).catch(function(err) {
-			notify('error', _('Auto-select failed: ') + errText(err), { id: 'xbox-auto-select' });
+			notify('error', _('Auto-select failed') + ': ' + errText(err), { id: 'xbox-auto-select' });
 		}).then(function() {
 			self._autoSelecting = false;
 			self.setSpeedBusy(false);
