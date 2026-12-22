@@ -565,5 +565,8 @@ msgstr "请先启用至少一个游戏平台。"
 msgid "Fetching online candidates"
 msgstr "正在拉取在线候选"
 
-msgid "Toggle platforms below, then click \"Auto-Select Fastest for Enabled\" to fetch online candidates, benchmark, and lock the fastest primary/backup IPs."
-msgstr "勾选下方要加速的平台，点击「为已启用平台自动选择最快 IP」即可自动拉取在线候选列表、并发测速并锁定最快的主/备 IP。"
+msgid "One-Click CDN Auto-Selection"
+msgstr "一键测速并锁定最快 CDN"
+
+msgid "Toggle platforms below, then click the button to benchmark built-in nationwide/East-Asia candidates and lock the fastest primary/backup IPs."
+msgstr "勾选下方要加速的平台后点击右侧按钮，自动使用内置三网/东亚候选并发测速，并锁定各平台最快的主/备 IP（如需最新列表可在测速页手动导入在线候选）。"

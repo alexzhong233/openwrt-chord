@@ -658,6 +658,7 @@ return view.extend({
 		this.autoSelectBtn = E('button', {
 			'type': 'button',
 			'class': 'btn cbi-button cbi-button-positive',
+			'style': 'padding:9px 22px;font-size:14px;font-weight:600;white-space:nowrap;',
 			'click': function() { return self.handleAutoSelectAll(); }
 		}, _('Auto-Select Fastest for Enabled'));
 
@@ -697,16 +698,22 @@ return view.extend({
 		]);
 		this.updateModeFields();
 
+		var autoActionBar = E('div', {
+			'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;margin-bottom:14px;border:1px solid rgba(46,160,67,0.38);background:rgba(46,160,67,0.08);border-radius:10px;'
+		}, [
+			E('div', { 'style': 'min-width:220px;flex:1 1 320px;' }, [
+				E('div', { 'style': 'font-weight:600;font-size:105%;margin-bottom:2px;' },
+					_('One-Click CDN Auto-Selection')),
+				E('div', { 'class': 'cbi-value-description', 'style': 'margin:0;' },
+					_('Toggle platforms below, then click the button to benchmark built-in nationwide/East-Asia candidates and lock the fastest primary/backup IPs.'))
+			]),
+			this.autoSelectBtn
+		]);
+
 		return E('div', {}, [
 			E('div', { 'class': 'cbi-section' }, [
-				E('div', {
-					'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;'
-				}, [
-					E('h3', { 'style': 'margin:0;' }, _('Platform Rule Status')),
-					this.autoSelectBtn
-				]),
-				E('div', { 'class': 'cbi-value-description', 'style': 'margin-bottom:12px;' },
-					_('Toggle platforms below, then click "Auto-Select Fastest for Enabled" to fetch online candidates, benchmark, and lock the fastest primary/backup IPs.')),
+				E('h3', { 'style': 'margin-top:0;margin-bottom:10px;' }, _('Platform Rule Status')),
+				autoActionBar,
 				this.cardsNode
 			]),
 			modeCard
@@ -1204,13 +1211,8 @@ return view.extend({
 			targetGroups.forEach(function(group, idx) {
 				chain = chain.then(function() {
 					var prefix = '(' + (idx + 1) + '/' + targetGroups.length + ') ' + group.title;
-					notify('info', _('Fetching online candidates') + ' ' + prefix + '...', { id: 'xbox-auto-select' });
-					return callImportCandidates(group.id, 'online').catch(function() {
-						return null;
-					}).then(function() {
-						notify('info', _('Auto-selecting fastest CDN') + ' ' + prefix + '...', { id: 'xbox-auto-select' });
-						return callAutoSelect(group.id);
-					}).then(function(raw) {
+					notify('info', _('Auto-selecting fastest CDN') + ' ' + prefix + '...', { id: 'xbox-auto-select' });
+					return callAutoSelect(group.id).then(function(raw) {
 						var res = unwrapResult(raw) || {};
 						if (res.ok === false)
 							throw new Error(res.error || _('Auto-select failed'));

@@ -162,13 +162,13 @@ xbox_infer_platform() {
 }
 
 xbox_probe_spec() {
-	PROBE_HOST='assets2.xboxlive.cn'
+	PROBE_HOST='assets1.xboxlive.cn'
 	PROBE_PATH='/Z/routing/extraextralarge.txt'
 	PROBE_UA=''
 	PROBE_REQUIRE_BODY=1
 	case "$1" in
 		xbox_legacy)
-			PROBE_HOST='dlassets2.xboxlive.cn'
+			PROBE_HOST='dlassets.xboxlive.cn'
 			PROBE_PATH='/public/content/0044aef3-bd7e-4478-8782-6191546dcd9a/f6585e19-765c-49c3-ba77-326c3766e05a/1.0.4.0.60281fce-b9c0-49f6-a2b6-027abad22637/ACBF_1.0.4.0_x64__b6krnev7r9sf8'
 			;;
 		playstation)
@@ -190,9 +190,8 @@ xbox_probe_spec() {
 			PROBE_REQUIRE_BODY=0
 			;;
 		battlenet)
-			PROBE_HOST='blzddist1-a.akamaihd.net'
-			PROBE_PATH='/'
-			PROBE_REQUIRE_BODY=0
+			PROBE_HOST='xvcf1.xboxlive.com'
+			PROBE_PATH='/Z/routing/extraextralarge.txt'
 			;;
 	esac
 }
@@ -631,7 +630,6 @@ rpc_auto_select() {
 	local rows='' gname cip note best1_ip='' best1_lat='' best1_spd=0 best2_ip='' best2_lat='' best2_spd=0
 	local p_opt='' b_opt='' changed=0 oknum work idx running i
 	local r_ip r_note r_ok r_lat r_spd r_code better
-	local raw_f norm_f has_imported
 	local tab max_cands=18 batch_size=6
 
 	if [ -n "$input" ]; then
@@ -668,18 +666,6 @@ rpc_auto_select() {
 	tab=$(printf '\t')
 	for g in $targets; do
 		host=$(xbox_platform_host "$g")
-		has_imported=''
-		if [ -r "$XBOX_IMPORTED_CANDIDATES" ]; then
-			has_imported=$(xbox_candidates_from_file "$XBOX_IMPORTED_CANDIDATES" "$g")
-		fi
-		if [ -z "$has_imported" ]; then
-			raw_f="$XBOX_RUNTIME_DIR/.auto-raw.$$.$g"
-			norm_f="$XBOX_RUNTIME_DIR/.auto-norm.$$.$g"
-			if xbox_fetch_online_candidates "github" "$g" "$raw_f" "$norm_f" >/dev/null 2>&1 && [ -s "$norm_f" ]; then
-				xbox_save_imported_candidates "$norm_f" "$g"
-			fi
-			rm -f "$raw_f" "$norm_f"
-		fi
 		rows=$(xbox_print_candidates "$g")
 		best1_ip=''
 		best1_lat=''

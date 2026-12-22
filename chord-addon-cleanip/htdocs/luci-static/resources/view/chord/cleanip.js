@@ -790,7 +790,7 @@ return view.extend({
 					E('th', { 'style': 'min-width:210px;' }, _('Exit IP & Region')),
 					E('th', { 'style': 'white-space:nowrap;' }, _('IP Type')),
 					E('th', { 'style': 'white-space:nowrap;' }, _('Grade')),
-					E('th', { 'style': 'min-width:240px;white-space:nowrap;' }, _('AI / Streaming')),
+					E('th', { 'style': 'min-width:275px;white-space:nowrap;' }, _('AI / Streaming')),
 					E('th', { 'style': 'white-space:nowrap;' }, _('Latency')),
 					E('th', { 'style': 'white-space:nowrap;' }, _('Stability'))
 				])),
@@ -884,7 +884,7 @@ return view.extend({
 			E('span', { 'class': 'chord-muted' }, ' ' + _('Score') + ' ' + String(score))
 		]);
 
-		var probeCell = E('td', { 'style': 'min-width:240px;white-space:nowrap;vertical-align:middle;' }, this.buildProbeCell(node));
+		var probeCell = E('td', { 'style': 'min-width:275px;vertical-align:middle;' }, this.buildProbeCell(node));
 
 		var latency = node.online && node.latency_ms != null
 			? fmtNumber(node.latency_ms) + ' ' + _('ms')
@@ -918,22 +918,22 @@ return view.extend({
 		if (node.ai) {
 			var aiChips = [E('span', {
 				'class': 'chord-muted',
-				'style': 'display:inline-block;min-width:36px;font-size:85%;'
+				'style': 'display:inline-block;min-width:42px;font-size:85%;white-space:nowrap;'
 			}, _('AI'))];
 			Object.keys(node.ai).forEach(function(key) {
 				aiChips.push(chordUi.badge(serviceLabel(key), node.ai[key] ? 'green' : 'gray'));
 			});
-			children.push(E('div', { 'style': 'display:flex;flex-wrap:nowrap;gap:4px;align-items:center;margin-bottom:4px;' }, aiChips));
+			children.push(E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px 5px;align-items:center;margin-bottom:4px;' }, aiChips));
 		}
 		if (node.streaming) {
 			var streamChips = [E('span', {
 				'class': 'chord-muted',
-				'style': 'display:inline-block;min-width:36px;font-size:85%;'
+				'style': 'display:inline-block;min-width:42px;font-size:85%;white-space:nowrap;'
 			}, _('Streaming'))];
 			Object.keys(node.streaming).forEach(function(key) {
 				streamChips.push(chordUi.badge(serviceLabel(key), node.streaming[key] ? 'green' : 'gray'));
 			});
-			children.push(E('div', { 'style': 'display:flex;flex-wrap:nowrap;gap:4px;align-items:center;' }, streamChips));
+			children.push(E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px 5px;align-items:center;' }, streamChips));
 		}
 		return children.length ? E('div', {}, children) : E('span', { 'class': 'chord-muted' }, _('Disabled'));
 	},
