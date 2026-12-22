@@ -67,6 +67,7 @@ jobs:
     name: Build chord-helper (${{ matrix.target }})
     needs: lint-and-test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -83,8 +84,8 @@ jobs:
 
       - name: Install musl cross toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends \
             "${{ matrix.cross_package }}" musl-tools
 
       - name: Install Rust toolchain
@@ -338,6 +339,16 @@ jobs:
           HELPER_ABS="$(realpath "prebuilt-helper/chord-helper-${RUST_TARGET}")"
           CLEANIP_ABS="$(realpath "prebuilt-helper/chord-cleanip-${RUST_TARGET}")"
           cd "$SDK_ROOT"
+          # Disable SDK ALL/ALL_KMODS BEFORE `make defconfig` so Kconfig respects
+          # the explicit `n` choices instead of re-enabling ~1000 =m kmods later.
+          sed -i -E \
+            -e 's/^CONFIG_(ALL|ALL_KMODS|ALL_NONSHARED)=y$/# CONFIG_\1 is not set/' \
+            -e 's/^(CONFIG_PACKAGE_kmod-.*)=m$/# \1 is not set/' \
+            .config 2>/dev/null || true
+          printf '%s\n' \
+            '# CONFIG_ALL is not set' \
+            '# CONFIG_ALL_KMODS is not set' \
+            '# CONFIG_ALL_NONSHARED is not set' >> .config
           for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord luci-i18n-chord-zh-cn chord-addon-xbox luci-i18n-chord-xbox-zh-cn chord-addon-cleanip luci-i18n-chord-cleanip-zh-cn; do
             echo "CONFIG_PACKAGE_${pkg}=y" >> .config
           done
@@ -345,21 +356,20 @@ jobs:
             echo "CONFIG_USE_APK=y" >> .config
           fi
           make defconfig
-          # OpenWrt SDK's make defconfig sets CONFIG_ALL_KMODS=y and selects 1000+ =m kmods.
-          # Do NOT run make defconfig again afterwards (it would re-enable ALL_KMODS);
-          # stripping =m kmods here keeps only the few =y kmods actually needed so
-          # package/kernel/linux finishes in seconds instead of repacking ~1000 kmods.
-          sed -i -E \
-            -e 's/^CONFIG_(ALL|ALL_KMODS|ALL_NONSHARED)=y$/# CONFIG_\1 is not set/' \
-            -e 's/^(CONFIG_PACKAGE_kmod-.*)=m$/# \1 is not set/' \
-            .config
-          echo "Selected kmods after strip: $(grep -c '^CONFIG_PACKAGE_kmod-.*=[ym]$' .config || true)"
+          echo "Selected kmods after defconfig: $(grep -c '^CONFIG_PACKAGE_kmod-.*=[ym]$' .config || true)"
 
-          for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord chord-addon-xbox chord-addon-cleanip; do
-            echo "::group::Compile ${pkg} (OpenWrt ${{ matrix.release }} ${{ matrix.arch_label }} via ${{ matrix.target }}/${{ matrix.subtarget }})"
-            make -j"$(nproc)" "package/${pkg}/compile" CHORD_HELPER_BIN="$HELPER_ABS" CHORD_CLEANIP_BIN="$CLEANIP_ABS" V=s
-            echo "::endgroup::"
-          done
+          # Compile all 6 packages in a single make invocation so shared prereqs
+          # (like package/kernel/linux on 25.12) execute at most once instead of 5x.
+          make -j"$(nproc)" \
+            package/chord/compile \
+            package/chord-tsnet/compile \
+            package/chord-ui-zashboard/compile \
+            package/luci-app-chord/compile \
+            package/chord-addon-xbox/compile \
+            package/chord-addon-cleanip/compile \
+            CHORD_HELPER_BIN="$HELPER_ABS" \
+            CHORD_CLEANIP_BIN="$CLEANIP_ABS" \
+            V=s
 
       - name: Collect and verify packages
         env:
