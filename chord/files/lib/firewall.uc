@@ -896,12 +896,16 @@ function emit_dns_output_rules(lines, indent, s) {
 	if (s.dns_off)
 		return;
 	lines[length(lines)] = indent + "# router-local :53 -> loopback goes to tap :" + s.tap_port + ", non-loopback goes to 127.0.0.1-bound core :" + s.core_dns_port + " (keeps UDP conntrack src=127.0.0.1)";
+	// Non-loopback local :53 hijacking is enabled in exclusive_53 mode OR when
+	// router_proxy is enabled (so local router processes using WAN ISP resolv.conf
+	// still resolve via Chord while bypass_cgroup exempts chord/dnsmasq).
+	let hijack_non_loopback = s.exclusive_53 || s.router_proxy;
 	lines[length(lines)] = indent + "meta nfproto ipv4 ip daddr 127.0.0.1 meta l4proto { tcp, udp } th dport 53 redirect to :" + s.tap_port;
-	if (s.exclusive_53)
+	if (hijack_non_loopback)
 		lines[length(lines)] = indent + "meta nfproto ipv4 ip daddr != 127.0.0.1 meta l4proto { tcp, udp } th dport 53 redirect to :" + s.core_dns_port;
 	if (s.dns_ipv6) {
 		lines[length(lines)] = indent + "meta nfproto ipv6 ip6 daddr ::1 meta l4proto { tcp, udp } th dport 53 redirect to :" + s.tap_port;
-		if (s.exclusive_53)
+		if (hijack_non_loopback)
 			lines[length(lines)] = indent + "meta nfproto ipv6 ip6 daddr != ::1 meta l4proto { tcp, udp } th dport 53 redirect to :" + s.core_dns_port;
 	}
 }

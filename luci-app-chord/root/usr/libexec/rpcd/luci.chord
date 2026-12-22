@@ -1802,25 +1802,29 @@ function apply_github_mirror(url, mirror) {
 	return m + u;
 }
 
-function valid_core_api_url(url) {
-	let s = as_str(url);
-	if (!valid_https_url(s) || length(s) > 512)
-		return false;
-	if (match(s, /^https:\/\/api\.github\.com\/repos\/concord-net\/concord\/releases(\/latest|\/tags\/[A-Za-z0-9._+-]+)$/) == null)
-		return false;
-	let m = match(s, /\/tags\/([A-Za-z0-9._+-]+)$/);
-	if (m != null && length(m) > 1 && (m[1] == "." || m[1] == ".."))
-		return false;
-	return true;
+function decode_tag_plus(s) {
+	return replace(replace(as_str(s), "%2B", "+"), "%2b", "+");
 }
 
 function valid_core_tag(tag) {
-	let s = as_str(tag);
+	let s = decode_tag_plus(tag);
 	if (length(s) < 1 || length(s) > 128)
 		return false;
 	if (s == "." || s == "..")
 		return false;
 	return match(s, /^[A-Za-z0-9._+-]+$/) != null;
+}
+
+function valid_core_api_url(url) {
+	let s = as_str(url);
+	if (!valid_https_url(s) || length(s) > 512)
+		return false;
+	if (s == "https://api.github.com/repos/concord-net/concord/releases/latest")
+		return true;
+	let m = match(s, /^https:\/\/api\.github\.com\/repos\/concord-net\/concord\/releases\/tags\/([A-Za-z0-9._+%-]+)$/);
+	if (m == null || length(m) < 2)
+		return false;
+	return valid_core_tag(decode_tag_plus(m[1]));
 }
 
 function valid_core_asset_name(name) {
@@ -1836,14 +1840,15 @@ function parse_core_download_url(url) {
 	let s = as_str(url);
 	if (!valid_https_url(s))
 		return null;
-	let m = match(s, /^https:\/\/github\.com\/concord-net\/concord\/releases\/download\/([A-Za-z0-9._+-]+)\/(concord-[A-Za-z0-9._+-]+\.tar\.gz)$/);
+	let m = match(s, /^https:\/\/github\.com\/concord-net\/concord\/releases\/download\/([A-Za-z0-9._+%-]+)\/(concord-[A-Za-z0-9._+-]+\.tar\.gz)$/);
 	if (m == null || length(m) < 3)
 		return null;
-	let tag = m[1];
+	let raw_tag = m[1];
+	let tag = decode_tag_plus(raw_tag);
 	let asset = m[2];
 	if (!valid_core_tag(tag) || !valid_core_asset_name(asset))
 		return null;
-	return { tag: tag, asset_name: asset, url: s };
+	return { tag: tag, raw_tag: raw_tag, asset_name: asset, url: s };
 }
 
 // Accept either the exact allowlisted upstream asset URL or that upstream URL
