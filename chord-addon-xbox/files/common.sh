@@ -15,9 +15,8 @@ XBOX_IMPORTED_CANDIDATES=$XBOX_RUNTIME_DIR/candidates.tsv
 XBOX_DNSMASQ_CONF=$XBOX_RUNTIME_DIR/dnsmasq.conf
 XBOX_DNSMASQ_PID=$XBOX_RUNTIME_DIR/dnsmasq.pid
 XBOX_ACTIVE_FILE=$XBOX_RUNTIME_DIR/active
-XBOX_ONLINE_GH_PATH="alexzhong233/openwrt-chord/main/chord-addon-xbox/files/default-candidates.tsv"
-XBOX_ONLINE_CANDIDATES_RAW="https://raw.githubusercontent.com/$XBOX_ONLINE_GH_PATH"
-XBOX_ONLINE_CANDIDATES_JSDELIVR="https://cdn.jsdelivr.net/gh/alexzhong233/openwrt-chord@main/chord-addon-xbox/files/default-candidates.tsv"
+XBOX_ONLINE_RAW_BASE="https://raw.githubusercontent.com/skydevil88/XboxDownload/refs/heads/master/IP"
+XBOX_ONLINE_JSDELIVR_BASE="https://cdn.jsdelivr.net/gh/skydevil88/XboxDownload@master/IP"
 xbox_tap_port=1053
 
 xbox_log() {
@@ -74,9 +73,19 @@ xbox_platform_host() {
 		xbox_legacy) printf '%s' 'dlassets2.xboxlive.cn' ;;
 		ms_store) printf '%s' 'tlu.dl.delivery.mp.microsoft.com' ;;
 		playstation) printf '%s' 'gst.prod.dl.playstation.net' ;;
-		nintendo) printf '%s' 'atum.hac.lp1.d4c.nintendo.net' ;;
+		nintendo) printf '%s' 'ctest-dl-lp1.cdn.nintendo.net' ;;
 		ea) printf '%s' 'origin-a.akamaihd.net' ;;
-		battlenet) printf '%s' 'downloader.battle.net' ;;
+		battlenet) printf '%s' 'blzddist1-a.akamaihd.net' ;;
+	esac
+}
+
+xbox_online_keyword() {
+	case "$1" in
+		xbox_main) printf '%s' 'XboxCn1' ;;
+		xbox_legacy) printf '%s' 'XboxCn2' ;;
+		ms_store) printf '%s' 'XboxApp' ;;
+		playstation) printf '%s' 'Ps' ;;
+		nintendo|ea|battlenet) printf '%s' 'AkamaiV2' ;;
 	esac
 }
 
@@ -458,6 +467,52 @@ xbox_candidates_from_file() {
 			if (g !~ /^[A-Za-z0-9_-]+$/) next
 			if (want != "" && want != "all" && g != want) next
 			print g, ip, note
+		}
+	' "$file"
+}
+
+# Parse an XboxDownload IP.<Keyword>.txt list into "group<TAB>ip<TAB>note"
+# rows, keeping the first N unique valid IPv4 entries.
+xbox_candidates_from_xboxdownload() {
+	local file="$1" group="$2" limit="${3:-30}"
+	[ -r "$file" ] || return 0
+	awk -v group="$group" -v limit="$limit" '
+		function trim(s) {
+			sub(/\r$/, "", s)
+			sub(/^[ \t]+/, "", s)
+			sub(/[ \t]+$/, "", s)
+			return s
+		}
+		function valid_ip(ip,   n, p, i) {
+			ip = trim(ip)
+			if (ip !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) return 0
+			n = split(ip, p, ".")
+			if (n != 4) return 0
+			for (i = 1; i <= 4; i++) {
+				if (p[i] == "" || length(p[i]) > 3) return 0
+				if (p[i] !~ /^[0-9]+$/) return 0
+				if ((p[i] + 0) > 255) return 0
+				if (length(p[i]) > 1 && substr(p[i], 1, 1) == "0") return 0
+			}
+			return 1
+		}
+		BEGIN { OFS = "\t"; count = 0 }
+		{
+			line = trim($0)
+			if (line == "" || substr(line, 1, 1) == "#") next
+			n = split(line, f, /[ \t,]+/)
+			ip = f[1]
+			if (!valid_ip(ip)) next
+			if (ip in seen) next
+			note = ""
+			for (i = 2; i <= n; i++) {
+				if (f[i] == "") continue
+				note = note (note == "" ? "" : " ") f[i]
+			}
+			seen[ip] = 1
+			count++
+			print group, ip, note
+			if (count >= limit) exit
 		}
 	' "$file"
 }

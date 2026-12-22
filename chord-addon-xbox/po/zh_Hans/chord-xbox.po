@@ -507,3 +507,48 @@ msgstr "启用后，存在 .cn 对应域名的 Xbox .com 主机名将通过该 .
 
 msgid "kbps"
 msgstr "kbps"
+
+msgid "Advanced Host Overrides"
+msgstr "高级主机覆写"
+
+msgid "Custom Host Mappings (domain=IPv4)"
+msgstr "自定义主机映射（域名=IPv4）"
+
+msgid "Drop AAAA answers in the dedicated dnsmasq instance to prefer IPv4 CDN paths. Used only in Client-Scoped mode."
+msgstr "在独立 dnsmasq 实例中丢弃 AAAA（IPv6）应答，优先走 IPv4 CDN 线路（仅客户端隔离模式生效）。"
+
+msgid "How to use: enter one mapping per line in domain=IPv4 format, for example assets1.xboxlive.com=23.40.197.149."
+msgstr "用法：每行填一条“域名=IPv4”，例如 assets1.xboxlive.com=23.40.197.149。"
+
+msgid "IPv6 Filter (Filter AAAA)"
+msgstr "IPv6 过滤（过滤 AAAA）"
+
+msgid "Inspired by XboxDownload (skydevil88/XboxDownload)."
+msgstr "灵感来自 XboxDownload（skydevil88/XboxDownload）。"
+
+msgid "KB/s"
+msgstr "KB/s"
+
+msgid "MB/s"
+msgstr "MB/s"
+
+msgid "Microsoft Store (PC Apps & Updates)"
+msgstr "微软商店（PC 应用与系统更新）"
+
+msgid "Optional fine-tuning for special networks. Most users can leave these options unchanged."
+msgstr "特殊网络环境下的可选微调，绝大多数用户保持默认即可。"
+
+msgid "Testing"
+msgstr "正在测速"
+
+msgid "What it does: Xbox download hostnames have matching China .cn mirrors. When enabled, requests to .com hostnames are pointed to the equivalent .cn CNAME so DNS resolves to the closest domestic CDN edge automatically. How to use: keep this enabled unless you specifically need the original .com endpoints."
+msgstr "作用：Xbox 国际下载域名（.com）对应有国内镜像（.cn），开启后自动将 .com 指向国内主 IP 加速。用法：一般保持开启，仅当明确需要连国际源站时再关闭。"
+
+msgid "What it does: forces specific domains to a fixed IPv4 address, overriding both the built-in catalog and the platform IPs chosen above."
+msgstr "作用：将指定域名强制解析到固定 IPv4，优先级高于内置目录和上方各平台 IP，适合手动补充目录未收录的游戏下载域名。"
+
+msgid "Xbox Legacy Downloads (Xbox 360 / Classic)"
+msgstr "Xbox 经典下载（Xbox 360 / 老游戏）"
+
+msgid "Xbox Main Downloads (Series X|S / One)"
+msgstr "Xbox 主下载（Series X|S / One 新游戏）"

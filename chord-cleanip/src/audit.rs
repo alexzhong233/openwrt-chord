@@ -31,6 +31,7 @@ const RESERVED_NAMES: &[&str] = &[
     "REJECT",
     "REJECT-DROP",
     "PASS",
+    "PASS-RULE",
     "COMPATIBLE",
     "GLOBAL",
 ];
@@ -2166,7 +2167,7 @@ proxies:
         let runtime: YamlValue = serde_yaml::from_str(
             r#"
 proxy-providers:
-  zanzhz:
+  inline_demo:
     type: inline
     payload:
       - name: JP-1
@@ -2195,7 +2196,7 @@ proxy-providers:
             NodeDef {
                 name: "[z] JP-1".into(),
                 kind: "socks5".into(),
-                provider: "zanzhz".into(),
+                provider: "inline_demo".into(),
             },
             NodeDef {
                 name: "Missing Node".into(),
@@ -2338,6 +2339,11 @@ proxy-providers:
         assert!(!overlay.exists());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reserved_names_include_pass_rule() {
+        assert!(is_reserved_name("PASS-RULE"));
     }
 
     #[test]

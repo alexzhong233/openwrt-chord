@@ -2088,3 +2088,54 @@ msgstr "当前 chord-helper 未提供内核路由规则预览，已回退显示�
 
 msgid "services/chord"
 msgstr "services/chord"
+
+msgid "Auto (profile fallback group)"
+msgstr "自动（使用订阅兜底策略组）"
+
+msgid "Bypass Mainland China IP"
+msgstr "绕过中国大陆 IP"
+
+msgid "Choose File"
+msgstr "选择文件"
+
+msgid "Choose how LAN DNS traffic reaches Chord. Both modes preserve the real client IP and device visibility in Adblock logs. DNAT works alongside dnsmasq on port 53; Exclusive :53 lets Chord listen on port 53 directly."
+msgstr "选择局域网 DNS 请求如何进入 Chord。两种模式均保留真实客户端 IP，广告日志均可看到具体设备。DNAT 模式与 dnsmasq 共存；独占 :53 模式由 Chord 直接监听 53 端口。"
+
+msgid "Configure nftables transparent proxy mode (TCP/UDP Redirect or TPROXY), IPv4/IPv6 dual stack, LAN / WireGuard inbound interfaces, Mainland China IP bypass, local service exclusions, and device access control."
+msgstr "配置 nftables 透明代理模式（TCP/UDP 独立选择 Redirect 或 TPROXY）、IPv4/IPv6 双栈、LAN / WireGuard 入站接口、绕过中国大陆 IP、本机服务排除与按设备访问控制。"
+
+msgid "Custom User-Agent"
+msgstr "自定义 User-Agent"
+
+msgid "DNAT Mode: dnsmasq keeps port 53 for DHCP and local names, and the firewall DNATs LAN port 53 queries directly to the Chord DNS Tap port. The real client IP is preserved, so Adblock logs still show each client device."
+msgstr "DNAT 模式：dnsmasq 保留 53 端口负责 DHCP 与本地主机名解析，防火墙将局域网 53 端口请求直接 DNAT 重定向到 Chord DNS Tap。真实客户端 IP 会完整保留，广告拦截日志可正常显示每台设备。"
+
+msgid "Exclusive :53 Mode: Chord listens on port 53 directly and dnsmasq moves to the backup port. The real client IP is preserved, so Adblock logs still show each client device."
+msgstr "独占 :53 模式：Chord 直接监听 53 端口，dnsmasq 自动让位到备用端口。真实客户端 IP 会完整保留，广告拦截日志可正常显示每台设备。"
+
+msgid "Matching inspired by PassWall: domain.tld, full:domain.tld, domain:domain.tld, keyword:foo."
+msgstr "匹配语法灵感来自 PassWall：domain.tld、full:domain.tld、domain:domain.tld、keyword:foo。"
+
+msgid "No file selected"
+msgstr "尚未选择文件"
+
+msgid "Overrides apply in both Fake-IP and Real-IP modes. Allow exempts the domain from DNS-level Adblock (including .mrs presets) and lets it follow normal routing; it is shared with Adblock's manual list, so you do not need to configure it twice. Direct forces a real IP and sends traffic direct. Proxy forces a fake IP and routes traffic through the proxy ahead of geosite_cn. Block returns a real IP so the DNS reject policy blocks the domain."
+msgstr "置顶覆写在 Fake-IP 与 Real-IP 模式下均生效。放行（Allow）会同时豁免 DNS 层广告拦截（含 .mrs 预设）并走正常分流，与广告页手动放行清单共用同一份规则，无需重复设置；直连（Direct）强制直连；代理（Proxy）强制走代理且优先于国内直连规则；拦截（Block）由 DNS 层直接拦截拒绝。"
+
+msgid "Top overrides inspired by PassWall. Overrides work in both Fake-IP and Real-IP modes. Rules are injected at the top of the config during compile, ahead of built-in rules. Allow exempts the domain from DNS-level Adblock (including .mrs presets) and lets it follow normal routing; this list is shared with Adblock's manual list, so you do not need to configure it twice. Direct forces a real IP and sends traffic direct. Proxy forces a fake IP and routes traffic through the proxy ahead of geosite_cn. Block returns a real IP so the DNS reject policy blocks the domain."
+msgstr "灵感来自 PassWall 的置顶域名覆写（Fake-IP 与 Real-IP 模式均生效）。编译时自动注入到规则最顶部，优先于订阅自带规则：放行（Allow）同时豁免广告拦截并走正常分流，与广告页手动清单共享；直连（Direct）强制直连；代理（Proxy）强制走代理；拦截（Block）由 DNS 层直接拒绝。"
+
+msgid "Traffic to Mainland China IP ranges goes directly through your WAN connection instead of being proxied, keeping full download speed and hardware acceleration."
+msgstr "命中中国大陆 IP 段的流量直接经 WAN 口直连，不进入代理内核，保持满速下载与硬件加速。"
+
+msgid "Used for Real-IP DNS binding and proxy override fallback. Choose Auto to fall back to the profile MATCH target group."
+msgstr "用于 Real-IP 境外查询绑定与未指定策略组的代理复写；选“自动”则使用订阅末尾 MATCH 兜底策略组。"
+
+msgid "User-Agent"
+msgstr "User-Agent（请求头）"
+
+msgid "User-Agent sent when downloading the subscription. Some providers block generic UAs; choose a preset or enter a custom value."
+msgstr "拉取订阅时发送的 User-Agent。部分订阅会拦截默认请求头，可选择常用预设或填写自定义值。"
+
+msgid "Top overrides inspired by PassWall. Overrides work in both Fake-IP and Real-IP modes. Rules are injected at the top of the config during compile, ahead of built-in rules. Allow exempts the domain from DNS-level Adblock (including .mrs presets) and lets it follow normal routing; this list is shared with Adblock's manual list, so there is no need to configure it twice. Direct forces a real IP and sends traffic direct. Proxy forces a fake IP and routes traffic through the proxy ahead of geosite_cn. Block returns a real IP so the DNS reject policy blocks the domain."
+msgstr "灵感来自 PassWall 的置顶域名覆写（Fake-IP 与 Real-IP 模式均生效）。编译时自动注入到规则最顶部，优先于订阅自带规则：放行（Allow）同时豁免广告拦截并走正常分流，与广告页手动清单共享；直连（Direct）强制直连；代理（Proxy）强制走代理；拦截（Block）由 DNS 层直接拒绝。"

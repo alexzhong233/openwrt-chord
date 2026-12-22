@@ -49,6 +49,11 @@ jobs:
                   "makefile": "chord/Makefile",
                   "version_vars": ["CONCORD_VERSION", "PKG_VERSION"],
                   "hash_vars": ["CONCORD_HASH", "CONCORD_SHA256", "PKG_HASH"],
+                  "plus_to_dot": True,
+                  "arch_triples": [
+                      "x86_64-unknown-linux-musl",
+                      "aarch64-unknown-linux-musl",
+                  ],
                   "asset_patterns": [
                       r"linux[-_]?amd64.*\.(gz|tar\.gz)$",
                       r"(amd64|x86_64).*\.(tar\.gz|zip|gz)$",
@@ -152,6 +157,29 @@ jobs:
               return url_line.sub(replace_line, text)
 
 
+          def update_concord_arch_sha256(text, triple, sha256):
+              if triple.startswith("x86_64"):
+                  block = r"ifeq\s*\(\$\(ARCH\),x86_64\)"
+              elif triple.startswith("aarch64"):
+                  block = r"else\s+ifneq\s*\(\$\(filter\s+aarch64%,\$\(ARCH\)\),\s*\)"
+              else:
+                  raise RuntimeError(f"Unsupported concord arch triple: {triple}")
+              pattern = re.compile(
+                  rf"^(?P<prefix>[ \t]*{block}[ \t]*\n"
+                  rf"[ \t]*CONCORD_RUST_TRIPLE[ \t]*:=[ \t]*{re.escape(triple)}[ \t]*\n"
+                  rf"[ \t]*CONCORD_SHA256[ \t]*:=[ \t]*)(?P<value>\S+)[ \t]*$",
+                  re.MULTILINE,
+              )
+              new_text, count = pattern.subn(
+                  lambda match: f"{match.group('prefix')}{sha256}", text, count=1
+              )
+              if count == 0:
+                  raise RuntimeError(
+                      f"CONCORD_SHA256 block for {triple} not found"
+                  )
+              return new_text
+
+
           summary_lines = []
           versions = []
           changed_any = False
@@ -163,13 +191,8 @@ jobs:
               if not tag:
                   raise RuntimeError(f"Latest release for {repo} has no tag_name")
               version = tag[1:] if tag[:1] in ("v", "V") else tag
-
-              asset_name, asset_url = pick_asset(release, component["asset_patterns"])
-              if not asset_url:
-                  asset_name = f"{tag}.tar.gz"
-                  asset_url = (
-                      f"https://github.com/{repo}/archive/refs/tags/{tag}.tar.gz"
-                  )
+              if component.get("plus_to_dot"):
+                  version = version.replace("+", ".")
 
               makefile = Path(component["makefile"])
               if not makefile.is_file():
@@ -187,10 +210,36 @@ jobs:
                       f"No hash variable {component['hash_vars']} found in {component['makefile']}"
                   )
 
-              sha256 = download_sha256(asset_url)
-              updated = set_var(original, version_var, version)
-              updated = set_var(updated, hash_var, sha256)
-              updated = update_source_urls(updated, old_version, version)
+              arch_hashes = {}
+              if component.get("arch_triples"):
+                  updated = set_var(original, version_var, version)
+                  for triple in component["arch_triples"]:
+                      a_name, a_url = pick_asset(
+                          release, [rf"{re.escape(triple)}.*\.(tar\.gz|gz)$"]
+                      )
+                      if not a_url:
+                          raise RuntimeError(
+                              f"No asset found for {repo} {triple} in release {tag}"
+                          )
+                      a_sha = download_sha256(a_url)
+                      updated = update_concord_arch_sha256(updated, triple, a_sha)
+                      arch_hashes[triple] = (a_name, a_sha)
+                  updated = update_source_urls(updated, old_version, version)
+                  asset_name = ", ".join(name for name, _ in arch_hashes.values())
+                  sha256 = ", ".join(
+                      f"{triple}={sha}" for triple, (_, sha) in arch_hashes.items()
+                  )
+              else:
+                  asset_name, asset_url = pick_asset(release, component["asset_patterns"])
+                  if not asset_url:
+                      asset_name = f"{tag}.tar.gz"
+                      asset_url = (
+                          f"https://github.com/{repo}/archive/refs/tags/{tag}.tar.gz"
+                      )
+                  sha256 = download_sha256(asset_url)
+                  updated = set_var(original, version_var, version)
+                  updated = set_var(updated, hash_var, sha256)
+                  updated = update_source_urls(updated, old_version, version)
 
               changed = updated != original
               if changed:

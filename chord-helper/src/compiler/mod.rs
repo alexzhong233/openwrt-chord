@@ -465,6 +465,18 @@ pub fn compile_yaml(
 
     // Always emit allow-lan: true for dual-stack transparent proxy binds and apply OpenWrt runtime overlay.
     yaml_map_set(root, "allow-lan", Value::Bool(true));
+    // Persist Fake-IP cache and selected proxy state in tmpfs home without eMMC wear.
+    let mut profile_map = yaml_map_get(root, "profile")
+        .and_then(Value::as_mapping)
+        .cloned()
+        .unwrap_or_default();
+    if yaml_map_get(&profile_map, "store-selected").is_none() {
+        yaml_map_set(&mut profile_map, "store-selected", Value::Bool(true));
+    }
+    if yaml_map_get(&profile_map, "store-fake-ip").is_none() {
+        yaml_map_set(&mut profile_map, "store-fake-ip", Value::Bool(true));
+    }
+    yaml_map_set(root, "profile", Value::Mapping(profile_map));
     if !cfg.global.log_level.trim().is_empty() {
         yaml_map_set(root, "log-level", Value::String(cfg.global.log_level.trim().to_string()));
     }
@@ -1346,6 +1358,60 @@ dns:
         assert!(outcome.graph.groups.contains(&"AddonGroup".to_string()));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn injects_profile_store_defaults_and_preserves_existing_values() {
+        let outcome = compile_yaml(SAMPLE_PROFILE, &cfg(), None).unwrap();
+        let root = outcome.compiled.as_mapping().unwrap();
+        let profile = yaml_map_get(root, "profile")
+            .and_then(Value::as_mapping)
+            .unwrap();
+        assert_eq!(
+            yaml_map_get(profile, "store-selected").and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            yaml_map_get(profile, "store-fake-ip").and_then(Value::as_bool),
+            Some(true)
+        );
+
+        let custom = r#"
+proxies:
+  - name: hk
+    type: ss
+    server: 192.0.2.1
+    port: 443
+    cipher: aes-128-gcm
+    password: test
+proxy-groups:
+  - name: Proxy
+    type: select
+    proxies: [hk, DIRECT]
+rules:
+  - MATCH,Proxy
+profile:
+  store-selected: false
+  store-fake-ip: false
+  custom-key: keep-me
+"#;
+        let outcome = compile_yaml(custom, &cfg(), None).unwrap();
+        let root = outcome.compiled.as_mapping().unwrap();
+        let profile = yaml_map_get(root, "profile")
+            .and_then(Value::as_mapping)
+            .unwrap();
+        assert_eq!(
+            yaml_map_get(profile, "store-selected").and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            yaml_map_get(profile, "store-fake-ip").and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            yaml_map_get(profile, "custom-key").and_then(Value::as_str),
+            Some("keep-me")
+        );
     }
 
     #[test]

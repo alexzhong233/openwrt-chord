@@ -21,8 +21,8 @@ var callApply = rpc.declare({
 var callTestCdn = rpc.declare({
 	object: 'luci.chord.xbox',
 	method: 'test_cdn',
-	params: ['targets', 'host'],
-	timeout: 120
+	params: ['targets', 'host', 'platform'],
+	timeout: 60
 });
 
 var callImportCandidates = rpc.declare({
@@ -45,10 +45,12 @@ var callLogs = rpc.declare({
 	timeout: 20
 });
 
+var SPEED_BATCH_SIZE = 4;
+
 var PLATFORM_GROUPS = [
 	{
 		id: 'xbox_main',
-		title: _('Xbox Main'),
+		title: _('Xbox Main Downloads (Series X|S / One)'),
 		enableKey: 'enable_main',
 		slots: [
 			{ key: 'main_ip', label: _('Primary IP'), host: 'assets2.xboxlive.cn' },
@@ -70,7 +72,7 @@ var PLATFORM_GROUPS = [
 	},
 	{
 		id: 'xbox_legacy',
-		title: _('Xbox Legacy'),
+		title: _('Xbox Legacy Downloads (Xbox 360 / Classic)'),
 		enableKey: 'enable_legacy',
 		slots: [
 			{ key: 'legacy_ip', label: _('Primary IP'), host: 'dlassets2.xboxlive.cn' },
@@ -87,7 +89,7 @@ var PLATFORM_GROUPS = [
 	},
 	{
 		id: 'ms_store',
-		title: _('Xbox App & Microsoft Store'),
+		title: _('Microsoft Store (PC Apps & Updates)'),
 		enableKey: 'enable_ms_store',
 		slots: [
 			{ key: 'app_ip', label: _('Primary IP'), host: 'tlu.dl.delivery.mp.microsoft.com' },
@@ -119,8 +121,8 @@ var PLATFORM_GROUPS = [
 		title: _('Nintendo Switch'),
 		enableKey: 'enable_ns',
 		slots: [
-			{ key: 'ns_ip', label: _('Primary IP'), host: 'atum.hac.lp1.d4c.nintendo.net' },
-			{ key: 'ns2_ip', label: _('Backup IP'), host: 'atum.hac.lp1.d4c.nintendo.net' }
+			{ key: 'ns_ip', label: _('Primary IP'), host: 'ctest-dl-lp1.cdn.nintendo.net' },
+			{ key: 'ns2_ip', label: _('Backup IP'), host: 'ctest-dl-lp1.cdn.nintendo.net' }
 		],
 		domains: [
 			'atum.hac.lp1.d4c.nintendo.net',
@@ -148,8 +150,8 @@ var PLATFORM_GROUPS = [
 		title: _('Battle.net'),
 		enableKey: 'enable_battle',
 		slots: [
-			{ key: 'battle_ip', label: _('Primary IP'), host: 'downloader.battle.net' },
-			{ key: 'battle2_ip', label: _('Backup IP'), host: 'downloader.battle.net' }
+			{ key: 'battle_ip', label: _('Primary IP'), host: 'blzddist1-a.akamaihd.net' },
+			{ key: 'battle2_ip', label: _('Backup IP'), host: 'blzddist1-a.akamaihd.net' }
 		],
 		domains: [
 			'blzddist1-a.akamaihd.net',
@@ -263,8 +265,36 @@ function errText(e) {
 	}
 }
 
+var activeNotifications = [];
+
+function dismissNotifications() {
+	while (activeNotifications.length) {
+		var node = activeNotifications.pop();
+		try {
+			if (node && typeof node.remove === 'function')
+				node.remove();
+		} catch (e) {}
+	}
+}
+
 function notify(type, message) {
-	ui.addNotification(null, E('p', {}, message), type);
+	dismissNotifications();
+	var node = ui.addNotification(null, E('p', {}, message), type);
+	if (node)
+		activeNotifications.push(node);
+	return node;
+}
+
+function formatSpeed(kbps) {
+	var n = Number(kbps);
+	if (!isFinite(n) || n <= 0)
+		return '-';
+	var kbs = n / 8;
+	if (kbs >= 1024)
+		return (kbs / 1024).toFixed(2) + ' ' + _('MB/s');
+	if (kbs >= 100)
+		return Math.round(kbs) + ' ' + _('KB/s');
+	return kbs.toFixed(1) + ' ' + _('KB/s');
 }
 
 function buildTextInput(value, onInput, style, placeholder) {
@@ -364,6 +394,8 @@ return view.extend({
 	platformInputs: null,
 	modeSelect: null,
 	portRow: null,
+	clientsRow: null,
+	aaaaRow: null,
 	clientField: null,
 	selectedPlatform: 'xbox_main',
 	speedDetailNode: null,
@@ -465,8 +497,11 @@ return view.extend({
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Game CDN Accelerator')),
-			E('div', { 'class': 'cbi-map-descr' },
-				_('Accelerate Xbox, Microsoft Store, PlayStation, Nintendo Switch, EA and Battle.net game CDN downloads by steering catalog hostnames to low-latency IP addresses.')),
+			E('div', { 'class': 'cbi-map-descr' }, [
+				_('Accelerate Xbox, Microsoft Store, PlayStation, Nintendo Switch, EA and Battle.net game CDN downloads by steering catalog hostnames to low-latency IP addresses.'),
+				' ',
+				_('Inspired by XboxDownload (skydevil88/XboxDownload).')
+			]),
 			E('div', { 'class': 'cbi-section' }, [tabs])
 		]);
 	},
@@ -481,7 +516,11 @@ return view.extend({
 				candidatesDirty: false,
 				notes: {},
 				results: null,
-				testing: false
+				testing: false,
+				progressDone: 0,
+				progressTotal: 0,
+				autoLoading: false,
+				autoLoaded: false
 			};
 		});
 	},
@@ -550,8 +589,7 @@ return view.extend({
 		this.modeSelect.value = this.data.mode;
 		this.modeSelect.addEventListener('change', function() {
 			self.data.mode = self.modeSelect.value === 'client' ? 'client' : 'global';
-			if (self.portRow)
-				self.portRow.style.display = self.data.mode === 'client' ? '' : 'none';
+			self.updateModeFields();
 		});
 
 		var portInput = buildTextInput(this.data.dns_port, function(v) {
@@ -568,7 +606,10 @@ return view.extend({
 
 		this.portRow = fieldRow(_('Dedicated dnsmasq Port'), portInput,
 			_('Local port used by the dedicated dnsmasq instance in client mode (default 15353).'));
-		this.portRow.style.display = this.data.mode === 'client' ? '' : 'none';
+		this.clientsRow = fieldRow(_('Client IP / MAC List'), clientsTa,
+			_('One IPv4 address or MAC address per line. Used only in Client-Scoped mode.'));
+		this.aaaaRow = fieldRow(_('IPv6 Filter (Filter AAAA)'), filterCheck,
+			_('Drop AAAA answers in the dedicated dnsmasq instance to prefer IPv4 CDN paths. Used only in Client-Scoped mode.'));
 
 		var cnCheck = buildCheckbox(this.data.cn_cname_redirect, function(v) {
 			self.data.cn_cname_redirect = v;
@@ -584,6 +625,25 @@ return view.extend({
 			'click': function() { return self.handleApply(); }
 		}, _('Save & Apply'));
 
+		var advancedCard = E('div', {
+			'style': 'margin-top:16px;padding:14px 16px;border:1px solid rgba(128,128,128,0.3);border-radius:8px;'
+		}, [
+			E('h4', { 'style': 'margin:0 0 4px;' }, _('Advanced Host Overrides')),
+			E('div', { 'class': 'cbi-value-description', 'style': 'margin-bottom:10px;' },
+				_('Optional fine-tuning for special networks. Most users can leave these options unchanged.')),
+			E('div', { 'style': 'margin-bottom:10px;' }, [
+				fieldRow(_('CN CNAME Redirect'), cnCheck,
+					_('What it does: Xbox download hostnames have matching China .cn mirrors. When enabled, requests to .com hostnames are pointed to the equivalent .cn CNAME so DNS resolves to the closest domestic CDN edge automatically. How to use: keep this enabled unless you specifically need the original .com endpoints.'))
+			]),
+			fieldRow(_('Custom Host Mappings (domain=IPv4)'), customTa,
+				E('div', {}, [
+					E('p', { 'style': 'margin:0 0 4px;' },
+						_('What it does: forces specific domains to a fixed IPv4 address, overriding both the built-in catalog and the platform IPs chosen above.')),
+					E('p', { 'style': 'margin:0;' },
+						_('How to use: enter one mapping per line in domain=IPv4 format, for example assets1.xboxlive.com=23.40.197.149.'))
+				]))
+		]);
+
 		var modeCard = E('div', { 'class': 'cbi-section', 'style': 'margin-top:18px;' }, [
 			E('h3', { 'style': 'margin-top:0;' }, _('Mode & Device Scope')),
 			fieldRow(_('Master Enable'), masterCheck,
@@ -594,25 +654,15 @@ return view.extend({
 				E('p', { 'style': 'margin:4px 0;' },
 					_('Client-Scoped mode starts a dedicated dnsmasq instance and redirects only the listed clients to it.'))
 			])),
-			fieldRow(_('Client IP / MAC List'), clientsTa,
-				_('One IPv4 address or MAC address per line. Used only in Client-Scoped mode.')),
+			this.clientsRow,
 			this.portRow,
-			fieldRow(_('IPv6 Filtering'), filterCheck,
-				_('Drop AAAA answers in the dedicated dnsmasq instance to prefer IPv4 CDN paths.')),
-			E('details', { 'style': 'margin-top:10px;' }, [
-				E('summary', { 'style': 'cursor:pointer;font-weight:600;' },
-					_('Advanced Host Override Options')),
-				E('div', { 'style': 'margin-top:8px;' }, [
-					fieldRow(_('CN CNAME Redirect'), cnCheck,
-						_('When enabled, Xbox .com hostnames with a .cn counterpart resolve through the .cn CNAME.')),
-					fieldRow(_('Custom Hosts'), customTa,
-						_('One entry per line in domain=IPv4 format. Custom entries override catalog domains.'))
-				])
-			]),
+			this.aaaaRow,
+			advancedCard,
 			E('div', {
 				'style': 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:16px;'
 			}, [this.applyBtn])
 		]);
+		this.updateModeFields();
 
 		return E('div', {}, [
 			E('div', { 'class': 'cbi-section' }, [
@@ -623,6 +673,17 @@ return view.extend({
 			]),
 			modeCard
 		]);
+	},
+
+	updateModeFields: function() {
+		var clientMode = !!this.data && this.data.mode === 'client';
+		var display = clientMode ? '' : 'none';
+		if (this.portRow)
+			this.portRow.style.display = display;
+		if (this.clientsRow)
+			this.clientsRow.style.display = display;
+		if (this.aaaaRow)
+			this.aaaaRow.style.display = display;
 	},
 
 	renderPlatformCards: function() {
@@ -796,6 +857,44 @@ return view.extend({
 		]);
 
 		this.renderSpeedResults(group);
+		this.autoLoadBuiltinCandidates(group, ts);
+	},
+
+	autoLoadBuiltinCandidates: function(group, ts) {
+		var self = this;
+		if (!ts || ts.candidatesDirty || ts.autoLoading || ts.autoLoaded)
+			return Promise.resolve();
+		if (trim(ts.candidatesText) !== '')
+			return Promise.resolve();
+		ts.autoLoading = true;
+		return callImportCandidates(group.id, 'builtin').then(function(raw) {
+			ts.autoLoading = false;
+			ts.autoLoaded = true;
+			var res = unwrapResult(raw) || {};
+			if (res.ok === false)
+				return;
+			if (ts.candidatesDirty || trim(ts.candidatesText) !== '')
+				return;
+			var items = Array.isArray(res.items) ? res.items : [];
+			var ips = [];
+			ts.notes = ts.notes || {};
+			items.forEach(function(item) {
+				if (!item || !isIpv4(item.ip) || ips.indexOf(item.ip) >= 0)
+					return;
+				ips.push(item.ip);
+				if (item.note)
+					ts.notes[item.ip] = String(item.note);
+			});
+			if (!ips.length)
+				return;
+			ts.candidatesText = ips.join('\n');
+			if (ts.candidatesEl)
+				ts.candidatesEl.value = ts.candidatesText;
+			if (self.selectedPlatform === group.id)
+				self.renderSpeedResults(group);
+		}).catch(function() {
+			ts.autoLoading = false;
+		});
 	},
 
 	syncSpeedInputs: function() {
@@ -824,7 +923,7 @@ return view.extend({
 		this.renderSpeedResults(group);
 	},
 
-	handleImportCandidates: function(source) {
+	handleImportCandidates: function(source, silent) {
 		var self = this;
 		var group = platformById(this.selectedPlatform);
 		if (!group)
@@ -838,7 +937,8 @@ return view.extend({
 				throw new Error(res.error || _('Failed to import candidates'));
 			var items = Array.isArray(res.items) ? res.items : [];
 			if (!items.length) {
-				notify('warning', _('No candidates were imported for this platform.'));
+				if (!silent)
+					notify('warning', _('No candidates were imported for this platform.'));
 				return;
 			}
 			ts.notes = {};
@@ -853,14 +953,19 @@ return view.extend({
 			});
 			ts.candidatesText = ips.join('\n');
 			ts.candidatesDirty = true;
+			ts.autoLoaded = true;
 			ts.results = null;
+			ts.progressDone = 0;
+			ts.progressTotal = 0;
 			if (ts.candidatesEl)
 				ts.candidatesEl.value = ts.candidatesText;
 			self.renderSpeedResults(group);
-			notify('info', res.source === 'builtin' ? _('Loaded built-in candidates.') : _('Imported online candidates.'));
+			if (!silent)
+				notify('info', res.source === 'builtin' ? _('Loaded built-in candidates.') : _('Imported online candidates.'));
 		}).catch(function(err) {
 			self.setSpeedBusy(false);
-			notify('error', _('Failed to import candidates: ') + errText(err));
+			if (!silent)
+				notify('error', _('Failed to import candidates: ') + errText(err));
 		});
 	},
 
@@ -889,17 +994,36 @@ return view.extend({
 		}
 
 		ts.testing = true;
-		ts.results = null;
+		ts.results = [];
+		ts.progressTotal = candidates.length;
+		ts.progressDone = 0;
+		ts.notes = ts.notes || {};
 		this.setSpeedBusy(true);
 		this.renderSpeedResults(group);
 
-		return callTestCdn(candidates, host).then(function(res) {
-			var items = normalizeArray(res);
-			items.forEach(function(item) {
-				if (item && !item.note && ts.notes && ts.notes[item.ip])
-					item.note = ts.notes[item.ip];
+		var index = 0;
+		function runNext() {
+			if (index >= candidates.length)
+				return Promise.resolve();
+			var batch = candidates.slice(index, index + SPEED_BATCH_SIZE);
+			index += batch.length;
+			ts.progressDone = Math.min(index, ts.progressTotal);
+			self.renderSpeedResults(group);
+			return callTestCdn(batch, host, group.id).then(function(res) {
+				var items = normalizeArray(res);
+				items.forEach(function(item) {
+					if (!item)
+						return;
+					if (!item.note && ts.notes && ts.notes[item.ip])
+						item.note = ts.notes[item.ip];
+					ts.results.push(item);
+				});
+				self.renderSpeedResults(group);
+				return runNext();
 			});
-			ts.results = items;
+		}
+
+		return runNext().then(function() {
 			ts.testing = false;
 			self.setSpeedBusy(false);
 			self.renderSpeedResults(group);
@@ -914,28 +1038,31 @@ return view.extend({
 	renderSpeedResults: function(group) {
 		if (!this.speedResultsNode)
 			return;
+		if (group.id !== this.selectedPlatform)
+			return;
 		var self = this;
 		var ts = this.testStates && this.testStates[group.id];
 		if (!ts)
 			return;
 
-		var tbody;
+		var rows = [];
 		if (ts.testing) {
-			tbody = E('tr', {}, E('td', { 'colspan': '7', 'style': 'text-align:center;padding:14px;' },
-				_('Testing...')));
-		} else if (!ts.results) {
-			tbody = E('tr', {}, E('td', { 'colspan': '7', 'style': 'text-align:center;opacity:0.7;padding:14px;' },
-				_('No test results yet.')));
-		} else if (!ts.results.length) {
-			tbody = E('tr', {}, E('td', { 'colspan': '7', 'style': 'text-align:center;opacity:0.7;padding:14px;' },
-				_('No valid target IP was tested.')));
-		} else {
-			var sorted = ts.results.slice().sort(function(a, b) {
+			var done = Number(ts.progressDone || 0);
+			var total = Number(ts.progressTotal || 0);
+			rows.push(E('tr', {}, E('td', {
+				'colspan': '7',
+				'style': 'text-align:center;font-weight:600;padding:12px;'
+			}, _('Testing') + ' ' + done + ' / ' + total + '...')));
+		}
+
+		var results = Array.isArray(ts.results) ? ts.results.slice() : [];
+		if (results.length) {
+			var sorted = results.sort(function(a, b) {
 				if (!!a.ok !== !!b.ok)
 					return a.ok ? -1 : 1;
 				return Number(a.latency_ms || 0) - Number(b.latency_ms || 0);
 			});
-			tbody = sorted.map(function(r) {
+			sorted.forEach(function(r) {
 				var ok = !!r.ok;
 				var lat = Number(r.latency_ms);
 				var speed = Number(r.speed_kbps);
@@ -952,16 +1079,22 @@ return view.extend({
 					'style': 'padding:2px 8px;',
 					'click': function() { self.assignSpeedIp(group, 1, r.ip); }
 				}, _('Set Backup'));
-				return E('tr', {}, [
+				rows.push(E('tr', {}, [
 					E('td', { 'style': 'font-family:monospace;white-space:nowrap;' }, String(r.ip || '-')),
 					E('td', {}, note || '-'),
 					E('td', {}, chordUi.badge(ok ? _('OK') : _('Failed'), ok ? 'ok' : 'error')),
 					E('td', {}, ok && isFinite(lat) ? String(Math.round(lat)) + ' ' + _('ms') : '-'),
-					E('td', {}, isFinite(speed) ? String(Math.round(speed)) + ' ' + _('kbps') : '-'),
+					E('td', {}, ok ? formatSpeed(speed) : '-'),
 					E('td', {}, setPrimaryBtn),
 					E('td', {}, setBackupBtn)
-				]);
+				]));
 			});
+		} else if (!ts.testing) {
+			var emptyText = Array.isArray(ts.results) ? _('No valid target IP was tested.') : _('No test results yet.');
+			rows.push(E('tr', {}, E('td', {
+				'colspan': '7',
+				'style': 'text-align:center;opacity:0.7;padding:14px;'
+			}, emptyText)));
 		}
 
 		var table = E('table', { 'class': 'table cbi-section-table cbi-section-table-titles' }, [
@@ -974,7 +1107,7 @@ return view.extend({
 				E('th', { 'class': 'cbi-section-table-cell' }, _('Set Primary')),
 				E('th', { 'class': 'cbi-section-table-cell' }, _('Set Backup'))
 			])),
-			E('tbody', {}, tbody)
+			E('tbody', {}, rows)
 		]);
 		dom.content(this.speedResultsNode, table);
 	},
@@ -1077,10 +1210,12 @@ return view.extend({
 		if (!/^[0-9]+$/.test(port) || parseInt(port, 10) < 1 || parseInt(port, 10) > 65535)
 			return Promise.reject(new Error(_('DNS port must be an integer between 1 and 65535.')));
 
-		var clients = toList(d.clients_text);
-		for (var i = 0; i < clients.length; i++) {
-			if (!validClientEntry(clients[i]))
-				return Promise.reject(new Error(_('Each client entry must be an IPv4 address or MAC address: ') + clients[i]));
+		if (d.mode === 'client') {
+			var clients = toList(d.clients_text);
+			for (var i = 0; i < clients.length; i++) {
+				if (!validClientEntry(clients[i]))
+					return Promise.reject(new Error(_('Each client entry must be an IPv4 address or MAC address: ') + clients[i]));
+			}
 		}
 
 		var hosts = toList(d.custom_hosts_text);

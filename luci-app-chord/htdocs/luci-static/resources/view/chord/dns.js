@@ -17,6 +17,12 @@ var callImportAutoDns = rpc.declare({
 	params: ['profile', 'overwrite', 'reset']
 });
 
+var callListGroups = rpc.declare({
+	object: 'luci.chord',
+	method: 'list_groups',
+	params: ['profile']
+});
+
 function trim(s) {
 	return String(s == null ? '' : s).trim();
 }
@@ -128,7 +134,7 @@ function policyLines(text) {
 function normalizeEnhanced(v) {
 	var s = trim(v).toLowerCase();
 	if (s === 'redir-host' || s === 'real-ip' || s === 'real_ip')
-		return 'real-ip';
+		return 'redir-host';
 	return 'fake-ip';
 }
 
@@ -167,8 +173,28 @@ function readDnsState() {
 		default_proxy_group: trim(uci.get('chord', 'dns', 'default_proxy_group')),
 		local_domain: trim(uci.get('chord', 'dns', 'local_domain')) || 'lan',
 		fake_ip_filter_text: listToText(uci.get('chord', 'dns', 'fake_ip_filter')),
-		nameserver_policy_text: policyToText(uci.get('chord', 'dns', 'nameserver_policy'))
+		nameserver_policy_text: policyToText(uci.get('chord', 'dns', 'nameserver_policy')),
+		groups: [],
+		match_target: ''
 	};
+}
+
+function loadStateWithGroups() {
+	var state = readDnsState();
+	var profile = trim(uci.get('chord', 'global', 'profile'));
+	return (profile ? callListGroups(profile) : callListGroups()).then(function(raw) {
+		var res = unwrapResult(raw);
+		if (res && res.ok === false)
+			return state;
+		res = res || {};
+		state.groups = Array.isArray(res.groups) ? res.groups.map(function(g) {
+			return trim(g);
+		}).filter(function(g) { return g.length > 0; }) : [];
+		state.match_target = trim(res.match_target);
+		return state;
+	}).catch(function() {
+		return state;
+	});
 }
 
 function fieldRow(title, desc, control) {
@@ -263,7 +289,7 @@ function buildPreviewRows(preview) {
 return view.extend({
 	load: function() {
 		return uci.load('chord').then(function() {
-			return readDnsState();
+			return loadStateWithGroups();
 		});
 	},
 
@@ -353,7 +379,9 @@ return view.extend({
 		if (typeof uci.unload === 'function')
 			uci.unload('chord');
 		return uci.load('chord').then(function() {
-			self.state = readDnsState();
+			return loadStateWithGroups();
+		}).then(function(state) {
+			self.state = state;
 			self.previewState = null;
 			self.rerender();
 		});
@@ -624,34 +652,6 @@ return view.extend({
 					['managed', _('Managed Smart DNS (recommended)')],
 					['passthrough', _('Passthrough (keep profile DNS unchanged)')]
 				], null, chordUI.WIDTH.MEDIUM)
-			),
-			fieldRow(
-				_('Resolution Mode'),
-				_('Fake-IP returns synthetic addresses for proxied domains except filter matches. Real-IP returns real addresses and lets routing rules choose where traffic goes.'),
-				this.buildSelect('enhanced_mode', [
-					['fake-ip', _('Fake-IP (synthetic address for proxied domains)')],
-					['real-ip', _('Real-IP (real address, route by rules)')]
-				], null, '260px')
-			),
-			fieldRow(
-				_('ISP DNS Detection'),
-				_('When enabled, the direct DNS axis reads the router upstream DNS from /tmp/resolv.conf.d/resolv.conf.auto first and falls back to the Direct Upstream DNS below.'),
-				this.buildCheckbox('auto_isp_dns', _('Auto-read ISP DNS from the router'))
-			),
-			fieldRow(
-				_('IPv6 DNS'),
-				_('Allow IPv6 upstream DNS resolution.'),
-				this.buildCheckbox('ipv6_dns', _('Enable IPv6 DNS'))
-			),
-			fieldRow(
-				_('Fake-IP Range'),
-				_('Address range used for synthetic Fake-IP answers, for example 198.18.0.1/16.'),
-				this.buildInput('fake_ip_range', '260px')
-			),
-			fieldRow(
-				_('Local Domain Suffix'),
-				_('Local and LAN domains are always resolved by the direct DNS axis.'),
-				this.buildInput('local_domain', '260px')
 			)
 		]);
 	},
@@ -670,17 +670,19 @@ return view.extend({
 				this.buildTextarea('proxy_dns_text', 4, chordUI.WIDTH.TEXTAREA)
 			),
 			fieldRow(
-				_('Overseas Real-IP DNS routing mode'),
-				_('In Real-IP mode, "Append proxy group suffix" adds #<default proxy group> to proxy DNS upstreams. "Follow routing rules" enables respect-rules so DNS queries use the routing rules.'),
-				this.buildSelect('real_ip_proxy_mode', [
-					['group_suffix', _('Append proxy group suffix (group_suffix)')],
-					['respect_rules', _('Follow routing rules (respect_rules)')]
-				], null, '300px')
+				_('ISP DNS Detection'),
+				_('When enabled, the direct DNS axis reads the router upstream DNS from /tmp/resolv.conf.d/resolv.conf.auto first and falls back to the Direct Upstream DNS below.'),
+				this.buildCheckbox('auto_isp_dns', _('Auto-read ISP DNS from the router'))
 			),
 			fieldRow(
-				_('Default Proxy Group'),
-				_('Used for Real-IP DNS binding and proxy override fallback. Leave empty to fall back to the profile MATCH target group.'),
-				this.buildInput('default_proxy_group', '260px')
+				_('IPv6 DNS'),
+				_('Allow IPv6 upstream DNS resolution.'),
+				this.buildCheckbox('ipv6_dns', _('Enable IPv6 DNS'))
+			),
+			fieldRow(
+				_('Local Domain Suffix'),
+				_('Local and LAN domains are always resolved by the direct DNS axis.'),
+				this.buildInput('local_domain', '260px')
 			)
 		]);
 	},
@@ -692,15 +694,15 @@ return view.extend({
 		var notice = isExclusive
 			? E('div', {
 				'style': 'margin: 8px 0; padding: 8px 12px; border-left: 4px solid #e6a23c;'
-			}, _('Exclusive :53 Mode: Chord listens on port 53 directly and dnsmasq moves to the backup port. Make sure DHCP advertises this router as DNS.'))
+			}, _('Exclusive :53 Mode: Chord listens on port 53 directly and dnsmasq moves to the backup port. The real client IP is preserved, so Adblock logs still show each client device.'))
 			: E('div', {
 				'style': 'margin: 8px 0; padding: 8px 12px; border-left: 4px solid #3b82f6;'
-			}, _('DNAT Mode: dnsmasq keeps port 53, and the firewall redirects LAN DNS queries to the Chord DNS Tap port.'));
+			}, _('DNAT Mode: dnsmasq keeps port 53 for DHCP and local names, and the firewall DNATs LAN port 53 queries directly to the Chord DNS Tap port. The real client IP is preserved, so Adblock logs still show each client device.'));
 
 		var rows = [
 			fieldRow(
 				_('Access Mode'),
-				_('Choose how LAN DNS traffic reaches Chord. DNAT works alongside dnsmasq on port 53; Exclusive :53 lets Chord listen on port 53 directly.'),
+				_('Choose how LAN DNS traffic reaches Chord. Both modes preserve the real client IP and device visibility in Adblock logs. DNAT works alongside dnsmasq on port 53; Exclusive :53 lets Chord listen on port 53 directly.'),
 				this.buildSelect('access_mode', [
 					['dnat', _('DNAT Mode (recommended, dnsmasq keeps port 53)')],
 					['exclusive_53', _('Exclusive :53 Mode (Chord listens on port 53 directly)')]
@@ -736,11 +738,67 @@ return view.extend({
 		].concat(rows));
 	},
 
+	buildResolutionSection: function() {
+		var isFakeIp = (this.state.enhanced_mode === 'fake-ip');
+		var isRealIp = (this.state.enhanced_mode === 'redir-host');
+		var rows = [
+			fieldRow(
+				_('Resolution Mode'),
+				_('Fake-IP returns synthetic addresses for proxied domains except filter matches. Real-IP returns real addresses and lets routing rules choose where traffic goes.'),
+				this.buildSelect('enhanced_mode', [
+					['fake-ip', _('Fake-IP (synthetic address for proxied domains)')],
+					['redir-host', _('Real-IP (real address, route by rules)')]
+				], function() { this.rerender(); }, '260px')
+			)
+		];
+
+		if (isFakeIp) {
+			rows.push(fieldRow(
+				_('Fake-IP Range'),
+				_('Address range used for synthetic Fake-IP answers, for example 198.18.0.1/16.'),
+				this.buildInput('fake_ip_range', '260px')
+			));
+		}
+
+		if (isRealIp) {
+			rows.push(fieldRow(
+				_('Overseas Real-IP DNS routing mode'),
+				_('In Real-IP mode, "Append proxy group suffix" adds #<default proxy group> to proxy DNS upstreams. "Follow routing rules" enables respect-rules so DNS queries use the routing rules.'),
+				this.buildSelect('real_ip_proxy_mode', [
+					['group_suffix', _('Append proxy group suffix (group_suffix)')],
+					['respect_rules', _('Follow routing rules (respect_rules)')]
+				], null, '300px')
+			));
+		}
+
+		rows.push(fieldRow(
+			_('Default Proxy Group'),
+			_('Used for Real-IP DNS binding and proxy override fallback. Choose Auto to fall back to the profile MATCH target group.'),
+			this.buildDefaultGroupSelect()
+		));
+
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Resolution Mode'))
+		].concat(rows));
+	},
+
+	buildDefaultGroupSelect: function() {
+		var groups = Array.isArray(this.state.groups) ? this.state.groups : [];
+		var current = trim(this.state.default_proxy_group);
+		var options = [['', _('Auto (profile fallback group)')]];
+		groups.forEach(function(g) {
+			options.push([g, g]);
+		});
+		if (current && groups.indexOf(current) < 0)
+			options.push([current, current]);
+		return this.buildSelect('default_proxy_group', options, null, '300px');
+	},
+
 	buildConfigTab: function() {
 		return E('div', {}, [
+			this.buildAccessModeSection(),
 			this.buildWorkingModeSection(),
-			this.buildUpstreamSection(),
-			this.buildAccessModeSection()
+			this.buildUpstreamSection()
 		]);
 	},
 
@@ -843,6 +901,7 @@ return view.extend({
 
 	buildRulesTab: function() {
 		return E('div', {}, [
+			this.buildResolutionSection(),
 			this.buildManualSection(),
 			this.buildPreviewSection()
 		]);

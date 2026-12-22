@@ -629,20 +629,38 @@ function valid_url(url) {
 	return true;
 }
 
-function download_file(url, dest) {
+function sanitize_user_agent(v) {
+	let s = as_trim(v);
+	let out = "";
+	for (let i = 0; i < length(s); i++) {
+		let c = substr(s, i, 1);
+		let code = ord(c);
+		if (code >= 32 && code <= 126) {
+			if (length(out) >= 128)
+				break;
+			out += c;
+		}
+	}
+	if (out == "")
+		return "clash.meta";
+	return out;
+}
+
+function download_file(url, dest, user_agent) {
 	if (!valid_url(url))
 		return { ok: false, error: "invalid download URL" };
 	let tool = detect_downloader();
 	if (tool == "")
 		return { ok: false, error: "no download tool found (need curl, wget or uclient-fetch)" };
+	let ua = sanitize_user_agent(user_agent);
 	fs.unlink(dest);
 	let cmd;
 	if (tool == "curl")
-		cmd = "curl -fsSL --connect-timeout 20 --max-time 180 -o " + shquote(dest) + " " + shquote(url);
+		cmd = "curl -fsSL -A " + shquote(ua) + " --connect-timeout 20 --max-time 180 -o " + shquote(dest) + " " + shquote(url);
 	else if (tool == "wget")
-		cmd = "wget -q -O " + shquote(dest) + " " + shquote(url);
+		cmd = "wget -q -U " + shquote(ua) + " -O " + shquote(dest) + " " + shquote(url);
 	else
-		cmd = "uclient-fetch -q -O " + shquote(dest) + " " + shquote(url);
+		cmd = "uclient-fetch -q --user-agent " + shquote(ua) + " -O " + shquote(dest) + " " + shquote(url);
 	let r = run(cmd);
 	if (r.code != 0) {
 		fs.unlink(dest);
@@ -1139,7 +1157,8 @@ function method_update_subscription(req) {
 	// Stage inside the profiles directory so the final rename stays on the
 	// same filesystem and atomically replaces the existing profile.
 	let tmp = PROFILES_DIR + "/." + dest_raw + ".tmp";
-	let dl = download_file(url, tmp);
+	let user_agent = sanitize_user_agent(target.options["user_agent"] ?? "");
+	let dl = download_file(url, tmp, user_agent);
 	if (!dl.ok)
 		return dl;
 

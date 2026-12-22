@@ -1,10 +1,14 @@
 # Chord
 
-面向 OpenWrt 的轻量级透明代理与 DNS 分流套件，以单一 `concord` 核心完成双栈透明代理、双轴 DNS、Fake-IP / Real-IP 分流、DNS 层去广告与可观测性采集，并提供 LuCI 管理界面与预打包的 Zashboard 面板。
+> [!IMPORTANT]
+> **抢先体验（Early Access）说明**：Chord 目前处于早期公测阶段，核心主链路（双栈透明代理、双轴 DNS、单核去广告、LuCI 双语管理与两大插件）已在 OpenWrt 25.12 (`qualcommax/ipq60xx`) 等环境完成实机验证，但仍可能存在边缘环境兼容问题或未覆盖的 Bug。建议首次试用前备份路由器配置，欢迎通过 [Issues](https://github.com/alexzhong233/openwrt-chord/issues) 反馈设备型号、OpenWrt 版本与复现日志！
+
+面向 OpenWrt 22.03 / 24.10 / 25.12 的轻量级透明代理与智能 DNS 分流套件。以单个 [Concord](https://github.com/concord-net/concord) 核心完成双栈透明代理、双轴 DNS、Fake-IP / Real-IP 分流、DNS 层单核去广告与实时可观测性采集，搭配 LuCI 原生双语界面、预打包 Zashboard 面板及模块化可选插件。
 
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![OpenWrt](https://img.shields.io/badge/OpenWrt-22.03%20%7C%2024.10%20%7C%2025.12-blue)
 ![Rust](https://img.shields.io/badge/chord--helper-Rust-orange)
+![Status](https://img.shields.io/badge/status-Early%20Access-amber)
 
 ## 目录
 
@@ -13,11 +17,13 @@
 - [分包说明](#分包说明)
 - [安装与快速上手](#安装与快速上手)
 - [DNAT 模式与独占 `:53` 模式](#dnat-模式与独占-53-模式)
-- [双轴 DNS 与 PassWall 置顶覆盖](#双轴-dns-与-passwall-置顶覆盖)
+- [双轴 DNS 与置顶覆写](#双轴-dns-与置顶覆写)
 - [单核去广告与零 eMMC 磨损设计](#单核去广告与零-emmc-磨损设计)
+- [发展规划（Roadmap）](#发展规划roadmap)
 - [本地编译与开发指南](#本地编译与开发指南)
 - [持续集成与上游同步](#持续集成与上游同步)
-- [参与贡献](#参与贡献)
+- [致谢与开源灵感](#致谢与开源灵感)
+- [参与贡献与问题反馈](#参与贡献与问题反馈)
 - [许可证](#许可证)
 
 ## 特性亮点
@@ -178,7 +184,7 @@ Chord 提供两种 DNS 接入方式，由 `chord.dns.access_mode` 控制：
 
 > 切换模式后请同步确认局域网 DHCP 下发的 DNS 地址、`dnsmasq` 端口以及防火墙规则。
 
-## 双轴 DNS 与 PassWall 置顶覆盖
+## 双轴 DNS 与置顶覆写
 
 ### 双轴 DNS
 
@@ -205,11 +211,11 @@ DNS 模式支持 `fake-ip` 与 `real-ip` 两种：
 5. 私有/本地/NTP/STUN/直连规则与 `geosite_cn`：`real-ip`。
 6. 兜底规则：`MATCH,fake-ip`。
 
-### PassWall 置顶覆盖
+### 置顶覆写（灵感来自 PassWall）
 
-`chord-helper compile` 会在编译阶段读取 UCI 中的覆写项，并将其作为最高优先级注入到配置顶部：
+`chord-helper compile` 会在编译阶段读取 UCI 中的覆写项，并将其作为最高优先级注入到配置顶部（Fake-IP 与 Real-IP 模式均生效）：
 
-- 覆写动作包括 `Direct`、`Proxy`、`Block`、`Allow`。
+- 覆写动作包括 `Direct`、`Proxy`、`Block`、`Allow`；其中 `Allow` 会同时豁免 DNS 层广告拦截（包含 `.mrs` 规则集）并放行至正常路由，与广告页的手动放行/拉黑清单共用同一份规则。
 - `Proxy` 覆写若指定的代理组不存在，会回退到默认 `MATCH` 目标组，避免生成无效配置。
 - 编译阶段会检测 `proxy-groups` 引用环，存在环路时直接报错并拒绝输出。
 - 用户 Profile 以只读方式解析，编译结果单独写入暂存文件，不修改原始 YAML。
@@ -238,6 +244,16 @@ LuCI 中的“快速覆写”会在校验 `concord -t -c` 通过后原子替换�
 - **内存日志环**：DNS 采集使用固定容量环形缓冲（默认 `ring_capacity='2000'`），查询日志不落盘；仅在内存中提供过滤查询与统计聚合。
 - **静态资源按需挂载**：Zashboard 资源由 `/usr/share/chord/ui` 或 `/etc/chord/ui` 以 `mount --bind` 方式映射到 tmpfs 主目录，避免 symlink 被核心拒绝，同时不反复复制大文件。
 - **低频率持久化**：仅配置保存、订阅更新、规则集更新与 UI 安装等用户触发或低频任务会写入 `/etc/chord` 与 `/etc/config/chord`。
+
+## 发展规划（Roadmap）
+
+- [x] 单 `concord` 核心双栈透明代理（独立 TCP/UDP 转发模式）、双轴 DNS、单核 `.mrs` 去广告与实时 DNS Tap
+- [x] LuCI 原生主题双语界面、全局 GitHub 镜像站、安全内核在线更新（HTTPS 白名单 + SHA-256 + tar 路径校验）
+- [x] 模块化扩展机制（`/etc/chord/overrides.d/` + `/etc/chord/nft.d/`）及首批官方插件：`chord-addon-xbox`、`chord-addon-cleanip`
+- [ ] **内置 Clash / 订阅规则转换**：支持将常见机场/通用订阅按模板自动转换为适配 Concord 与双轴 DNS 的标准配置，免去外部转换服务依赖
+- [ ] **更精细的本机分流规则**：支持按服务独立控制“仅绕过代理 / 仅绕过 DNS”
+- [ ] **更多平台架构预编译**：逐步扩展 MIPS / ARMv7 等架构的 CI 矩阵与一键安装脚本
+- [ ] **文档与故障排查手册**：补齐旁路由、高通 NSS 硬件加速、IPv6 与 WireGuard 组合部署指南
 
 ## 本地编译与开发指南
 
@@ -336,12 +352,22 @@ concord run -d /tmp/chord/home -c /tmp/chord/run/config.yaml
   - 选择对应发布资产并流式计算 SHA-256（无匹配资产时回退到标签源码包）。
   - 更新 `chord/Makefile` 与 `chord-ui-zashboard/Makefile` 中的版本号与哈希变量，并通过 Pull Request 提交变更；版本无变化时不创建 PR。
 
-## 参与贡献
+## 致谢与开源灵感
 
-1. 从 `main` / `master` 创建功能分支进行修改。
-2. 修改 Rust 代码时请确保 `chord-helper` 的 musl 交叉编译通过且产物小于 3 MB。
-3. 修改包定义或脚本时，请确认 `build-packages` 工作流在 PR 上通过。
-4. 提交 PR 时说明变更动机、影响范围与验证方式；涉及配置语义的改动请同步更新 `docs/ARCHITECTURE.md` 与相关文档。
+Chord 的设计与实现深受以下优秀开源项目的启发与帮助，特此致谢：
+
+- **[Concord](https://github.com/concord-net/concord)**：高性能 Rust 代理内核，是 Chord 单核架构的基石。
+- **[Zashboard](https://github.com/Zephyruso/zashboard)**：现代、流畅的 Web 控制面板。
+- **[PassWall](https://github.com/xiaorouji/openwrt-passwall)**：置顶域名覆写交互与分流体验的灵感来源。
+- **[XboxDownload](https://github.com/skydevil88/XboxDownload)**：`chord-addon-xbox` 游戏 CDN 加速思路、测速方法与公开节点数据源的灵感来源。
+- **[Nikki](https://github.com/nikkinikki-org/OpenWrt-nikki)**：OpenWrt LuCI 单页配置管理、TCP/UDP 拆分与本机服务排除交互设计的参考范本。
+
+## 参与贡献与问题反馈
+
+1. **抢先体验反馈**：遇到问题请优先在 [Issues](https://github.com/alexzhong233/openwrt-chord/issues) 提交，附上 OpenWrt 版本、路由器架构、`uci show chord`（注意脱敏订阅与密码）及 `logread | grep chord`。
+2. 从 `main` 创建功能分支进行开发。
+3. 修改 Rust 代码时请确保 `chord-helper` 与 `chord-cleanip` 通过全部 `cargo test` 且静态 musl 体积 `< 3 MB`。
+4. 修改包定义、前端或脚本时，请确保 CI `lint-and-test` 与 `build-packages` 工作流全绿。
 
 ## 许可证
 

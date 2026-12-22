@@ -86,7 +86,7 @@ rpc_status() {
 xbox_has_auto_select_pending() {
 	local g ip
 	xbox_load_config
-	for g in $XBOX_PLATFORM_IDS; do
+	for g in $(xbox_platform_ids); do
 		if [ "$(xbox_platform_enabled "$g")" = "1" ]; then
 			ip=$(xbox_platform_primary "$g")
 			if [ -z "$ip" ]; then
@@ -149,51 +149,172 @@ xbox_now_ms() {
 	esac
 }
 
+xbox_infer_platform() {
+	case "$1" in
+		dlassets*|*dlassets*.xboxlive.*) printf '%s' xbox_legacy ;;
+		tlu.dl.delivery.mp.microsoft.com|dl.delivery.mp.microsoft.com|1d.tlu.dl.delivery.mp.microsoft.com|*.delivery.mp.microsoft.com) printf '%s' ms_store ;;
+		gst.prod.dl.playstation.net|gs2.ww.prod.dl.playstation.net|zeus.dl.playstation.net|ares.dl.playstation.net|*.playstation.net) printf '%s' playstation ;;
+		ctest-dl-lp1.cdn.nintendo.net|atum.hac.lp1.d4c.nintendo.net|nemof.hac.lp1.nemo.srv.nintendo.net|*nintendo.net) printf '%s' nintendo ;;
+		origin-a.akamaihd.net|*.ea.com) printf '%s' ea ;;
+		blzddist1-a.akamaihd.net|downloader.battle.net|*.blizzard.com) printf '%s' battlenet ;;
+		*) printf '%s' xbox_main ;;
+	esac
+}
+
+xbox_probe_spec() {
+	PROBE_HOST='assets2.xboxlive.cn'
+	PROBE_PATH='/Z/routing/extraextralarge.txt'
+	PROBE_UA=''
+	PROBE_REQUIRE_BODY=1
+	case "$1" in
+		xbox_legacy)
+			PROBE_HOST='dlassets2.xboxlive.cn'
+			PROBE_PATH='/public/content/0044aef3-bd7e-4478-8782-6191546dcd9a/f6585e19-765c-49c3-ba77-326c3766e05a/1.0.4.0.60281fce-b9c0-49f6-a2b6-027abad22637/ACBF_1.0.4.0_x64__b6krnev7r9sf8'
+			;;
+		playstation)
+			PROBE_HOST='gst.prod.dl.playstation.net'
+			PROBE_PATH='/networktest/get_192m'
+			;;
+		nintendo)
+			PROBE_HOST='ctest-dl-lp1.cdn.nintendo.net'
+			PROBE_PATH='/30m'
+			PROBE_UA='XboxDownload/Nintendo NX'
+			;;
+		ea)
+			PROBE_HOST='origin-a.akamaihd.net'
+			PROBE_PATH='/EA-Desktop-Client-Download/installer-releases/EA%20app.dmg'
+			;;
+		ms_store)
+			PROBE_HOST='tlu.dl.delivery.mp.microsoft.com'
+			PROBE_PATH='/'
+			PROBE_REQUIRE_BODY=0
+			;;
+		battlenet)
+			PROBE_HOST='blzddist1-a.akamaihd.net'
+			PROBE_PATH='/'
+			PROBE_REQUIRE_BODY=0
+			;;
+	esac
+}
+
+xbox_ping_rtt_ms() {
+	local ip="$1" out ms
+	command -v ping >/dev/null 2>&1 || return 1
+	out=$(ping -c 1 -W 1 "$ip" 2>/dev/null) || return 1
+	ms=$(printf '%s\n' "$out" | awk '
+		match($0, /time=[0-9.]+/) {
+			t = substr($0, RSTART + 5, RLENGTH - 5) + 0
+			printf "%d", int(t + 0.5)
+			found = 1
+			exit
+		}
+		END { if (!found) exit 1 }
+	') || return 1
+	[ -n "$ms" ] || return 1
+	printf '%s' "$ms"
+}
+
 # Sets RES_OK (true/false), RES_LAT (ms), RES_SPEED (kbps), RES_CODE into the
-# caller shell.
+# caller shell. RES_LAT prefers direct ICMP RTT (not affected by transparent
+# TCP proxy redirects) and falls back to curl connect time.
 xbox_measure_target() {
-	local ip="$1" host="$2" result rc code=0 t=0 speed=0 parsed start end elapsed
+	local ip="$1" host="${2:-}" platform="${3:-}"
+	local result rc code=0 conn_ms=0 size=0 speed=0 parsed ping_ms=''
+	local start end elapsed body_ok=0 code_ok=0
+
 	RES_OK=false
 	RES_LAT=0
 	RES_SPEED=0
 	RES_CODE=0
 
+	if ! xbox_is_platform "$platform"; then
+		platform=$(xbox_infer_platform "$host")
+	fi
+	xbox_probe_spec "$platform"
+
+	ping_ms=$(xbox_ping_rtt_ms "$ip" 2>/dev/null) || ping_ms=''
+	if [ -n "$ping_ms" ]; then
+		RES_LAT="$ping_ms"
+	fi
+
 	if command -v curl >/dev/null 2>&1; then
-		result=$(curl -k -sS -o /dev/null --range 0-262143 \
-			-w '%{http_code} %{time_connect} %{speed_download}' \
-			--connect-timeout 3 --max-time 4 \
-			--resolve "$host:443:$ip" "https://$host/" 2>/dev/null)
+		if [ -n "$PROBE_UA" ]; then
+			result=$(curl -sS -o /dev/null --noproxy '*' --range 0-1048575 \
+				-A "$PROBE_UA" \
+				-w '%{http_code} %{time_connect} %{size_download} %{speed_download}' \
+				--connect-timeout 2 --max-time 4 \
+				--resolve "$PROBE_HOST:80:$ip" \
+				"http://$PROBE_HOST$PROBE_PATH" 2>/dev/null)
+		else
+			result=$(curl -sS -o /dev/null --noproxy '*' --range 0-1048575 \
+				-w '%{http_code} %{time_connect} %{size_download} %{speed_download}' \
+				--connect-timeout 2 --max-time 4 \
+				--resolve "$PROBE_HOST:80:$ip" \
+				"http://$PROBE_HOST$PROBE_PATH" 2>/dev/null)
+		fi
 		rc=$?
-		parsed=$(printf '%s' "$result" | awk '{
-			printf "%d %d %d", $1 + 0, int(($2 + 0) * 1000 + 0.5), int(($3 + 0) * 8 / 1000 + 0.5)
+		parsed=$(printf '%s' "$result" | awk 'NF >= 4 {
+			printf "%d %d %d %d", $1 + 0, int(($2 + 0) * 1000 + 0.5), $3 + 0, int(($4 + 0) * 8 / 1000 + 0.5)
 		}')
 		if [ -n "$parsed" ]; then
-			read code t speed <<EOF
+			read code conn_ms size speed <<EOF
 $parsed
 EOF
 		fi
 		RES_CODE=${code:-0}
 		RES_SPEED=${speed:-0}
-		if [ "$rc" -eq 0 ] && [ "$RES_CODE" -gt 0 ]; then
-			RES_OK=true
-			RES_LAT=${t:-0}
+		if [ "${size:-0}" -gt 0 ] && { [ "$RES_CODE" -eq 200 ] || [ "$RES_CODE" -eq 206 ]; }; then
+			body_ok=1
+		fi
+		if [ "$RES_CODE" -ge 200 ] && [ "$RES_CODE" -lt 500 ]; then
+			code_ok=1
+		fi
+		case "$rc" in
+			0|28)
+				if [ "$PROBE_REQUIRE_BODY" = "1" ]; then
+					[ "$body_ok" -eq 1 ] && RES_OK=true
+				else
+					[ "$code_ok" -eq 1 ] && RES_OK=true
+				fi
+				;;
+		esac
+		if [ -z "$ping_ms" ]; then
+			case "$rc" in
+				0|28)
+					[ "${conn_ms:-0}" -gt 0 ] && RES_LAT="$conn_ms" || RES_LAT=0
+					;;
+				*)
+					RES_LAT=0
+					;;
+			esac
 		fi
 		return 0
 	fi
 
 	if command -v uclient-fetch >/dev/null 2>&1; then
 		start=$(xbox_now_ms)
-		uclient-fetch -q -T 3 -O /dev/null "http://$ip/" \
-			--header "Host: $host" >/dev/null 2>&1
+		if [ -n "$PROBE_UA" ]; then
+			uclient-fetch -q -T 4 -O /dev/null \
+				--header "User-Agent: $PROBE_UA" \
+				--header "Host: $PROBE_HOST" \
+				"http://$ip$PROBE_PATH" >/dev/null 2>&1
+		else
+			uclient-fetch -q -T 4 -O /dev/null \
+				--header "Host: $PROBE_HOST" \
+				"http://$ip$PROBE_PATH" >/dev/null 2>&1
+		fi
 		rc=$?
 		end=$(xbox_now_ms)
 		if [ "$rc" -eq 0 ]; then
 			elapsed=$((end - start))
 			[ "$elapsed" -lt 0 ] && elapsed=0
 			RES_OK=true
-			RES_LAT=$elapsed
-			RES_SPEED=0
 			RES_CODE=200
+			if [ -z "$ping_ms" ]; then
+				RES_LAT=$elapsed
+			fi
+		elif [ -z "$ping_ms" ]; then
+			RES_LAT=0
 		fi
 		return 0
 	fi
@@ -203,32 +324,34 @@ EOF
 xbox_default_test_jobs() {
 	local jobs='' slot ip host
 	for slot in \
-		main_ip:assets2.xboxlive.cn \
-		main2_ip:xvcf1.xboxlive.com \
-		legacy_ip:dlassets2.xboxlive.cn \
-		legacy2_ip:dlassets-ssl.xboxlive.com \
-		app_ip:tlu.dl.delivery.mp.microsoft.com \
-		ps_ip:gst.prod.dl.playstation.net \
-		ns_ip:atum.hac.lp1.d4c.nintendo.net \
-		ea_ip:origin-a.akamaihd.net \
-		battle_ip:downloader.battle.net
+		main_ip:assets2.xboxlive.cn:xbox_main \
+		main2_ip:xvcf1.xboxlive.com:xbox_main \
+		legacy_ip:dlassets2.xboxlive.cn:xbox_legacy \
+		legacy2_ip:dlassets-ssl.xboxlive.com:xbox_legacy \
+		app_ip:tlu.dl.delivery.mp.microsoft.com:ms_store \
+		ps_ip:gst.prod.dl.playstation.net:playstation \
+		ns_ip:ctest-dl-lp1.cdn.nintendo.net:nintendo \
+		ea_ip:origin-a.akamaihd.net:ea \
+		battle_ip:blzddist1-a.akamaihd.net:battlenet
 	do
 		ip=$(xbox_get_slot_ip "${slot%%:*}" 2>/dev/null || true)
 		[ -n "$ip" ] || continue
 		host="${slot#*:}"
-		jobs="${jobs:+$jobs }$ip|$host"
+		jobs="${jobs:+$jobs }$ip|${host%%:*}|${host#*:}"
 	done
 	printf '%s' "$jobs"
 }
 
 rpc_test_cdn() {
-	local input="$1" host='' targets='' jobs='' job ip h
-	local ttype='' i v raw_t oknum
+	local input="$1" host='' platform='' targets='' jobs='' job ip rest h p t
+	local ttype='' i v raw_t oknum count=0
+	local max_targets=15
 
 	if [ -n "$input" ]; then
 		json_init
 		json_load "$input" 2>/dev/null || true
 		json_get_var host host 2>/dev/null || true
+		json_get_var platform platform 2>/dev/null || true
 		json_get_type ttype targets 2>/dev/null || true
 		if [ "$ttype" = 'array' ] && json_select targets 2>/dev/null; then
 			i=1
@@ -247,11 +370,12 @@ rpc_test_cdn() {
 	fi
 
 	xbox_is_domain "$host" || host='assets2.xboxlive.cn'
+	xbox_is_platform "$platform" || platform=''
 
 	if [ -n "$targets" ]; then
 		for t in $targets; do
 			xbox_is_ipv4 "$t" || continue
-			jobs="${jobs:+$jobs }$t|$host"
+			jobs="${jobs:+$jobs }$t|$host|$platform"
 		done
 	else
 		xbox_load_config
@@ -262,11 +386,16 @@ rpc_test_cdn() {
 	json_add_boolean ok 1
 	json_add_array items
 	for job in $jobs; do
+		[ "$count" -lt "$max_targets" ] || break
 		ip="${job%%|*}"
-		h="${job#*|}"
+		rest="${job#*|}"
+		h="${rest%%|*}"
+		p="${rest#*|}"
+		[ "$p" = "$rest" ] && p=''
 		xbox_is_ipv4 "$ip" || continue
 		xbox_is_domain "$h" || h='assets2.xboxlive.cn'
-		xbox_measure_target "$ip" "$h"
+		[ -n "$p" ] && xbox_is_platform "$p" || p=''
+		xbox_measure_target "$ip" "$h" "$p"
 		oknum=0
 		[ "$RES_OK" = "true" ] && oknum=1
 		json_add_object
@@ -276,6 +405,7 @@ rpc_test_cdn() {
 		json_add_int speed_kbps "$RES_SPEED"
 		json_add_int http_code "$RES_CODE"
 		json_close_object
+		count=$((count + 1))
 	done
 	json_close_array
 	json_dump
@@ -365,23 +495,26 @@ xbox_save_imported_candidates() {
 
 xbox_fetch_online_candidates() {
 	local source="$1" group="$2" raw="$3" norm="$4"
-	local urls='' gh='' content='' chosen='' url
+	local keyword='' urls='' gh='' gh_url='' content='' chosen='' url
 
 	mkdir -p "$XBOX_RUNTIME_DIR" 2>/dev/null || true
+	keyword=$(xbox_online_keyword "$group")
+	[ -n "$keyword" ] || return 1
 	case "$source" in
 		jsdelivr)
-			urls="$XBOX_ONLINE_CANDIDATES_JSDELIVR"
+			urls="$XBOX_ONLINE_JSDELIVR_BASE/IP.$keyword.txt"
 			;;
 		*)
-			gh=$(xbox_apply_github_mirror "$XBOX_ONLINE_CANDIDATES_RAW")
-			urls="$gh $XBOX_ONLINE_CANDIDATES_JSDELIVR"
+			gh_url="$XBOX_ONLINE_RAW_BASE/IP.$keyword.txt"
+			gh=$(xbox_apply_github_mirror "$gh_url")
+			urls="$gh $XBOX_ONLINE_JSDELIVR_BASE/IP.$keyword.txt"
 			;;
 	esac
 	for url in $urls; do
 		content=$(xbox_fetch_text "$url" 2>/dev/null) || content=''
 		[ -n "$content" ] || continue
 		printf '%s\n' "$content" > "$raw" 2>/dev/null || continue
-		xbox_candidates_from_file "$raw" "$group" > "$norm" 2>/dev/null || true
+		xbox_candidates_from_xboxdownload "$raw" "$group" 30 > "$norm" 2>/dev/null || true
 		if [ -s "$norm" ]; then
 			case "$source" in
 				jsdelivr) chosen="jsdelivr" ;;
@@ -404,7 +537,7 @@ rpc_import_candidates() {
 	local norm="$XBOX_RUNTIME_DIR/.cand-norm.$$"
 	local raw="$XBOX_RUNTIME_DIR/.cand-raw.$$"
 	local rows='' effective='' chosen='' g ip note
-	local tab
+	local tab norm_g='' chosen_g=''
 
 	if [ -n "$input" ]; then
 		json_init
@@ -436,7 +569,21 @@ rpc_import_candidates() {
 			;;
 		online|github|jsdelivr)
 			mkdir -p "$XBOX_RUNTIME_DIR" 2>/dev/null || true
-			chosen=$(xbox_fetch_online_candidates "$source" "$group" "$raw" "$norm" 2>/dev/null) || chosen=''
+			chosen=''
+			if [ "$group" = "all" ]; then
+				norm_g="${norm}.g"
+				: > "$norm"
+				for g in $(xbox_platform_ids); do
+					chosen_g=$(xbox_fetch_online_candidates "$source" "$g" "$raw" "$norm_g" 2>/dev/null) || chosen_g=''
+					if [ -n "$chosen_g" ] && [ -s "$norm_g" ]; then
+						cat "$norm_g" >> "$norm"
+						chosen="${chosen:-$chosen_g}"
+					fi
+				done
+				rm -f "$norm_g"
+			else
+				chosen=$(xbox_fetch_online_candidates "$source" "$group" "$raw" "$norm" 2>/dev/null) || chosen=''
+			fi
 			if [ -z "$chosen" ] || [ ! -s "$norm" ]; then
 				rm -f "$raw" "$norm"
 				json_init
@@ -532,7 +679,7 @@ rpc_auto_select() {
 		json_add_array candidates
 		while IFS="$tab" read -r gname cip note; do
 			[ -n "$cip" ] || continue
-			xbox_measure_target "$cip" "$host"
+			xbox_measure_target "$cip" "$host" "$g"
 			oknum=0
 			[ "$RES_OK" = "true" ] && oknum=1
 			json_add_object
@@ -706,9 +853,142 @@ xbox_filter_logs() {
 	'
 }
 
+xbox_filter_logs_ucode() {
+	local domains_file="$1" custom="$2" script
+	command -v ucode >/dev/null 2>&1 || return 1
+	script=$(cat <<EOF
+'use strict';
+import * as fs from 'fs';
+
+let domains_file = "$domains_file";
+let custom = "$custom";
+
+function as_str(v) {
+	if (v == null) return "";
+	let t = type(v);
+	if (t == "array" || t == "object") return "";
+	return "" + v;
+}
+
+function lower(s) {
+	let out = "";
+	for (let i = 0; i < length(s); i++) {
+		let c = substr(s, i, 1);
+		let o = ord(c);
+		if (o >= 65 && o <= 90)
+			out += chr(o + 32);
+		else
+			out += c;
+	}
+	return out;
+}
+
+function wipe_cr(s) {
+	while (length(s) > 0 && substr(s, length(s) - 1) == "\r")
+		s = substr(s, 0, length(s) - 1);
+	return s;
+}
+
+function glob_match(s, p) {
+	if (length(p) == 0)
+		return length(s) == 0;
+	let pc = substr(p, 0, 1);
+	if (pc == "*") {
+		let rest = substr(p, 1);
+		if (glob_match(s, rest))
+			return true;
+		if (length(s) > 0 && substr(s, 0, 1) != ".")
+			return glob_match(substr(s, 1), p);
+		return false;
+	}
+	if (length(s) == 0 || substr(s, 0, 1) != pc)
+		return false;
+	return glob_match(substr(s, 1), substr(p, 1));
+}
+
+let exact = {};
+let wild = [];
+
+function add_pattern(p) {
+	p = lower(as_str(p));
+	if (p == "") return;
+	if (index(p, "*") >= 0)
+		wild[length(wild)] = p;
+	else
+		exact[p] = true;
+}
+
+let lines = split(as_str(fs.readfile(domains_file)), "\n");
+for (let i = 0; i < length(lines); i++) {
+	let line = trim(wipe_cr(lines[i]));
+	if (line == "" || substr(line, 0, 1) == "#")
+		continue;
+	let parts = split(line, "\t");
+	add_pattern(parts[length(parts) - 1]);
+}
+let custom_parts = split(custom, " ");
+for (let i = 0; i < length(custom_parts); i++) {
+	let entry = trim(custom_parts[i]);
+	let eq = index(entry, "=");
+	if (eq > 0)
+		add_pattern(substr(entry, 0, eq));
+}
+
+function is_cdn_domain(d) {
+	if (d == "") return false;
+	let p = d;
+	while (p != "") {
+		if (exact[p] != null)
+			return true;
+		for (let k = 0; k < length(wild); k++) {
+			if (glob_match(p, wild[k]))
+				return true;
+		}
+		let dot = index(p, ".");
+		if (dot < 0)
+			break;
+		p = substr(p, dot + 1);
+	}
+	return false;
+}
+
+let raw = null;
+if (fs.stdin != null)
+	raw = fs.stdin.read("all");
+if (raw == null)
+	raw = fs.readfile("/dev/stdin");
+raw = as_str(raw);
+
+let data = null;
+if (trim(raw) != "")
+	data = json(raw);
+
+let out = [];
+let latest = 0;
+if (data != null && type(data) == "object") {
+	if (data.latest_id != null)
+		latest = data.latest_id + 0;
+	if (type(data.items) == "array") {
+		for (let i = 0; i < length(data.items); i++) {
+			let item = data.items[i];
+			if (type(item) != "object")
+				continue;
+			let dom = lower(as_str(item.domain));
+			if (is_cdn_domain(dom))
+				out[length(out)] = item;
+		}
+	}
+}
+print(sprintf("%J", { items: out, latest_id: latest }) + "\n");
+EOF
+)
+	[ -n "$script" ] || return 1
+	ucode -e "$script" 2>/dev/null
+}
+
 rpc_logs() {
 	local url='http://127.0.0.1:1058/api/logs?limit=500'
-	local raw=''
+	local raw='' uout=''
 
 	if command -v curl >/dev/null 2>&1; then
 		raw=$(curl -fsS --max-time 4 "$url" 2>/dev/null) || raw=''
@@ -728,6 +1008,13 @@ rpc_logs() {
 	fi
 
 	xbox_load_config
+	if command -v ucode >/dev/null 2>&1; then
+		uout=$(printf '%s' "$raw" | xbox_filter_logs_ucode "$XBOX_DOMAINS" "$xbox_custom_hosts" 2>/dev/null) || uout=''
+		if [ -n "$uout" ]; then
+			printf '%s\n' "$uout"
+			return 0
+		fi
+	fi
 	printf '%s' "$raw" | xbox_filter_logs "$XBOX_DOMAINS" "$xbox_custom_hosts"
 }
 
@@ -739,7 +1026,8 @@ case "$1" in
 	"apply": {},
 	"test_cdn": {
 		"targets": [],
-		"host": "string"
+		"host": "string",
+		"platform": "string"
 	},
 	"import_candidates": {
 		"group": "string",

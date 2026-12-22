@@ -214,6 +214,7 @@ function readSubscriptions() {
 			url: trim(sec.url || sec.subscription_url || sec.link || sec.url),
 			profile: trim(sec.profile || sec.target_profile || sec.target || sec.name),
 			interval_hours: trim(sec.interval_hours || sec.update_interval_hours) || '24',
+			user_agent: trim(sec.user_agent) || 'clash.meta',
 			last_update: sec.last_update || sec.last_updated || ''
 		});
 	});
@@ -482,8 +483,8 @@ return view.extend({
 
 		var fileInput = E('input', {
 			'type': 'file',
-			'accept': '.yaml,.yml,.txt,.conf',
-			'class': 'cbi-input-file'
+			'accept': '.yaml,.yml',
+			'style': 'display: none;'
 		});
 
 		var nameInput = E('input', {
@@ -493,8 +494,17 @@ return view.extend({
 			'placeholder': _('example.yaml')
 		});
 
+		var fileLabel = E('span', { 'class': 'chord-muted' }, _('No file selected'));
+
+		var chooseBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function() { fileInput.click(); }
+		}, _('Choose File'));
+
 		fileInput.addEventListener('change', function() {
 			var file = fileInput.files && fileInput.files[0];
+			fileLabel.textContent = file ? file.name : _('No file selected');
 			if (file && !trim(nameInput.value))
 				nameInput.value = suggestProfileName(file.name);
 		});
@@ -554,7 +564,13 @@ return view.extend({
 		ui.showModal(_('Upload YAML Profile'), [
 			E('div', { 'class': 'cbi-value' }, [
 				E('label', { 'class': 'cbi-value-title' }, _('Select YAML File')),
-				E('div', { 'class': 'cbi-value-field' }, fileInput)
+				E('div', { 'class': 'cbi-value-field' }, [
+					fileInput,
+					E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 8px;' }, [
+						chooseBtn,
+						fileLabel
+					])
+				])
 			]),
 			E('div', { 'class': 'cbi-value' }, [
 				E('label', { 'class': 'cbi-value-title' }, _('Target File Name')),
@@ -703,11 +719,14 @@ return view.extend({
 	showSubscriptionModal: function(sub) {
 		var self = this;
 		var isNew = !sub;
+		var UA_PRESETS = ['clash.meta', 'mihomo', 'clash'];
+		var savedUa = sub ? (trim(sub.user_agent) || 'clash.meta') : 'clash.meta';
 		var state = {
 			enabled: sub ? !!sub.enabled : true,
 			url: sub ? (sub.url || '') : '',
 			profile: sub ? (sub.profile || '') : '',
-			interval_hours: sub ? (sub.interval_hours || '24') : '24'
+			interval_hours: sub ? (sub.interval_hours || '24') : '24',
+			user_agent: savedUa
 		};
 
 		var urlInput = E('input', {
@@ -742,6 +761,41 @@ return view.extend({
 		});
 		intervalInput.addEventListener('input', function() { state.interval_hours = intervalInput.value; });
 
+		var isPresetUa = UA_PRESETS.indexOf(savedUa) >= 0;
+		var uaSelect = E('select', {
+			'class': 'cbi-input-select',
+			'style': 'width: 100%; max-width: 260px; box-sizing: border-box;'
+		});
+		UA_PRESETS.forEach(function(ua) {
+			uaSelect.appendChild(E('option', { 'value': ua }, ua));
+		});
+		uaSelect.appendChild(E('option', { 'value': '__custom__' }, _('Custom...')));
+		uaSelect.value = isPresetUa ? savedUa : '__custom__';
+
+		var customUaInput = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'style': 'width: 100%; max-width: 260px; box-sizing: border-box; font-family: monospace;',
+			'placeholder': _('Custom User-Agent'),
+			'value': isPresetUa ? '' : savedUa
+		});
+		var customUaWrap = E('div', {
+			'style': 'margin-top: 6px; display: ' + (isPresetUa ? 'none' : 'block') + ';'
+		}, customUaInput);
+
+		uaSelect.addEventListener('change', function() {
+			if (uaSelect.value === '__custom__') {
+				customUaWrap.style.display = 'block';
+				state.user_agent = trim(customUaInput.value);
+			} else {
+				customUaWrap.style.display = 'none';
+				state.user_agent = uaSelect.value;
+			}
+		});
+		customUaInput.addEventListener('input', function() {
+			state.user_agent = customUaInput.value;
+		});
+
 		var resultBox = E('div', { 'style': 'margin-top: 8px;' });
 
 		function setResult(text) {
@@ -759,7 +813,8 @@ return view.extend({
 					enabled: state.enabled,
 					url: trim(state.url),
 					profile: trim(state.profile),
-					interval_hours: trim(state.interval_hours) || '24'
+					interval_hours: trim(state.interval_hours) || '24',
+					user_agent: trim(state.user_agent) || 'clash.meta'
 				};
 				saveBtn.disabled = true;
 				self.validateSubscription(candidate, isNew).then(function() {
@@ -770,6 +825,7 @@ return view.extend({
 					uci.set('chord', sec, 'url', candidate.url);
 					uci.set('chord', sec, 'profile', candidate.profile);
 					uci.set('chord', sec, 'interval_hours', candidate.interval_hours);
+					uci.set('chord', sec, 'user_agent', candidate.user_agent);
 					return uci.save().then(function() {
 						return (ui.changes && typeof ui.changes.apply === 'function')
 							? Promise.resolve(ui.changes.apply(true))
@@ -799,6 +855,15 @@ return view.extend({
 			E('div', { 'class': 'cbi-value' }, [
 				E('label', { 'class': 'cbi-value-title' }, _('URL')),
 				E('div', { 'class': 'cbi-value-field' }, urlInput)
+			]),
+			E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title' }, _('User-Agent')),
+				E('div', { 'class': 'cbi-value-field' }, [
+					uaSelect,
+					customUaWrap,
+					E('div', { 'class': 'cbi-value-description' },
+						_('User-Agent sent when downloading the subscription. Some providers block generic UAs; choose a preset or enter a custom value.'))
+				])
 			]),
 			E('div', { 'class': 'cbi-value' }, [
 				E('label', { 'class': 'cbi-value-title' }, _('Auto Update')),
@@ -951,7 +1016,7 @@ return view.extend({
 				E('h3', { 'style': 'margin: 0;' }, _('Local Profiles')),
 				E('div', { 'style': 'margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px;' }, [
 					E('button', {
-						'class': 'btn cbi-button',
+						'class': 'btn cbi-button cbi-button-action',
 						'click': function() { self.showUploadModal(); }
 					}, _('Upload .yaml')),
 					E('button', {

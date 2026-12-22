@@ -994,14 +994,18 @@ return view.extend({
 			E('h3', {}, _('Add Top Override')),
 			E('div', { 'class': 'cbi-value' }, [
 				E('label', { 'class': 'cbi-value-title' }, _('Action')),
-				E('div', { 'class': 'cbi-value-field' }, actionSel)
+				E('div', { 'class': 'cbi-value-field' }, [
+					actionSel,
+					E('div', { 'class': 'cbi-value-description' },
+						_('Overrides apply in both Fake-IP and Real-IP modes. Allow exempts the domain from DNS-level Adblock (including .mrs presets) and lets it follow normal routing; it is shared with Adblock\'s manual list, so you do not need to configure it twice. Direct forces a real IP and sends traffic direct. Proxy forces a fake IP and routes traffic through the proxy ahead of geosite_cn. Block returns a real IP so the DNS reject policy blocks the domain.'))
+				])
 			]),
 			E('div', { 'class': 'cbi-value' }, [
 				E('label', { 'class': 'cbi-value-title' }, _('Domain / Match condition')),
 				E('div', { 'class': 'cbi-value-field' }, [
 					domainInput,
 					E('div', { 'class': 'cbi-value-description' },
-						_('Supports PassWall-style matching: domain.tld, full:domain.tld, domain:domain.tld, keyword:foo.'))
+						_('Matching inspired by PassWall: domain.tld, full:domain.tld, domain:domain.tld, keyword:foo.'))
 				])
 			]),
 			E('div', { 'class': 'cbi-value' }, [
@@ -1363,7 +1367,7 @@ return view.extend({
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Chord Top Overrides')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('PassWall-style top overrides. Rules are injected at the top of the config during compile, ahead of built-in rules: Allow exempts adblock and routes normally; Direct forces real-ip direct; Proxy forces fake-ip proxy ahead of geosite_cn; Block forces real-ip to hit the DNS reject policy.')),
+				_('Top overrides inspired by PassWall. Overrides work in both Fake-IP and Real-IP modes. Rules are injected at the top of the config during compile, ahead of built-in rules. Allow exempts the domain from DNS-level Adblock (including .mrs presets) and lets it follow normal routing; this list is shared with Adblock\'s manual list, so there is no need to configure it twice. Direct forces a real IP and sends traffic direct. Proxy forces a fake IP and routes traffic through the proxy ahead of geosite_cn. Block returns a real IP so the DNS reject policy blocks the domain.')),
 			tabsEl,
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px;' }, [

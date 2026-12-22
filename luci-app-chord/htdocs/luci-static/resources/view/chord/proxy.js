@@ -234,7 +234,7 @@ return view.extend({
 			: normalizeIdentifiers({});
 
 		var m = new form.Map('chord', _('Chord Transparent Proxy'),
-			_('Configure nftables transparent proxy mode (TCP/UDP Redirect or TPROXY), IPv4/IPv6 dual stack, LAN / WireGuard inbound interfaces, @china_ip bypass, local service exclusions, and device access control.'));
+			_('Configure nftables transparent proxy mode (TCP/UDP Redirect or TPROXY), IPv4/IPv6 dual stack, LAN / WireGuard inbound interfaces, Mainland China IP bypass, local service exclusions, and device access control.'));
 
 		var s = m.section(form.NamedSection, 'proxy', 'proxy', _('Transparent Proxy Data Plane'));
 		s.addremove = false;
@@ -323,8 +323,8 @@ return view.extend({
 		o.default = '1';
 		o.rmempty = false;
 
-		o = s.taboption('bypass', form.Flag, 'china_ip_bypass', _('China IP Bypass (@china_ip)'),
-			_('Targets matching local @china_ip / @china_ip6 sets bypass the proxy and go direct via WAN, preserving full-speed hardware acceleration.'));
+		o = s.taboption('bypass', form.Flag, 'china_ip_bypass', _('Bypass Mainland China IP'),
+			_('Traffic to Mainland China IP ranges goes directly through your WAN connection instead of being proxied, keeping full download speed and hardware acceleration.'));
 		o.default = '1';
 		o.rmempty = false;
 

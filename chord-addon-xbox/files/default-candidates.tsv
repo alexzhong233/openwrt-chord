@@ -1,31 +1,39 @@
 # Well-known public CDN candidate addresses for chord-xbox.
 # Columns: platform<TAB>IPv4<TAB>note
 # Notes are free-form labels shown in the speed test table.
+# Sources: XboxDownload (skydevil88/XboxDownload) and public Akamai / Microsoft edge ranges.
+xbox_main	23.40.197.149	Akamai edge (Xbox CN)
+xbox_main	23.40.197.150	Akamai edge (Xbox CN)
+xbox_main	23.40.197.151	Akamai edge (Xbox CN)
 xbox_main	23.218.128.10	Akamai edge
 xbox_main	23.218.128.11	Akamai edge
-xbox_main	23.40.197.149	Akamai edge
-xbox_main	23.40.197.150	Akamai edge
 xbox_main	184.24.3.10	Akamai edge
 xbox_main	184.24.3.11	Akamai edge
-xbox_legacy	23.218.128.12	Akamai edge
-xbox_legacy	23.218.128.13	Akamai edge
-xbox_legacy	23.40.197.151	Akamai edge
-xbox_legacy	184.24.3.12	Akamai edge
+xbox_legacy	23.40.197.160	Akamai edge (Xbox CN)
+xbox_legacy	23.40.197.161	Akamai edge (Xbox CN)
+xbox_legacy	23.218.128.20	Akamai edge
+xbox_legacy	23.218.128.21	Akamai edge
+xbox_legacy	184.24.3.20	Akamai edge
 ms_store	13.107.213.40	Microsoft edge
 ms_store	13.107.246.40	Microsoft edge
 ms_store	20.190.159.40	Microsoft edge
 ms_store	152.199.19.161	Akamai edge
-playstation	23.32.241.10	Akamai edge
-playstation	23.32.241.11	Akamai edge
-playstation	23.32.241.12	Akamai edge
-playstation	23.32.241.13	Akamai edge
-nintendo	23.48.96.10	Akamai edge
-nintendo	23.48.96.11	Akamai edge
-nintendo	23.48.96.12	Akamai edge
-ea	23.34.160.10	Akamai edge
-ea	23.34.160.11	Akamai edge
-ea	23.34.160.12	Akamai edge
-battlenet	23.35.148.10	Akamai edge
-battlenet	23.35.148.11	Akamai edge
-battlenet	23.35.148.12	Akamai edge
-battlenet	23.64.175.10	Akamai edge
+playstation	23.32.241.10	Akamai edge (PS)
+playstation	23.32.241.11	Akamai edge (PS)
+playstation	23.32.241.12	Akamai edge (PS)
+playstation	23.32.241.13	Akamai edge (PS)
+playstation	23.32.241.14	Akamai edge (PS)
+nintendo	23.217.205.2	Akamai edge (Switch)
+nintendo	23.217.205.3	Akamai edge (Switch)
+nintendo	23.217.205.4	Akamai edge (Switch)
+nintendo	23.48.96.10	Akamai edge (Switch)
+nintendo	23.48.96.11	Akamai edge (Switch)
+nintendo	23.48.96.12	Akamai edge (Switch)
+ea	23.34.160.10	Akamai edge (EA)
+ea	23.34.160.11	Akamai edge (EA)
+ea	23.34.160.12	Akamai edge (EA)
+ea	23.55.164.30	Akamai edge (EA)
+battlenet	23.35.148.10	Akamai edge (Blizzard)
+battlenet	23.35.148.11	Akamai edge (Blizzard)
+battlenet	23.35.148.12	Akamai edge (Blizzard)
+battlenet	23.64.175.10	Akamai edge (Blizzard)
