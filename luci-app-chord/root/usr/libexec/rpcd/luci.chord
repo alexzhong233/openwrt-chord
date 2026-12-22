@@ -558,9 +558,63 @@ function total_rss_kb(pids) {
 	return total;
 }
 
+const CORE_TAG_STAMP = "/etc/chord/.core_tag";
+
+function read_installed_core_tag() {
+	let st = fs.stat(CONCORD);
+	if (st == null || (st.size ?? 0) <= 0)
+		return "";
+	let raw = fs.readfile(CORE_TAG_STAMP);
+	if (raw == null)
+		return "";
+	let parts = split(trim(as_str(raw)), "\t");
+	if (length(parts) >= 3 && parts[0] != "" &&
+	    parts[1] == ("" + st.size) && parts[2] == ("" + st.mtime))
+		return parts[0];
+	return "";
+}
+
+function write_installed_core_tag(tag) {
+	let t = trim(as_str(tag));
+	if (t == "")
+		return;
+	let st = fs.stat(CONCORD);
+	if (st == null || (st.size ?? 0) <= 0)
+		return;
+	fs.mkdir("/etc/chord", 0755);
+	fs.writefile(CORE_TAG_STAMP, t + "\t" + st.size + "\t" + st.mtime + "\n");
+}
+
+function detect_chord_pkg_version() {
+	let r = run("command -v apk >/dev/null 2>&1 && apk list -I chord 2>/dev/null | head -n 1");
+	if (r.code == 0) {
+		let out = trim(as_str(r.output));
+		let m = match(out, /^chord-([0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?)/);
+		if (m != null && length(m) > 1)
+			return m[1];
+	}
+	r = run("command -v opkg >/dev/null 2>&1 && opkg list-installed chord 2>/dev/null | head -n 1");
+	if (r.code == 0) {
+		let out = trim(as_str(r.output));
+		let m = match(out, / - ([0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?)/);
+		if (m != null && length(m) > 1)
+			return m[1];
+	}
+	return "";
+}
+
+function base_semver_token(v) {
+	let s = lower_ascii(trim(as_str(v)));
+	let m = match(s, /v?([0-9]+\.[0-9]+\.[0-9]+)/);
+	if (m != null && length(m) > 1)
+		return m[1];
+	return "";
+}
+
 function concord_version() {
 	if (!fs.access(CONCORD))
 		return "";
+	let detected = "";
 	let args = ["--version", "-v", "version"];
 	for (let i = 0; i < length(args); i++) {
 		let r = run(shquote(CONCORD) + " " + args[i]);
@@ -568,11 +622,24 @@ function concord_version() {
 		if (r.code == 0 && out != "") {
 			let lines = split(out, "\n");
 			let first = trim(lines[0] ?? "");
-			if (first != "")
-				return truncate(first, 120);
+			if (first != "") {
+				detected = truncate(first, 120);
+				break;
+			}
 		}
 	}
-	return "";
+	let base = base_semver_token(detected);
+	let stamped = read_installed_core_tag();
+	if (stamped != "" && (base == "" || base_semver_token(stamped) == base))
+		return stamped;
+	let pkg_ver = detect_chord_pkg_version();
+	if (pkg_ver != "" && base != "" && base_semver_token(pkg_ver) == base) {
+		let pm = match(pkg_ver, /^([0-9]+\.[0-9]+\.[0-9]+)\.([0-9]+)$/);
+		if (pm != null && length(pm) > 2)
+			return "v" + pm[1] + "+" + pm[2];
+		return pkg_ver;
+	}
+	return detected;
 }
 
 function dir_nonempty(path) {
@@ -2696,11 +2763,13 @@ function method_update_core(req) {
 		};
 	}
 
+	if (tag != "")
+		write_installed_core_tag(tag);
 	run("rm -rf " + shquote(work_dir));
 	return {
 		ok: true,
 		previous_version: prev_ver,
-		new_version: new_ver,
+		new_version: tag != "" ? tag : new_ver,
 		latest_tag: tag,
 		tsnet_updated: tsnet_updated
 	};

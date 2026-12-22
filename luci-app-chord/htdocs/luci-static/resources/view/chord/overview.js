@@ -322,6 +322,13 @@ return view.extend({
 			])
 		);
 
+		this.updateCoreBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-apply',
+			'type': 'button',
+			'style': 'display:none;',
+			'click': function(ev) { return self.handleUpdateCore(ev.currentTarget); }
+		}, _('Update Core'));
+
 		var coreRow = fieldRow(
 			_('Concord Core'),
 			_('Updates validate the current runtime configuration and roll back automatically if startup fails.'),
@@ -332,11 +339,7 @@ return view.extend({
 					'type': 'button',
 					'click': function(ev) { return self.handleCheckCoreUpdate(ev.currentTarget); }
 				}, _('Check Update')),
-				E('button', {
-					'class': 'btn cbi-button cbi-button-apply',
-					'type': 'button',
-					'click': function(ev) { return self.handleUpdateCore(ev.currentTarget); }
-				}, _('Update Core'))
+				this.updateCoreBtn
 			])
 		);
 
@@ -456,6 +459,10 @@ return view.extend({
 					upd ? 'warning' : 'ok'
 				));
 			}
+		}
+		if (this.updateCoreBtn) {
+			var canUpdate = !!(this.coreUpdateInfo && this.coreUpdateInfo.update_available);
+			this.updateCoreBtn.style.display = canUpdate ? '' : 'none';
 		}
 	},
 

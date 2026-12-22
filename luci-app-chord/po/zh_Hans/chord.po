@@ -739,6 +739,9 @@ msgstr "兼容 PassWall 风格的置顶覆写。规则会在编译阶段注入�
 msgid "Passed through by the Tap, preserving the real client source IP"
 msgstr "由 Tap 透传并保留真实客户端源 IP"
 
+msgid "Top overrides inspired by PassWall. Overrides work in both Fake-IP and Redir-Host modes. Rules are injected at the top of the config during compile, ahead of built-in rules. Allow exempts the domain from DNS-level Adblock (including .mrs presets) and lets it follow normal routing; this list is shared with Adblock's manual list, so there is no need to configure it twice. Direct forces a real IP and sends traffic direct. Proxy forces a fake IP and routes traffic through the proxy ahead of geosite_cn. Block returns a real IP so the DNS reject policy blocks the domain."
+msgstr "灵感来自 PassWall 的置顶覆写，在 Fake-IP 与 Redir-Host 模式下均生效。规则会在编译阶段注入到配置最顶部（优先级高于内置规则）：Allow 豁免 DNS 层去广告拦截（含 .mrs 预设）并走正常分流（与去广告页手动放行列表互通，无需重复添加）；Direct 强制返回真实 IP 并直连；Proxy 强制走代理并置于 geosite_cn 之前；Block 在 DNS 层拒绝解析拦截该域名。"
+
 msgid "Passthrough (keep profile DNS as-is)"
 msgstr "透传模式（原样保留 Profile DNS）"
 

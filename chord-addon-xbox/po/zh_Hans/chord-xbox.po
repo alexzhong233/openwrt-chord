@@ -568,8 +568,23 @@ msgstr "正在拉取在线候选"
 msgid "One-Click CDN Auto-Selection"
 msgstr "一键测速并锁定最快 CDN"
 
-msgid "Toggle platforms below and click the button directly — it automatically saves your selection, benchmarks built-in nationwide/East-Asia candidates, and locks the fastest primary/backup IPs."
-msgstr "勾选下方要加速的平台后直接点右侧按钮（无需先点保存）：会自动保存勾选、使用内置三网/东亚候选并发测速，并锁定最快的主/备 IP 并生效。"
+msgid "Toggle platforms below, then click the button to benchmark and fill the fastest primary/backup IPs. Click \"Save & Apply\" at the bottom when ready to activate."
+msgstr "勾选下方要加速的平台后点击右侧按钮，自动并发测速并将最快的主/备 IP 填入卡片（不会自动保存）；确认无误后请点击底部「保存并应用」生效。"
+
+msgid "Not selected"
+msgstr "未选择"
+
+msgid "Ready"
+msgstr "已就绪"
+
+msgid "Click \"Save & Apply\" to activate."
+msgstr "请点击底部「保存并应用」使其生效。"
+
+msgid "No reachable CDN candidate IP was found for the enabled platforms."
+msgstr "已启用的平台未测出可用候选 IP。"
+
+msgid "Speed test failed: "
+msgstr "测速失败："
 
 msgid "Avg Speed"
 msgstr "测速速率"

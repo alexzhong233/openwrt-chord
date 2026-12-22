@@ -36,7 +36,7 @@ var callImportCandidates = rpc.declare({
 var callAutoSelect = rpc.declare({
 	object: 'luci.chord.xbox',
 	method: 'auto_select',
-	params: ['group'],
+	params: ['group', 'dry_run'],
 	timeout: 180
 });
 
@@ -486,9 +486,9 @@ return view.extend({
 		this.platformInputs = {};
 		this.testStates = {};
 		this.cardTesting = {};
+		this.cardBenchCache = {};
 		this.selectedPlatform = PLATFORM_GROUPS[0].id;
 		this.activeTab = 'status';
-		this._pendingAutoSelectTicks = 0;
 		this.ensureTestStates();
 
 		var self = this;
@@ -521,21 +521,6 @@ return view.extend({
 		poll.add(function() {
 			if (self.activeTab === 'logs' && !self.logsLoading)
 				return self.loadLogs(true, true);
-			if (self._pendingAutoSelectTicks > 0 && !self.applying && !self._autoSelecting) {
-				self._pendingAutoSelectTicks--;
-				return self.reloadConfig().then(function() {
-					self.syncAllInputs();
-					return self.refreshStatus(false);
-				}).then(function() {
-					self.updateSpeedDetails();
-					var stillAuto = PLATFORM_GROUPS.some(function(g) {
-						var st = self.platformStatusEntry(g.id);
-						return st && st.enabled && st.mode === 'auto';
-					});
-					if (!stillAuto)
-						self._pendingAutoSelectTicks = 0;
-				}).catch(function() {});
-			}
 			return Promise.resolve();
 		}, 5);
 
@@ -714,7 +699,7 @@ return view.extend({
 				E('div', { 'style': 'font-weight:600;font-size:105%;margin-bottom:2px;' },
 					_('One-Click CDN Auto-Selection')),
 				E('div', { 'class': 'cbi-value-description', 'style': 'margin:0;' },
-					_('Toggle platforms below and click the button directly — it automatically saves your selection, benchmarks built-in nationwide/East-Asia candidates, and locks the fastest primary/backup IPs.'))
+					_('Toggle platforms below, then click the button to benchmark and fill the fastest primary/backup IPs. Click "Save & Apply" at the bottom when ready to activate.'))
 			]),
 			this.autoSelectBtn
 		]);
@@ -747,12 +732,20 @@ return view.extend({
 		dom.content(this.cardsNode, PLATFORM_GROUPS.map(function(group) {
 			var enabled = self.isPlatformEnabled(group);
 			var entry = self.platformStatusEntry(group.id);
-			var ip = (entry && entry.ip) || trim(self.data[group.slots[0].key]);
-			var backup = (entry && entry.backup_ip) || trim(self.data[group.slots[1].key]);
-			var ipText = !enabled ? '-' : (isIpv4(ip) ? ip : _('Auto-Fastest'));
-			var backupText = !enabled ? '-' : (isIpv4(backup) ? backup : _('Auto-Fastest'));
-			var speedKbps = (entry && entry.ip === ip) ? Number(entry.speed_kbps || 0) : 0;
-			var latMs = (entry && entry.ip === ip) ? Number(entry.latency_ms || 0) : 0;
+			var ip = trim(self.data[group.slots[0].key]);
+			var backup = trim(self.data[group.slots[1].key]);
+			var ipText = !enabled ? '-' : (isIpv4(ip) ? ip : _('Not selected'));
+			var backupText = !enabled ? '-' : (isIpv4(backup) ? backup : '-');
+			var localBench = self.cardBenchCache && self.cardBenchCache[group.id];
+			var speedKbps = 0;
+			var latMs = 0;
+			if (localBench && localBench.ip === ip) {
+				speedKbps = Number(localBench.speed_kbps || 0);
+				latMs = Number(localBench.latency_ms || 0);
+			} else if (entry && entry.ip === ip) {
+				speedKbps = Number(entry.speed_kbps || 0);
+				latMs = Number(entry.latency_ms || 0);
+			}
 			var isTesting = !!(self.cardTesting && self.cardTesting[group.id]);
 			var anyTesting = self.isAnyCardTesting() || !!self._autoSelecting || !!self.applying;
 
@@ -829,7 +822,7 @@ return view.extend({
 				}, [
 					toggle,
 					E('span', { 'class': 'chord-muted' },
-						enabled ? (isIpv4(ip) ? _('Manual') : _('Auto-Fastest')) : _('Disabled'))
+						enabled ? (isIpv4(ip) ? _('Ready') : _('Not selected')) : _('Disabled'))
 				])
 			]);
 		}));
@@ -848,14 +841,13 @@ return view.extend({
 			return Promise.resolve();
 		this.cardTesting = this.cardTesting || {};
 
-		var entry = this.platformStatusEntry(group.id);
-		var ip = (entry && entry.ip) || trim(this.data[group.slots[0].key]);
+		var ip = trim(this.data[group.slots[0].key]);
 		this.cardTesting[group.id] = true;
 		this.setSpeedBusy(true);
 		this.renderPlatformCards();
 
 		if (isIpv4(ip)) {
-			var host = group.slots[0] ? group.slots[0].host : 'assets1.xboxlive.cn';
+			var host = group.slots[0] ? group.slots[0].host : 'assets2.xboxlive.cn';
 			return callTestCdn([ip], host, group.id).then(function(raw) {
 				var res = unwrapResult(raw) || {};
 				var items = Array.isArray(res.items) ? res.items : [];
@@ -865,10 +857,10 @@ return view.extend({
 				} else {
 					var spd = Number(item.speed_kbps || 0);
 					var lat = Number(item.latency_ms || 0);
+					self.cardBenchCache[group.id] = { ip: ip, speed_kbps: spd, latency_ms: lat };
 					var desc = formatSpeedMBs(spd) || (lat > 0 ? String(Math.round(lat)) + ' ' + _('ms') : _('OK'));
 					notify('info', group.title + ' (' + ip + '): ' + desc);
 				}
-				return self.refreshStatus(false);
 			}).catch(function(err) {
 				notify('error', _('Speed test failed: ') + errText(err));
 			}).then(function() {
@@ -878,17 +870,26 @@ return view.extend({
 			});
 		}
 
-		return this.saveConfig().then(function() {
-			return callAutoSelect(group.id);
-		}).then(function(raw) {
+		return callAutoSelect(group.id, true).then(function(raw) {
 			var res = unwrapResult(raw) || {};
 			if (res.ok === false)
 				throw new Error(res.error || _('Auto-select failed'));
-			return self.reloadConfig().then(function() {
-				self.syncAllInputs();
-				self.updateSpeedDetails();
-				return self.applyConfig(group.title + ': ' + _('Auto-selected fastest CDN IPs and applied configuration.'));
-			});
+			var results = Array.isArray(res.results) ? res.results : [];
+			var r = results[0];
+			if (!r || !r.selected || !r.primary) {
+				notify('warning', group.title + ': ' + _('No reachable target IP was found.'));
+				return;
+			}
+			self.data[group.slots[0].key] = r.primary;
+			self.data[group.slots[1].key] = r.backup || '';
+			self.cardBenchCache[group.id] = {
+				ip: r.primary,
+				speed_kbps: Number(r.speed_kbps || 0),
+				latency_ms: Number(r.latency_ms || 0)
+			};
+			self.syncAllInputs();
+			self.updateSpeedDetails();
+			notify('info', group.title + ' -> ' + r.primary + '. ' + _('Click "Save & Apply" to activate.'));
 		}).catch(function(err) {
 			notify('error', _('Auto-select failed: ') + errText(err));
 		}).then(function() {
@@ -1316,63 +1317,55 @@ return view.extend({
 			return Promise.resolve();
 		}
 
-		var emptyGroups = enabledGroups.filter(function(g) {
-			var primarySlot = g.slots && g.slots[0];
-			var primaryVal = primarySlot ? trim(self.data[primarySlot.key]) : '';
-			return !primaryVal;
-		});
-		var targetGroups = emptyGroups.length ? emptyGroups : enabledGroups;
-
 		this._autoSelecting = true;
 		this.setSpeedBusy(true);
+		this.renderPlatformCards();
 
 		var selected = [];
-		return this.validateConfig().then(function() {
-			return self.saveConfig();
-		}).then(function() {
-			var chain = Promise.resolve();
-			targetGroups.forEach(function(group, idx) {
-				chain = chain.then(function() {
-					var prefix = '(' + (idx + 1) + '/' + targetGroups.length + ') ' + group.title;
-					notify('info', _('Auto-selecting fastest CDN') + ' ' + prefix + '...', { id: 'xbox-auto-select' });
-					return callAutoSelect(group.id).then(function(raw) {
-						var res = unwrapResult(raw) || {};
-						if (res.ok === false)
-							throw new Error(res.error || _('Auto-select failed'));
-						var results = Array.isArray(res.results) ? res.results : [];
-						results.forEach(function(r) {
-							if (r && r.selected)
-								selected.push(r);
-						});
+		var chain = Promise.resolve();
+		enabledGroups.forEach(function(group, idx) {
+			chain = chain.then(function() {
+				var prefix = '(' + (idx + 1) + '/' + enabledGroups.length + ') ' + group.title;
+				notify('info', _('Auto-selecting fastest CDN') + ' ' + prefix + '...', { id: 'xbox-auto-select' });
+				return callAutoSelect(group.id, true).then(function(raw) {
+					var res = unwrapResult(raw) || {};
+					if (res.ok === false)
+						throw new Error(res.error || _('Auto-select failed'));
+					var results = Array.isArray(res.results) ? res.results : [];
+					results.forEach(function(r) {
+						if (r && r.selected && r.primary) {
+							self.data[group.slots[0].key] = r.primary;
+							self.data[group.slots[1].key] = r.backup || '';
+							self.cardBenchCache[group.id] = {
+								ip: r.primary,
+								speed_kbps: Number(r.speed_kbps || 0),
+								latency_ms: Number(r.latency_ms || 0)
+							};
+							self.syncAllInputs();
+							self.renderPlatformCards();
+							self.updateSpeedDetails();
+							selected.push(r);
+						}
 					});
 				});
 			});
-			return chain;
-		}).then(function() {
+		});
+
+		return chain.then(function() {
 			if (!selected.length) {
-				notify('warning', _('No reachable CDN candidate IP was found for the enabled empty platforms.'), { id: 'xbox-auto-select' });
-				return Promise.resolve(false);
+				notify('warning', _('No reachable CDN candidate IP was found for the enabled platforms.'), { id: 'xbox-auto-select' });
+				return;
 			}
 			var parts = selected.map(function(r) {
 				return (r.name || r.group || '') + ' -> ' + (r.primary || '-');
 			});
-			notify('info', _('Selected fastest IPs: ') + parts.join('; '), { id: 'xbox-auto-select' });
-			return Promise.resolve(true);
-		}).then(function(didSelect) {
-			return self.reloadConfig().then(function() {
-				self.syncAllInputs();
-				self.renderPlatformCards();
-				self.updateSpeedDetails();
-				if (didSelect)
-					return self.applyConfig(_('Auto-selected fastest CDN IPs and applied configuration.'));
-				return self.refreshStatus(false);
-			});
+			notify('info', _('Selected fastest IPs: ') + parts.join('; ') + '. ' + _('Click "Save & Apply" to activate.'), { id: 'xbox-auto-select' });
 		}).catch(function(err) {
 			notify('error', _('Auto-select failed: ') + errText(err), { id: 'xbox-auto-select' });
-			self.refreshStatus(false);
 		}).then(function() {
 			self._autoSelecting = false;
 			self.setSpeedBusy(false);
+			self.renderPlatformCards();
 			if (self.applyBtn)
 				self.applyBtn.disabled = false;
 		});
@@ -1484,12 +1477,8 @@ return view.extend({
 			res = unwrapResult(res) || {};
 			if (res.ok === false || res.error)
 				notify('error', _('Apply failed: ') + errText(res));
-			else {
-				if (res.auto_select_pending)
-					self._pendingAutoSelectTicks = 12;
-				if (successMessage)
-					notify('info', successMessage);
-			}
+			else if (successMessage)
+				notify('info', successMessage);
 		}).catch(function(err) {
 			notify('error', _('Apply failed: ') + errText(err));
 		}).then(function() {

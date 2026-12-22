@@ -149,36 +149,14 @@ xbox_has_auto_select_pending() {
 }
 
 rpc_apply() {
-	local out rc ok=0 pending=0
+	local out rc ok=0
 	out=$(/etc/init.d/chord-xbox restart 2>&1)
 	rc=$?
 	[ "$rc" -eq 0 ] && ok=1
 
-	# Avoid blocking synchronous ubus apply with multi-platform speed probing;
-	# run auto_select asynchronously in the background with a non-blocking lock.
-	if [ "$ok" -eq 1 ] && xbox_has_auto_select_pending; then
-		pending=1
-		mkdir -p "$XBOX_RUNTIME_DIR" 2>/dev/null || true
-		(
-			lock_file="$XBOX_RUNTIME_DIR/auto_select.lock"
-			lock_dir="$XBOX_RUNTIME_DIR/auto_select.lock.d"
-			if command -v flock >/dev/null 2>&1; then
-				exec 9>"$lock_file" 2>/dev/null || exit 0
-				flock -n 9 2>/dev/null || exit 0
-				XBOX_AUTO_LOCKED=1 rpc_auto_select '{"group":"all"}' >/dev/null 2>&1 || true
-				/etc/init.d/chord-xbox restart >/dev/null 2>&1 || true
-			else
-				mkdir "$lock_dir" 2>/dev/null || exit 0
-				trap 'rmdir "$lock_dir" 2>/dev/null || true' EXIT INT TERM
-				XBOX_AUTO_LOCKED=1 rpc_auto_select '{"group":"all"}' >/dev/null 2>&1 || true
-				/etc/init.d/chord-xbox restart >/dev/null 2>&1 || true
-			fi
-		) </dev/null >/dev/null 2>&1 &
-	fi
-
 	json_init
 	json_add_boolean ok "$ok"
-	json_add_boolean auto_select_pending "$pending"
+	json_add_boolean auto_select_pending 0
 	json_add_string output "$out"
 	json_dump
 }
@@ -236,9 +214,8 @@ xbox_probe_spec() {
 			PROBE_PATH='/EA-Desktop-Client-Download/installer-releases/EA%20app.dmg'
 			;;
 		ms_store)
-			PROBE_HOST='tlu.dl.delivery.mp.microsoft.com'
-			PROBE_PATH='/'
-			PROBE_REQUIRE_BODY=0
+			PROBE_HOST='assets2.xboxlive.cn'
+			PROBE_PATH='/Z/routing/extraextralarge.txt'
 			;;
 		battlenet)
 			PROBE_HOST='xvcf1.xboxlive.com'
@@ -697,9 +674,9 @@ EOF
 }
 
 rpc_auto_select() {
-	local input="$1" group='all' targets='' g id enabled ip host
+	local input="$1" group='all' dry_run=0 targets='' g id enabled ip host
 	local rows='' gname cip note best1_ip='' best1_lat='' best1_spd=0 best2_ip='' best2_lat='' best2_spd=0
-	local p_opt='' b_opt='' changed=0 oknum work idx running i
+	local p_opt='' b_opt='' changed=0 oknum work idx running i f_idx
 	local r_ip r_note r_ok r_lat r_spd r_code better
 	local tab max_cands=18 batch_size=6 lock_file="$XBOX_RUNTIME_DIR/auto_select.lock"
 
@@ -719,7 +696,9 @@ rpc_auto_select() {
 		json_init
 		json_load "$input" 2>/dev/null || true
 		json_get_var group group 2>/dev/null || true
+		json_get_var dry_run dry_run 2>/dev/null || true
 	fi
+	dry_run=$(xbox_bool "$dry_run")
 	[ -n "$group" ] || group='all'
 	group=$(printf '%s' "$group" | tr 'A-Z' 'a-z' | tr -d ' \t\r\n')
 
@@ -870,22 +849,30 @@ EOF
 		p_opt="$1"
 		b_opt="$2"
 		if [ -n "$best1_ip" ]; then
-			uci -q set "chord_xbox.main.$p_opt=$best1_ip"
 			xbox_cache_speed "$g" "$best1_ip" "${best1_spd:-0}" "${best1_lat:-0}"
 			if [ -n "$best2_ip" ]; then
-				uci -q set "chord_xbox.main.$b_opt=$best2_ip"
 				xbox_cache_speed "$g" "$best2_ip" "${best2_spd:-0}" "${best2_lat:-0}"
-			else
-				uci -q delete "chord_xbox.main.$b_opt" 2>/dev/null || true
 			fi
-			changed=1
+			if [ "$dry_run" != "1" ]; then
+				uci -q set "chord_xbox.main.$p_opt=$best1_ip"
+				if [ -n "$best2_ip" ]; then
+					uci -q set "chord_xbox.main.$b_opt=$best2_ip"
+				else
+					uci -q delete "chord_xbox.main.$b_opt" 2>/dev/null || true
+				fi
+				changed=1
+			fi
 			json_add_boolean selected 1
 			json_add_string primary "$best1_ip"
 			json_add_string backup "$best2_ip"
+			json_add_int speed_kbps "${best1_spd:-0}"
+			json_add_int latency_ms "${best1_lat:-0}"
 		else
 			json_add_boolean selected 0
 			json_add_string primary ''
 			json_add_string backup ''
+			json_add_int speed_kbps 0
+			json_add_int latency_ms 0
 		fi
 		json_close_object
 	done
@@ -1195,7 +1182,8 @@ case "$1" in
 		"source": "string"
 	},
 	"auto_select": {
-		"group": "string"
+		"group": "string",
+		"dry_run": true
 	},
 	"logs": {}
 }
