@@ -27,8 +27,11 @@ playstation	ps_ip	gs2.ww.prod.dl.playstation.net
 playstation	ps_ip	zeus.dl.playstation.net
 playstation	ps_ip	ares.dl.playstation.net
 nintendo	ns_ip	atum.hac.lp1.d4c.nintendo.net
-nintendo	ns_ip	nemof.*.srv.nintendo.net
-nintendo	ns_ip	ctest-*.cdn.nintendo.net
+nintendo	ns_ip	nemof.hac.lp1.nemo.srv.nintendo.net
+nintendo	ns_ip	ctest-ul.p01.lp1.ctest.srv.nintendo.net
+nintendo	ns_ip	ctest-dl.p01.lp1.ctest.srv.nintendo.net
+nintendo	ns_ip	ctest-ul-lp1.cdn.nintendo.net
+nintendo	ns_ip	ctest-dl-lp1.cdn.nintendo.net
 ea	ea_ip	origin-a.akamaihd.net
 battlenet	battle_ip	blzddist1-a.akamaihd.net
 battlenet	battle_ip	downloader.battle.net

@@ -25,8 +25,11 @@ playstation	gs2.ww.prod.dl.playstation.net
 playstation	zeus.dl.playstation.net
 playstation	ares.dl.playstation.net
 nintendo	atum.hac.lp1.d4c.nintendo.net
-nintendo	nemof.*.srv.nintendo.net
-nintendo	ctest-*.cdn.nintendo.net
+nintendo	nemof.hac.lp1.nemo.srv.nintendo.net
+nintendo	ctest-ul.p01.lp1.ctest.srv.nintendo.net
+nintendo	ctest-dl.p01.lp1.ctest.srv.nintendo.net
+nintendo	ctest-ul-lp1.cdn.nintendo.net
+nintendo	ctest-dl-lp1.cdn.nintendo.net
 ea	origin-a.akamaihd.net
 battlenet	blzddist1-a.akamaihd.net
 battlenet	downloader.battle.net
