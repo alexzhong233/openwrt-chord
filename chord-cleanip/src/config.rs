@@ -364,7 +364,7 @@ impl AuditConfig {
 impl MonitorConfig {
     pub fn from_root(root: &JsonValue) -> Result<Self, String> {
         let sec = section(root, "monitor");
-        let flush_interval = as_u64(lookup(sec, root, "flush_interval"), 60).clamp(5, 86400);
+        let flush_interval = as_u64(lookup(sec, root, "flush_interval"), 1800).clamp(5, 86400);
         let log_level = as_string(lookup(sec, root, "log_level"), "info").to_ascii_lowercase();
         let api_url = as_string(lookup(sec, root, "api_url"), "http://127.0.0.1:9090");
         let helper_url = as_string(lookup(sec, root, "helper_url"), "http://127.0.0.1:1058");

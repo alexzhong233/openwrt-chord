@@ -24,7 +24,7 @@ JSON=''
 . /usr/share/libubox/jshn.sh
 
 audit_enabled=0
-audit_schedule=daily
+audit_schedule=weekly
 audit_weekday=1
 audit_hour=3
 audit_minute=0
@@ -43,7 +43,7 @@ audit_tg_proxy=''
 monitor_enabled=1
 monitor_log_level=info
 monitor_persist=0
-monitor_flush_interval=60
+monitor_flush_interval=1800
 monitor_persist_dir=/etc/chord/cleanip/agg
 monitor_api_url=http://127.0.0.1:9090
 monitor_helper_url=http://127.0.0.1:1058
@@ -69,7 +69,7 @@ load_settings() {
 	config_load chord_cleanip
 
 	config_get_bool audit_enabled audit enabled 0
-	config_get audit_schedule audit schedule 'daily'
+	config_get audit_schedule audit schedule 'weekly'
 	config_get audit_weekday audit weekday '1'
 	config_get audit_hour audit hour '3'
 	config_get audit_minute audit minute '0'
@@ -88,14 +88,14 @@ load_settings() {
 	config_get_bool monitor_enabled monitor enabled 1
 	config_get monitor_log_level monitor log_level 'info'
 	config_get_bool monitor_persist monitor persist 0
-	config_get monitor_flush_interval monitor flush_interval '60'
+	config_get monitor_flush_interval monitor flush_interval '1800'
 	config_get monitor_persist_dir monitor persist_dir '/etc/chord/cleanip/agg'
 	config_get monitor_api_url monitor api_url 'http://127.0.0.1:9090'
 	config_get monitor_helper_url monitor helper_url 'http://127.0.0.1:1058'
 
 	case "$audit_schedule" in
 		daily|weekly|hourly) ;;
-		*) audit_schedule=daily ;;
+		*) audit_schedule=weekly ;;
 	esac
 	audit_minute="$(clamp_uint "$audit_minute" 0 0 59)"
 	audit_hour="$(clamp_uint "$audit_hour" 3 0 23)"
@@ -103,7 +103,7 @@ load_settings() {
 	audit_workers="$(clamp_uint "$audit_workers" 4 1 32)"
 	audit_timeout_sec="$(clamp_uint "$audit_timeout_sec" 8 1 120)"
 	audit_pure_min_nodes="$(clamp_uint "$audit_pure_min_nodes" 5 0 1000)"
-	monitor_flush_interval="$(clamp_uint "$monitor_flush_interval" 60 5 86400)"
+	monitor_flush_interval="$(clamp_uint "$monitor_flush_interval" 1800 5 86400)"
 
 	raw="$(printf '%s' "$audit_min_grade" | tr '[:lower:]' '[:upper:]' | tr -cd 'SABCD')"
 	case "$raw" in

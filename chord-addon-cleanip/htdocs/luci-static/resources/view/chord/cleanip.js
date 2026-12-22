@@ -344,8 +344,8 @@ function uciString(section, option, def) {
 
 function readSettings() {
 	return {
-		audit_enabled: toBool(uciString('audit', 'enabled', '1'), true),
-		schedule: uciString('audit', 'schedule', 'daily'),
+		audit_enabled: toBool(uciString('audit', 'enabled', '0'), false),
+		schedule: uciString('audit', 'schedule', 'weekly'),
 		weekday: uciString('audit', 'weekday', '1'),
 		hour: uciString('audit', 'hour', '3'),
 		minute: uciString('audit', 'minute', '0'),
@@ -363,7 +363,7 @@ function readSettings() {
 		monitor_enabled: toBool(uciString('monitor', 'enabled', '1'), true),
 		log_level: uciString('monitor', 'log_level', 'info'),
 		persist: toBool(uciString('monitor', 'persist', '0'), false),
-		flush_interval: uciString('monitor', 'flush_interval', '60'),
+		flush_interval: uciString('monitor', 'flush_interval', '1800'),
 		persist_dir: uciString('monitor', 'persist_dir', '/etc/chord/cleanip/agg'),
 		api_url: uciString('monitor', 'api_url', 'http://127.0.0.1:9090'),
 		helper_url: uciString('monitor', 'helper_url', 'http://127.0.0.1:1058')
@@ -1345,9 +1345,9 @@ return view.extend({
 		d.workers = clampNum(d.workers, 4, 1, 32);
 		d.timeout_sec = clampNum(d.timeout_sec, 8, 1, 120);
 		d.pure_min_nodes = clampNum(d.pure_min_nodes, 5, 0, 1000);
-		d.flush_interval = clampNum(d.flush_interval, 60, 5, 86400);
+		d.flush_interval = clampNum(d.flush_interval, 1800, 5, 86400);
 		if (['daily', 'weekly', 'hourly'].indexOf(d.schedule) < 0)
-			d.schedule = 'daily';
+			d.schedule = 'weekly';
 		if (['S', 'A', 'B', 'C', 'D'].indexOf(String(d.min_grade).toUpperCase()) < 0)
 			d.min_grade = 'B';
 		else
