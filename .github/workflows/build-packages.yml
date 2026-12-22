@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: build-packages-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   HELPER_MAX_BYTES: '3145728'
@@ -330,6 +330,12 @@ jobs:
           HELPER_ABS="$(realpath "prebuilt-helper/chord-helper-${RUST_TARGET}")"
           CLEANIP_ABS="$(realpath "prebuilt-helper/chord-cleanip-${RUST_TARGET}")"
           cd "$SDK_ROOT"
+          # Strip pre-seeded =m packages and disable build-all-kmods from the SDK
+          # template .config so package/kernel/linux does not repack ~950 unrelated
+          # kmods on every package compile (cuts 25.12 apk builds from ~26m to ~2m).
+          touch .config
+          sed -i -E '/^CONFIG_PACKAGE_.*=m$/d; /^CONFIG_(ALL|ALL_KMODS|ALL_NONSHARED)(=| )/d' .config
+          printf '# CONFIG_ALL is not set\n# CONFIG_ALL_KMODS is not set\n# CONFIG_ALL_NONSHARED is not set\n' >> .config
           for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord luci-i18n-chord-zh-cn chord-addon-xbox luci-i18n-chord-xbox-zh-cn chord-addon-cleanip luci-i18n-chord-cleanip-zh-cn; do
             echo "CONFIG_PACKAGE_${pkg}=y" >> .config
           done
@@ -337,6 +343,7 @@ jobs:
             echo "CONFIG_USE_APK=y" >> .config
           fi
           make defconfig
+          echo "Selected kmods after defconfig: $(grep -c '^CONFIG_PACKAGE_kmod-.*=[ym]$' .config || true)"
 
           for pkg in chord chord-tsnet chord-ui-zashboard luci-app-chord chord-addon-xbox chord-addon-cleanip; do
             echo "::group::Compile ${pkg} (OpenWrt ${{ matrix.release }} ${{ matrix.arch_label }} via ${{ matrix.target }}/${{ matrix.subtarget }})"

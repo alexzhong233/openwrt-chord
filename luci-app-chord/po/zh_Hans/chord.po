@@ -1489,8 +1489,8 @@ msgstr "仅在手动模式生效，每行一条 fake-ip-filter 规则，按优�
 msgid "Add Custom .mrs"
 msgstr "添加自定义 .mrs"
 
-msgid "Add HTTPS .mrs URLs (automatically downloaded through the global GitHub mirror during Update) or absolute local router paths such as /etc/chord/geodata/custom.mrs."
-msgstr "填写 HTTPS .mrs 规则链接（更新时自动经全局 GitHub 镜像站下载）或路由器本地绝对路径（如 /etc/chord/geodata/custom.mrs）。"
+msgid "Add HTTPS .mrs URLs (GitHub URLs automatically use the global mirror during Update; other URLs download directly) or absolute local router paths such as /etc/chord/geodata/custom.mrs."
+msgstr "填写 HTTPS .mrs 规则链接（GitHub 链接更新时自动走全局镜像站，其他链接直接下载）或路由器本地绝对路径（如 /etc/chord/geodata/custom.mrs）。"
 
 msgid "Address range used for synthetic Fake-IP answers, for example 198.18.0.1/16."
 msgstr "分配虚拟 Fake-IP 使用的网段，例如 198.18.0.1/16。"
@@ -1939,8 +1939,8 @@ msgstr "保存镜像设置"
 msgid "Save-to-apply: changes are written to UCI and then the service is started, stopped, or restarted as needed."
 msgstr "保存生效：将开关与激活配置写入 UCI，并自动按需启动、停止或重启服务。"
 
-msgid "Saves the current settings first, then downloads built-in presets and HTTPS custom .mrs rules through the global GitHub mirror. Local custom paths are used as-is."
-msgstr "先保存当前设置，再通过全局 GitHub 镜像站下载内置预设与 HTTPS 自定义 .mrs 规则；本地路径规则直接加载。"
+msgid "Saves the current settings first, then downloads built-in presets and HTTPS custom .mrs rules (GitHub URLs use the global mirror; other URLs download directly). Local custom paths are used as-is."
+msgstr "先保存当前设置，再下载内置预设与 HTTPS 自定义 .mrs 规则（GitHub 链接自动走全局镜像站，其他链接直接下载）；本地路径规则直接加载。"
 
 msgid "Search domain or action"
 msgstr "搜索域名或动作"

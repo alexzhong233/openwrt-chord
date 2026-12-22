@@ -550,7 +550,7 @@ return view.extend({
 			this.fieldRow(_('Auto Update'), _('The backend checks and updates presets on schedule, writing to the persistent directory only on explicit trigger or when the interval is due.'), autoUpdateCb),
 			this.fieldRow(_('Update Interval (hours)'), _('Allowed range: 1–8760 hours.'), intervalInput),
 			this.fieldRow(_('Ring Buffer Capacity (entries)'), _('DNS query logs are kept only in a tmpfs in-memory ring buffer and cleared on reboot; restart the service after changing this.'), ringInput),
-			this.fieldRow(_('Rule-set Update'), _('Saves the current settings first, then downloads built-in presets and HTTPS custom .mrs rules through the global GitHub mirror. Local custom paths are used as-is.'), updateBtn)
+			this.fieldRow(_('Rule-set Update'), _('Saves the current settings first, then downloads built-in presets and HTTPS custom .mrs rules (GitHub URLs use the global mirror; other URLs download directly). Local custom paths are used as-is.'), updateBtn)
 		]);
 	},
 
@@ -714,7 +714,7 @@ return view.extend({
 			this.presetsBox,
 			E('h4', { 'style': 'margin: 16px 0 4px 0;' }, _('Custom .mrs Rules')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('Add HTTPS .mrs URLs (automatically downloaded through the global GitHub mirror during Update) or absolute local router paths such as /etc/chord/geodata/custom.mrs.')),
+				_('Add HTTPS .mrs URLs (GitHub URLs automatically use the global mirror during Update; other URLs download directly) or absolute local router paths such as /etc/chord/geodata/custom.mrs.')),
 			this.customMrsBox,
 			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px;' }, [
 				customInput,
