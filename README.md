@@ -3,15 +3,24 @@
 > [!IMPORTANT]
 > **抢先体验（Early Access）说明**：Chord 目前处于早期公测阶段，核心主链路（双栈透明代理、双轴 DNS、单核去广告、LuCI 双语管理与两大插件）已在 OpenWrt 25.12 (`qualcommax/ipq60xx`) 等环境完成实机验证，但仍可能存在边缘环境兼容问题或未覆盖的 Bug。建议首次试用前备份路由器配置，欢迎通过 [Issues](https://github.com/alexzhong233/openwrt-chord/issues) 反馈设备型号、OpenWrt 版本与复现日志！
 
-面向 OpenWrt 22.03 / 24.10 / 25.12 的轻量级透明代理与智能 DNS 分流套件。以单个 [Concord](https://github.com/concord-net/concord) 核心完成双栈透明代理、双轴 DNS、Fake-IP / Real-IP 分流、DNS 层单核去广告与实时可观测性采集，搭配 LuCI 原生双语界面、预打包 Zashboard 面板及模块化可选插件。
+面向 OpenWrt 22.03 / 24.10 / 25.12 的轻量级透明代理与智能 DNS 分流套件。以单个 [Concord](https://github.com/concord-net/concord) Rust 核心完成双栈透明代理、双轴 DNS、Fake-IP / Redir-Host 分流、DNS 层单核去广告与实时可观测性采集，搭配 LuCI 原生双语界面、预打包 Zashboard 面板、Tailscale 用户态 `tsnet` 接入及模块化可选插件。
 
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![OpenWrt](https://img.shields.io/badge/OpenWrt-22.03%20%7C%2024.10%20%7C%2025.12-blue)
-![Rust](https://img.shields.io/badge/chord--helper-Rust-orange)
+![Rust](https://img.shields.io/badge/Core%20%26%20Helper-Rust-orange)
 ![Status](https://img.shields.io/badge/status-Early%20Access-amber)
+
+## 界面预览
+
+| 概览与内核更新 | 单核去广告与实时 DNS 查询 |
+| :---: | :---: |
+| ![Chord 概览](docs/screenshots/overview.jpg) | ![广告与实时日志](docs/screenshots/adblock.jpg) |
+| **游戏 CDN 优选（内置三网/东亚候选与实时 MB/s 测速）** | **纯净 IP 体检（S/A/B/D 评级与 AI/流媒体解锁）** |
+| ![游戏 CDN 加速](docs/screenshots/xbox.jpg) | ![纯净 IP 与分析](docs/screenshots/cleanip.jpg) |
 
 ## 目录
 
+- [界面预览](#界面预览)
 - [特性亮点](#特性亮点)
 - [架构拓扑](#架构拓扑)
 - [分包说明](#分包说明)
@@ -28,10 +37,10 @@
 
 ## 特性亮点
 
-- **单核架构**：仅运行一个 `concord` 核心即可完成透明代理、规则分流、Fake-IP/Real-IP 与 DNS 层去广告，无需再叠加额外的去广告核心。
+- **单核架构**：仅运行一个 `concord` 核心即可完成透明代理、规则分流、Fake-IP/Redir-Host 与 DNS 层去广告，无需再叠加额外的去广告核心。
 - **双栈透明代理**：TCP 与 UDP 转发模式独立可配（TCP 支持 `disabled` / `redirect` / `tproxy`，UDP 支持 `disabled` / `tproxy`），支持入站接口多选、本机 `cgroupv2` / `user` / `group` 排除与按设备 ACL。
 - **全局 GitHub 镜像站**：统一配置 `chord.global.github_mirror`，自动覆盖 Zashboard 面板下载、Concord 内核更新、`.mrs` 广告规则拉取与游戏 CDN 在线节点导入。
-- **双轴 DNS**：直连 DNS 与代理 DNS 分离配置；在 Real-IP 模式下支持代理组后缀与 `respect-rules` 两种代理 DNS 绑定方式。
+- **双轴 DNS**：直连 DNS 与代理 DNS 分离配置；在 Redir-Host 模式下支持代理组后缀与 `respect-rules` 两种代理 DNS 绑定方式。
 - **置顶覆写**：兼容 PassWall 风格的 `Direct` / `Proxy` / `Block` / `Allow` 覆写，在编译阶段以最高优先级注入，避免被内置规则覆盖。
 - **DNS 可观测性**：内置 DNS Tap（UDP/TCP），保留真实客户端源 IP，提供内存环形日志、实时统计与设备维度视图，调用方通过本地只读 HTTP API 或 LuCI 查看。
 - **零 eMMC 磨损设计**：运行时配置、日志与缓存全部位于 tmpfs；用户配置只读不原位修改，更新采用“暂存校验 + 原子替换 + 热重载”流程。
@@ -103,7 +112,7 @@ flowchart TB
 | `chord-ui-zashboard` | 预打包前端资源 | 将 Zashboard 静态资源安装到 `/usr/share/chord/ui`，断网或纯内网环境也可直接使用面板；同时支持在 LuCI 中按需更新到 `/etc/chord/ui` |
 | `luci-app-chord` | 管理界面与后端 | LuCI 菜单/视图/ACL（标准英文源 `msgid`、统一原生单层卡片与自动消失浮动提示、全局 GitHub 镜像与内核安全更新、大白话双轴 DNS、内核最终路由 `rules:` 分色预览、自定义 `.mrs` 与手动拉黑/放行管理、单页配置管理 + **编译与注入预览**、拆分 TCP/UDP 与设备 ACL、Tailscale 用户态页）与 `rpcd` 后端 `luci.chord` |
 | `luci-i18n-chord-zh-cn` | 简体中文语言包 | 由 `po/zh_Hans/chord.po` 编译生成的 `/usr/lib/lua/luci/i18n/chord.zh-cn.lmo`，与 `luci-app-chord` 配合实现中/英双语自动切换 |
-| `chord-addon-xbox` | 游戏 CDN 加速插件（可选） | 支持 Xbox / MS Store / PlayStation / Nintendo Switch / EA / Battle.net 公共 CDN 加速、全局零进程融合模式（`/etc/chord/overrides.d/`）或按设备隔离模式（`/etc/chord/nft.d/`）、内置默认候选池与在线节点导入、毫秒级测速与“留空自动优选最快”（含简体中文语言包 `luci-i18n-chord-xbox-zh-cn`） |
+| `chord-addon-xbox` | 游戏 CDN 加速插件（可选） | 支持 Xbox / MS Store / PlayStation / Nintendo Switch / EA / Battle.net 公共 CDN 加速、全局零进程融合模式（`/etc/chord/overrides.d/`）或按设备隔离模式（`/etc/chord/nft.d/`）、内置三网/东亚精选候选与在线节点导入、绕过透明代理两阶段 8 MiB 真直连测速、一键优选填入主/备 IP 与卡片点击单平台 `MB/s` 测速（含简体中文语言包 `luci-i18n-chord-xbox-zh-cn`） |
 | `chord-addon-cleanip` | 纯净 IP 体检与聚合统计插件（可选） | 基于静态 musl Rust 二进制 `chord-cleanip`：隔离 `concord` 实例并发检测节点出口 IPv4/IPv6、GeoIP/ASN、IP 类型、S/A/B/C/D 纯净度分级、AI/流媒体解锁、原生表格结果与聚合分析；高危“更新纯净 Provider 组”默认关闭且仅通过独立 YAML 覆写注入，绝不修改原始订阅（含简体中文语言包 `luci-i18n-chord-cleanip-zh-cn`） |
 
 主要持久化路径：
