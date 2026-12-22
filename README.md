@@ -21,10 +21,10 @@
 ## 目录
 
 - [界面预览](#界面预览)
+- [安装与快速上手](#安装与快速上手)
 - [特性亮点](#特性亮点)
 - [架构拓扑](#架构拓扑)
 - [分包说明](#分包说明)
-- [安装与快速上手](#安装与快速上手)
 - [DNAT 模式与独占 `:53` 模式](#dnat-模式与独占-53-模式)
 - [双轴 DNS 与置顶覆写](#双轴-dns-与置顶覆写)
 - [单核去广告与零 eMMC 磨损设计](#单核去广告与零-emmc-磨损设计)
@@ -34,6 +34,70 @@
 - [致谢与开源灵感](#致谢与开源灵感)
 - [参与贡献与问题反馈](#参与贡献与问题反馈)
 - [许可证](#许可证)
+
+## 安装与快速上手
+
+### 1. 一键安装脚本（推荐）
+
+脚本（[install.sh](install.sh)）会自动识别 OpenWrt 版本（`22.03` / `24.10` / `25.12`）、CPU 架构与包管理器（`apk` / `opkg`），下载对应整包、校验 `SHA256SUMS` 并完成安装：
+
+```sh
+# 方式 A：直连 GitHub
+curl -fsSL https://raw.githubusercontent.com/alexzhong233/openwrt-chord/main/install.sh | sh
+
+# 方式 B：中国大陆使用 GitHub 镜像加速
+curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/alexzhong233/openwrt-chord/main/install.sh | MIRROR=https://ghfast.top/ sh
+```
+
+常用可选参数（通过 `sh -s -- <参数>` 传入）：
+
+```sh
+# 仅安装主套件 + LuCI 中文 + Zashboard（跳过 Tailscale / 游戏 CDN / 纯净 IP 插件）
+curl -fsSL https://raw.githubusercontent.com/alexzhong233/openwrt-chord/main/install.sh | sh -s -- --minimal
+
+# 按需跳过单个插件，或指定版本 / 仅演练探测（不下载不安装）
+curl -fsSL https://raw.githubusercontent.com/alexzhong233/openwrt-chord/main/install.sh | sh -s -- --no-tsnet --no-cleanip --version v0.0.1
+curl -fsSL https://raw.githubusercontent.com/alexzhong233/openwrt-chord/main/install.sh | sh -s -- --dry-run
+```
+
+> 建议固件具备 `nftables` 透明代理相关内核模块与 `dnsmasq-full`；如路由器没有 `curl`，可先执行 `uclient-fetch -O /tmp/chord-install.sh <脚本URL> && sh /tmp/chord-install.sh`。
+
+### 2. 手动离线安装
+
+[GitHub Releases](https://github.com/alexzhong233/openwrt-chord/releases) 按 **OpenWrt 版本 × CPU 架构标签** 提供开箱整包（每个 `.tar.gz` 内含全套 9 个 `.ipk` / `.apk` 包，并附带 `SHA256SUMS`）：
+
+| OpenWrt 版本 | 包格式 | 已提供架构标签（执行 `opkg print-architecture` 或 `apk --print-arch` 核对） |
+| --- | --- | --- |
+| 22.03 | `.ipk`（`opkg`） | `x86_64`、`aarch64_generic`、`aarch64_cortex-a53` |
+| 24.10 | `.ipk`（`opkg`） | `x86_64`、`aarch64_generic`、`aarch64_cortex-a53`、`aarch64_cortex-a72` |
+| 25.12 | `.apk`（`apk`） | `x86_64`、`aarch64_generic`、`aarch64_cortex-a53`、`aarch64_cortex-a72` |
+
+> 说明：`aarch64_cortex-a53` 适用于高通 IPQ60xx/IPQ807x、联发科 MT7981/MT7986（Filogic）等绝大多数 ARM64 硬路由；`aarch64_cortex-a72` 适用于树莓派 4B / NanoPi R4S 等；`aarch64_generic` 适用于 ARM64 软路由/虚拟机；`luci-*`、`chord-ui-zashboard`、`chord-addon-xbox` 为全架构通用包。
+
+```sh
+mkdir -p /tmp/chord-pkg && tar -xzf chord-openwrt-*.tar.gz -C /tmp/chord-pkg
+cd /tmp/chord-pkg
+
+# OpenWrt 22.03 / 24.10 (.ipk)
+opkg install ./*.ipk
+
+# OpenWrt 25.12 (.apk)
+apk add --allow-untrusted ./*.apk
+```
+
+### 3. 导入配置并启动
+
+1. 打开 LuCI，进入 **服务 -> Chord**。
+2. 在 **配置文件** 页上传/粘贴 YAML，或添加订阅地址并拉取（原始订阅只读不改写）。
+3. 在 **概览** 页勾选「启用 Chord 服务并开机自启」并点击 **保存并应用**（或通过 CLI 启动）：
+
+```sh
+/etc/init.d/chord enable
+uci set chord.global.enabled='1' && uci commit chord
+/etc/init.d/chord restart
+```
+
+> 默认 `dns.access_mode='dnat'`、`adblock.enabled='1'`，入站接口默认仅代理 `lan`（`br-lan`）；如需同时代理 WireGuard（如 `wg0`）等其他内网接口，可在 LuCI「代理 -> 入站接口」中添加。
 
 ## 特性亮点
 
@@ -130,56 +194,6 @@ flowchart TB
 - `/tmp/chord/run/config.yaml`：当前生效的编译配置。
 - `/tmp/chord/run/config.yaml.new`：待校验的暂存配置。
 - `/tmp/chord/run/uci-export.json`：供 `chord-helper` 与 `rpcd` 使用的配置快照。
-
-## 安装与快速上手
-
-### 1. 选择发布包
-
-GitHub Releases 按 **OpenWrt 版本 × CPU 架构标签** 提供开箱整包（每个 `.tar.gz` 内含全套 9 个 `.ipk` / `.apk` 包，含主套件、中文包、面板、Tailscale 运行库与两个官方插件），并附带 `SHA256SUMS`：
-
-| OpenWrt 版本 | 包格式 | 已提供架构标签（执行 `opkg print-architecture` 或 `apk --print-arch` 核对） |
-| --- | --- | --- |
-| 22.03 | `.ipk`（`opkg`） | `x86_64`、`aarch64_generic`、`aarch64_cortex-a53` |
-| 24.10 | `.ipk`（`opkg`） | `x86_64`、`aarch64_generic`、`aarch64_cortex-a53`、`aarch64_cortex-a72` |
-| 25.12 | `.apk`（`apk`） | `x86_64`、`aarch64_generic`、`aarch64_cortex-a53`、`aarch64_cortex-a72` |
-
-> 说明：`aarch64_cortex-a53` 适用于高通 IPQ60xx/IPQ807x、联发科 MT7981/MT7986（Filogic）等绝大多数 ARM64 硬路由；`aarch64_cortex-a72` 适用于树莓派 4B / NanoPi R4S 等；`aarch64_generic` 适用于 ARM64 软路由/虚拟机；`luci-*`、`chord-ui-zashboard`、`chord-addon-xbox` 为全架构通用包。
-
-### 2. 安装
-
-下载对应版本的整包（例如 `chord-openwrt-25.12-aarch64_cortex-a53-apk.tar.gz`），解压后安装所需包（不想装可选插件可删掉对应的 `chord-addon-*` / `chord-tsnet` 后再安装）：
-
-```sh
-mkdir -p /tmp/chord-pkg && tar -xzf chord-openwrt-*.tar.gz -C /tmp/chord-pkg
-cd /tmp/chord-pkg
-
-# OpenWrt 22.03 / 24.10 (.ipk)
-opkg install ./*.ipk
-
-# OpenWrt 25.12 (.apk)
-apk add --allow-untrusted ./*.apk
-```
-
-建议固件具备 `nftables` 透明代理相关内核模块与 `dnsmasq-full`，并按实际网络环境准备代理节点配置。
-
-### 3. 启动服务
-
-```sh
-/etc/init.d/chord enable
-uci set chord.global.enabled='1'
-uci commit chord
-/etc/init.d/chord restart
-```
-
-默认配置中 `dns.access_mode='dnat'`、`adblock.enabled='1'`，核心监听 `redir:7891`、`tproxy:7892` 与 `mixed:7890`，运行时目录位于 `/tmp/chord`。透明代理入站接口默认仅代理 `lan`（`br-lan`）；如需同时代理 WireGuard 等其他入站接口，可在 LuCI 的「代理」页或 `chord.proxy.lan_inbound_interface` 中显式添加对应接口（如 `lan`、`wg0`）。
-
-### 4. 导入配置
-
-1. 打开 LuCI，进入 **服务 -> Chord**。
-2. 上传或粘贴 YAML Profile 到 `/etc/chord/profiles/`，或在订阅管理中填写订阅地址后更新。
-3. 在 DNS 预览中确认直连/代理双轴 DNS 与 Fake-IP 过滤顺序。
-4. 保存并应用配置；后端会编译到暂存文件、执行 `concord -t -c` 校验，通过后原子替换并热重载。
-5. 在日志、统计与设备页面查看 DNS 请求与拦截情况；在面板入口按需下载或启动 Zashboard。
 
 ## DNAT 模式与独占 `:53` 模式
 
