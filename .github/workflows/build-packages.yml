@@ -93,7 +93,7 @@ jobs:
 
       - name: Build static release binaries (chord-helper & chord-cleanip)
         env:
-          RUSTFLAGS: -C target-feature=+crt-static
+          RUSTFLAGS: -C target-feature=+crt-static -C linker-flavor=ld.lld -C linker=rust-lld
         run: |
           cargo build --release \
             --target "${{ matrix.target }}" \
