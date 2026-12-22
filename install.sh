@@ -55,6 +55,7 @@ Options:
   --no-ui               Skip prepackaged chord-ui-zashboard
   --no-zh               Skip Simplified Chinese LuCI language packs
   --dry-run             Detect target and resolve URL without downloading or installing
+  --skip-sha256         Skip SHA-256 checksum verification (insecure; not recommended)
   -h, --help            Show this help message
 
 Environment variables:
@@ -164,7 +165,7 @@ resolve_latest_tag() {
 	# Fallback: follow /releases/latest redirect (works through GitHub mirrors too).
 	if [ -z "$tag" ] && command -v curl >/dev/null 2>&1; then
 		probe_url=$(apply_mirror "https://github.com/${REPO}/releases/latest")
-		eff=$(curl -fsSLI --connect-timeout 10 --max-time 25 -o /dev/null -w '%{url_effective}' "$probe_url" 2>/dev/null || true)
+		eff=$(curl -fsSLI --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 25 -o /dev/null -w '%{url_effective}' "$probe_url" 2>/dev/null || true)
 		tag=$(printf '%s' "$eff" | sed -n 's|.*/releases/tag/\([^/?#]*\).*|\1|p' | head -n 1)
 	fi
 
@@ -300,17 +301,17 @@ mkdir -p "$WORK/pkgs"
 say "Downloading ${BUNDLE}..."
 fetch_to_file "$BUNDLE_URL" "$WORK/$BUNDLE" || die "Download failed: ${BUNDLE_URL}"
 
-if [ "$SKIP_SHA256" -eq 0 ] && command -v sha256sum >/dev/null 2>&1; then
+if [ "$SKIP_SHA256" -eq 0 ]; then
+	command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required for checksum verification (pass --skip-sha256 to bypass)"
 	say "Verifying SHA-256 checksum..."
-	if fetch_to_file "$SUMS_URL" "$WORK/SHA256SUMS" 2>/dev/null; then
-		expected=$(awk -v f="$BUNDLE" '$2 == f || $2 == ("*" f) { print $1; exit }' "$WORK/SHA256SUMS")
-		actual=$(sha256sum "$WORK/$BUNDLE" | awk '{ print $1 }')
-		[ -n "$expected" ] || die "Bundle '${BUNDLE}' not found in SHA256SUMS"
-		[ "$expected" = "$actual" ] || die "SHA-256 mismatch! expected=${expected} actual=${actual}"
-		say "SHA-256 verified (${actual})."
-	else
-		warn "Could not download SHA256SUMS; skipping checksum verification."
-	fi
+	fetch_to_file "$SUMS_URL" "$WORK/SHA256SUMS" || die "Could not download SHA256SUMS from ${SUMS_URL} (pass --skip-sha256 to bypass)"
+	expected=$(awk -v f="$BUNDLE" '$2 == f || $2 == ("*" f) { print $1; exit }' "$WORK/SHA256SUMS")
+	actual=$(sha256sum "$WORK/$BUNDLE" | awk '{ print $1 }')
+	[ -n "$expected" ] || die "Bundle '${BUNDLE}' not found in SHA256SUMS"
+	[ "$expected" = "$actual" ] || die "SHA-256 mismatch! expected=${expected} actual=${actual}"
+	say "SHA-256 verified (${actual})."
+else
+	warn "Skipping SHA-256 checksum verification (--skip-sha256)."
 fi
 
 say "Extracting packages..."
