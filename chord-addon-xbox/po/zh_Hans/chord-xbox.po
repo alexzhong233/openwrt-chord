@@ -568,11 +568,26 @@ msgstr "正在拉取在线候选"
 msgid "One-Click CDN Auto-Selection"
 msgstr "一键测速并锁定最快 CDN"
 
-msgid "Toggle platforms below, then click the button to benchmark built-in nationwide/East-Asia candidates and lock the fastest primary/backup IPs."
-msgstr "勾选下方要加速的平台后点击右侧按钮，自动使用内置三网/东亚候选并发测速，并锁定各平台最快的主/备 IP（如需最新列表可在测速页手动导入在线候选）。"
+msgid "Toggle platforms below and click the button directly — it automatically saves your selection, benchmarks built-in nationwide/East-Asia candidates, and locks the fastest primary/backup IPs."
+msgstr "勾选下方要加速的平台后直接点右侧按钮（无需先点保存）：会自动保存勾选、使用内置三网/东亚候选并发测速，并锁定最快的主/备 IP 并生效。"
 
 msgid "Avg Speed"
 msgstr "测速速率"
 
 msgid "Not tested"
 msgstr "未测速"
+
+msgid "Click to test"
+msgstr "点击测速"
+
+msgid "Click to retest"
+msgstr "点击重测"
+
+msgid "Click to benchmark this platform"
+msgstr "点击立即测速该平台当前主 IP"
+
+msgid "Please wait"
+msgstr "请稍候"
+
+msgid "unreachable or timed out"
+msgstr "不可达或测速超时"

@@ -306,6 +306,14 @@ function formatSpeed(kbps) {
 	return kbs.toFixed(1) + ' ' + _('KB/s');
 }
 
+function formatSpeedMBs(kbps) {
+	var n = Number(kbps);
+	if (!isFinite(n) || n <= 0)
+		return '';
+	var mbs = (n / 8) / 1024;
+	return (mbs >= 10 ? mbs.toFixed(1) : mbs.toFixed(2)) + ' ' + _('MB/s');
+}
+
 function buildTextInput(value, onInput, style, placeholder) {
 	var input = E('input', {
 		'type': 'text',
@@ -477,6 +485,7 @@ return view.extend({
 		this.logsRefreshBtn = null;
 		this.platformInputs = {};
 		this.testStates = {};
+		this.cardTesting = {};
 		this.selectedPlatform = PLATFORM_GROUPS[0].id;
 		this.activeTab = 'status';
 		this._pendingAutoSelectTicks = 0;
@@ -705,7 +714,7 @@ return view.extend({
 				E('div', { 'style': 'font-weight:600;font-size:105%;margin-bottom:2px;' },
 					_('One-Click CDN Auto-Selection')),
 				E('div', { 'class': 'cbi-value-description', 'style': 'margin:0;' },
-					_('Toggle platforms below, then click the button to benchmark built-in nationwide/East-Asia candidates and lock the fastest primary/backup IPs.'))
+					_('Toggle platforms below and click the button directly — it automatically saves your selection, benchmarks built-in nationwide/East-Asia candidates, and locks the fastest primary/backup IPs.'))
 			]),
 			this.autoSelectBtn
 		]);
@@ -744,14 +753,48 @@ return view.extend({
 			var backupText = !enabled ? '-' : (isIpv4(backup) ? backup : _('Auto-Fastest'));
 			var speedKbps = (entry && entry.ip === ip) ? Number(entry.speed_kbps || 0) : 0;
 			var latMs = (entry && entry.ip === ip) ? Number(entry.latency_ms || 0) : 0;
-			var benchParts = [];
-			if (enabled && isIpv4(ip)) {
-				if (isFinite(speedKbps) && speedKbps > 0)
-					benchParts.push(formatSpeed(speedKbps));
-				if (isFinite(latMs) && latMs > 0)
-					benchParts.push(String(Math.round(latMs)) + ' ' + _('ms'));
+			var isTesting = !!(self.cardTesting && self.cardTesting[group.id]);
+
+			var mainSpeedText = '-';
+			var subSpeedText = '';
+			if (isTesting) {
+				mainSpeedText = _('Testing') + '...';
+				subSpeedText = _('Please wait');
+			} else if (!enabled) {
+				mainSpeedText = '-';
+				subSpeedText = _('Disabled');
+			} else if (isIpv4(ip)) {
+				var mbsStr = formatSpeedMBs(speedKbps);
+				if (mbsStr) {
+					mainSpeedText = mbsStr;
+					subSpeedText = (isFinite(latMs) && latMs > 0)
+						? (String(Math.round(latMs)) + ' ' + _('ms') + ' · ' + _('Click to retest'))
+						: _('Click to retest');
+				} else if (isFinite(latMs) && latMs > 0) {
+					mainSpeedText = String(Math.round(latMs)) + ' ' + _('ms');
+					subSpeedText = _('Click to retest');
+				} else {
+					mainSpeedText = _('Click to test');
+					subSpeedText = _('MB/s');
+				}
+			} else {
+				mainSpeedText = _('Click to test');
+				subSpeedText = _('Auto-Fastest');
 			}
-			var benchText = !enabled ? '-' : (benchParts.length ? benchParts.join(' · ') : _('Not tested'));
+
+			var speedTile = E('button', {
+				'type': 'button',
+				'disabled': (!enabled || isTesting) ? 'disabled' : null,
+				'title': enabled ? _('Click to benchmark this platform') : '',
+				'style': 'text-align:right;padding:6px 10px;border-radius:8px;min-width:96px;flex-shrink:0;' +
+					'border:1px solid rgba(128,128,128,0.32);background:rgba(128,128,128,0.08);color:inherit;' +
+					'line-height:1.25;transition:background 0.15s;' +
+					(enabled && !isTesting ? 'cursor:pointer;' : 'cursor:default;opacity:0.65;'),
+				'click': function() { return self.testCardSpeed(group); }
+			}, [
+				E('div', { 'style': 'font-family:monospace;font-weight:700;font-size:102%;white-space:nowrap;' }, mainSpeedText),
+				subSpeedText ? E('div', { 'class': 'chord-muted', 'style': 'font-size:78%;margin-top:2px;white-space:nowrap;' }, subSpeedText) : E('span', {})
+			]);
 
 			var toggle = buildCheckbox(enabled, function(checked) {
 				self.setPlatformEnabled(group, checked);
@@ -766,17 +809,20 @@ return view.extend({
 					E('strong', { 'style': 'font-size:104%;' }, group.title),
 					chordUi.badge(enabled ? _('Active') : _('Disabled'), enabled ? 'ok' : 'neutral')
 				]),
-				E('div', { 'style': 'margin:5px 0;' }, [
-					E('span', { 'class': 'chord-muted' }, _('Primary IP') + ': '),
-					E('span', { 'style': 'font-family:monospace;word-break:break-all;' }, ipText)
-				]),
-				E('div', { 'style': 'margin:5px 0;' }, [
-					E('span', { 'class': 'chord-muted' }, _('Backup IP') + ': '),
-					E('span', { 'style': 'font-family:monospace;word-break:break-all;' }, backupText)
-				]),
-				E('div', { 'style': 'margin:5px 0;' }, [
-					E('span', { 'class': 'chord-muted' }, _('Avg Speed') + ': '),
-					E('span', { 'style': 'font-family:monospace;font-weight:600;' }, benchText)
+				E('div', {
+					'style': 'display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 0;'
+				}, [
+					E('div', { 'style': 'min-width:0;flex:1;' }, [
+						E('div', { 'style': 'margin:4px 0;' }, [
+							E('span', { 'class': 'chord-muted' }, _('Primary IP') + ': '),
+							E('span', { 'style': 'font-family:monospace;word-break:break-all;' }, ipText)
+						]),
+						E('div', { 'style': 'margin:4px 0;' }, [
+							E('span', { 'class': 'chord-muted' }, _('Backup IP') + ': '),
+							E('span', { 'style': 'font-family:monospace;word-break:break-all;' }, backupText)
+						])
+					]),
+					speedTile
 				]),
 				E('div', {
 					'style': 'display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;'
@@ -787,6 +833,61 @@ return view.extend({
 				])
 			]);
 		}));
+	},
+
+	testCardSpeed: function(group) {
+		var self = this;
+		if (!group || !this.isPlatformEnabled(group))
+			return Promise.resolve();
+		this.cardTesting = this.cardTesting || {};
+		if (this.cardTesting[group.id])
+			return Promise.resolve();
+
+		var entry = this.platformStatusEntry(group.id);
+		var ip = (entry && entry.ip) || trim(this.data[group.slots[0].key]);
+		this.cardTesting[group.id] = true;
+		this.renderPlatformCards();
+
+		if (isIpv4(ip)) {
+			var host = group.slots[0] ? group.slots[0].host : 'assets1.xboxlive.cn';
+			return callTestCdn([ip], host, group.id).then(function(raw) {
+				var res = unwrapResult(raw) || {};
+				var items = Array.isArray(res.items) ? res.items : [];
+				var item = items[0] || null;
+				if (!item || !item.ok) {
+					notify('warning', group.title + ': ' + ip + ' ' + _('unreachable or timed out'));
+				} else {
+					var spd = Number(item.speed_kbps || 0);
+					var lat = Number(item.latency_ms || 0);
+					var desc = formatSpeedMBs(spd) || (lat > 0 ? String(Math.round(lat)) + ' ' + _('ms') : _('OK'));
+					notify('info', group.title + ' (' + ip + '): ' + desc);
+				}
+				return self.refreshStatus(false);
+			}).catch(function(err) {
+				notify('error', _('Speed test failed: ') + errText(err));
+			}).then(function() {
+				self.cardTesting[group.id] = false;
+				self.renderPlatformCards();
+			});
+		}
+
+		return this.saveConfig().then(function() {
+			return callAutoSelect(group.id);
+		}).then(function(raw) {
+			var res = unwrapResult(raw) || {};
+			if (res.ok === false)
+				throw new Error(res.error || _('Auto-select failed'));
+			return self.reloadConfig().then(function() {
+				self.syncAllInputs();
+				self.updateSpeedDetails();
+				return self.applyConfig(group.title + ': ' + _('Auto-selected fastest CDN IPs and applied configuration.'));
+			});
+		}).catch(function(err) {
+			notify('error', _('Auto-select failed: ') + errText(err));
+		}).then(function() {
+			self.cardTesting[group.id] = false;
+			self.renderPlatformCards();
+		});
 	},
 
 	setPlatformEnabled: function(group, enabled) {
@@ -1351,7 +1452,13 @@ return view.extend({
 
 			uci.set('chord_xbox', 'main', 'clients', clients.length ? clients : '');
 			uci.set('chord_xbox', 'main', 'custom_hosts', customHosts.length ? customHosts : '');
-			return uci.save();
+			return uci.save().then(function() {
+				if (ui.changes && typeof ui.changes.apply === 'function')
+					return Promise.resolve(ui.changes.apply(true));
+				if (typeof uci.apply === 'function')
+					return Promise.resolve(uci.apply());
+				return Promise.resolve();
+			});
 		});
 	},
 
