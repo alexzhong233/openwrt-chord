@@ -2508,3 +2508,12 @@ msgstr "总行数"
 
 msgid "Auto-detected ISP DNS"
 msgstr "自动探测运营商 DNS"
+
+msgid "Tip on Bypass Mainland China IP: In Fake-IP mode, domain Proxy overrides receive a fake IP (198.18.x.x) and still enter the core even for mainland domains. In Redir-Host mode (when resolved to a mainland IP) or for raw mainland IP/CIDR Proxy overrides, firewall bypass takes precedence unless \"Bypass Mainland China IP\" is disabled."
+msgstr "绕过中国大陆 IP 提示：在 Fake-IP 模式下，按域名置顶 Proxy 会分配假 IP（198.18.x.x），即使是国内域名也能正常进入内核走代理；但在 Redir-Host 模式下解析出大陆真 IP，或直接填写大陆纯 IP/CIDR 置顶 Proxy 时，防火墙旁路会优先直连（如需生效请关闭「绕过中国大陆 IP」）。"
+
+msgid "Overrides apply in both Fake-IP and Redir-Host modes. Allow exempts the domain from DNS-level Adblock (including .mrs presets) and lets it follow normal routing; it is shared with Adblock's manual list, so you do not need to configure it twice. Direct forces a real IP and sends traffic direct. Proxy forces a fake IP and routes traffic through the proxy ahead of geosite_cn. Block returns a real IP so the DNS reject policy blocks the domain."
+msgstr "置顶覆写在 Fake-IP 与 Redir-Host 模式下均生效。Allow 豁免 DNS 层去广告（含 .mrs 预设）并走正常路由，与广告页手动清单共用，无需重复配置；Direct 强制真 IP 直连；Proxy 强制走代理并置于 geosite_cn 之前；Block 落入 DNS 拒绝策略直接拦截。"
+
+msgid "Top overrides inspired by PassWall. Overrides work in both Fake-IP and Redir-Host modes. Rules are injected at the top of the config during compile, ahead of built-in rules. Allow exempts the domain from DNS-level Adblock (including .mrs presets) and lets it follow normal routing; this list is shared with Adblock's manual list, so you do not need to configure it twice. Direct forces a real IP and sends traffic direct. Proxy forces a fake IP and routes traffic through the proxy ahead of geosite_cn. Block returns a real IP so the DNS reject policy blocks the domain."
+msgstr "灵感来自 PassWall 的置顶覆写（Fake-IP 与 Redir-Host 模式均生效），编译时注入到配置最顶部、优先于内置规则。Allow 豁免 DNS 层去广告（含 .mrs 预设）并走正常路由，与广告页手动清单共用；Direct 强制真 IP 直连；Proxy 强制走代理并排在 geosite_cn 之前；Block 落入 DNS 拒绝策略直接拦截。"

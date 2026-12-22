@@ -1001,12 +1001,15 @@ return view.extend({
 
 		return E('div', { 'class': 'cbi-section' }, [
 			E('h3', {}, _('Add Top Override')),
+			E('div', {
+				'style': 'margin: 8px 0 12px 0; padding: 8px 12px; border-left: 4px solid #3b82f6; font-size: 92%; line-height: 1.5;'
+			}, _('Tip on Bypass Mainland China IP: In Fake-IP mode, domain Proxy overrides receive a fake IP (198.18.x.x) and still enter the core even for mainland domains. In Redir-Host mode (when resolved to a mainland IP) or for raw mainland IP/CIDR Proxy overrides, firewall bypass takes precedence unless "Bypass Mainland China IP" is disabled.')),
 			E('div', { 'class': 'cbi-value' }, [
 				E('label', { 'class': 'cbi-value-title' }, _('Action')),
 				E('div', { 'class': 'cbi-value-field' }, [
 					actionSel,
 					E('div', { 'class': 'cbi-value-description' },
-						_('Overrides apply in both Fake-IP and Real-IP modes. Allow exempts the domain from DNS-level Adblock (including .mrs presets) and lets it follow normal routing; it is shared with Adblock\'s manual list, so you do not need to configure it twice. Direct forces a real IP and sends traffic direct. Proxy forces a fake IP and routes traffic through the proxy ahead of geosite_cn. Block returns a real IP so the DNS reject policy blocks the domain.'))
+						_('Overrides apply in both Fake-IP and Redir-Host modes. Allow exempts the domain from DNS-level Adblock (including .mrs presets) and lets it follow normal routing; it is shared with Adblock\'s manual list, so you do not need to configure it twice. Direct forces a real IP and sends traffic direct. Proxy forces a fake IP and routes traffic through the proxy ahead of geosite_cn. Block returns a real IP so the DNS reject policy blocks the domain.'))
 				])
 			]),
 			E('div', { 'class': 'cbi-value' }, [
@@ -1376,7 +1379,7 @@ return view.extend({
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Chord Top Overrides')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('Top overrides inspired by PassWall. Overrides work in both Fake-IP and Real-IP modes. Rules are injected at the top of the config during compile, ahead of built-in rules. Allow exempts the domain from DNS-level Adblock (including .mrs presets) and lets it follow normal routing; this list is shared with Adblock\'s manual list, so there is no need to configure it twice. Direct forces a real IP and sends traffic direct. Proxy forces a fake IP and routes traffic through the proxy ahead of geosite_cn. Block returns a real IP so the DNS reject policy blocks the domain.')),
+				_('Top overrides inspired by PassWall. Overrides work in both Fake-IP and Redir-Host modes. Rules are injected at the top of the config during compile, ahead of built-in rules. Allow exempts the domain from DNS-level Adblock (including .mrs presets) and lets it follow normal routing; this list is shared with Adblock\'s manual list, so there is no need to configure it twice. Direct forces a real IP and sends traffic direct. Proxy forces a fake IP and routes traffic through the proxy ahead of geosite_cn. Block returns a real IP so the DNS reject policy blocks the domain.')),
 			E('div', { 'class': 'cbi-section' }, [tabsEl])
 		]);
 	},
