@@ -876,24 +876,15 @@ return view.extend({
 
 	buildPreviewSection: function() {
 		var self = this;
-		var st = this.ensurePreviewState();
+		this.ensurePreviewState();
 
-		this.previewContentHost = E('div', {});
-		this.previewDetails = E('details', {
-			'style': 'margin-top: 10px;'
-		}, [
-			E('summary', { 'style': 'cursor:pointer; font-weight:600;' }, _('DNS Resolution Preview')),
-			this.previewContentHost
-		]);
-		this.previewDetails.addEventListener('toggle', function() {
-			st.open = !!self.previewDetails.open;
-		});
-		this.previewDetails.open = !!st.open;
+		this.previewContentHost = E('div', { 'style': 'margin-top: 10px;' });
+		this.previewDetails = null;
 
 		var section = E('div', { 'class': 'cbi-section' }, [
 			E('h3', {}, _('DNS Resolution Preview and Auto-Derivation')),
 			E('p', { 'class': 'cbi-value-description' },
-				_('"Preview DNS Compile" calls chord-helper preview-dns and shows a collapsible, paged preview of generated filter rules, nameserver-policy, and DNS YAML. "Import Auto-Derived Results" writes derived results into UCI manual fields.')),
+				_('"Preview DNS Compile" calls chord-helper preview-dns and shows a paged preview of generated filter rules, nameserver-policy, and DNS YAML. "Import Auto-Derived Results" writes derived results into UCI manual fields.')),
 			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;' }, [
 				E('button', {
 					'class': 'btn cbi-button cbi-button-action',
@@ -908,7 +899,7 @@ return view.extend({
 					'click': function() { self.requestReset(); }
 				}, _('Reset to Auto'))
 			]),
-			this.previewDetails
+			this.previewContentHost
 		]);
 
 		this.renderPreviewPanel();
@@ -918,8 +909,7 @@ return view.extend({
 	buildRulesTab: function() {
 		return E('div', {}, [
 			this.buildResolutionSection(),
-			this.buildManualSection(),
-			this.buildPreviewSection()
+			this.buildManualSection()
 		]);
 	},
 
@@ -932,9 +922,13 @@ return view.extend({
 
 		var tabsEl = chordUI.tabs([
 			{ key: 'config', label: _('DNS Configuration'), content: this.buildConfigTab() },
-			{ key: 'rules', label: _('Resolution Rules'), content: this.buildRulesTab() }
+			{ key: 'rules', label: _('Resolution Rules'), content: this.buildRulesTab() },
+			{ key: 'preview', label: _('DNS Resolution Preview'), content: this.buildPreviewSection() }
 		], this.activeTab, function(key) {
 			self.activeTab = key;
+			var st = self.ensurePreviewState();
+			if (key === 'preview' && !st.loaded && !st.loading)
+				self.showPreview();
 		});
 
 		return E('div', { 'class': 'cbi-map' }, [

@@ -2493,3 +2493,6 @@ msgstr "用于 Redir-Host 境外查询绑定与未指定策略组的代理覆写
 
 msgid "Auto generates DNS rules from the profile, overrides, and adblock on every compile. Manual locks and uses the custom rules below."
 msgstr "自动模式每次编译时根据订阅、置顶覆写和去广告动态生成解析规则；手动模式则锁定并使用下方自定义规则。"
+
+msgid "\"Preview DNS Compile\" calls chord-helper preview-dns and shows a paged preview of generated filter rules, nameserver-policy, and DNS YAML. \"Import Auto-Derived Results\" writes derived results into UCI manual fields."
+msgstr "“预览 DNS 编译结果”会调用 chord-helper preview-dns 分页展示生成的过滤规则、nameserver-policy 与 DNS YAML；“一键导入自动推导结果”会把自动生成结果写入 UCI 手动规则。"
