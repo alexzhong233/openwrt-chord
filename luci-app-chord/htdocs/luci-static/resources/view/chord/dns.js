@@ -934,9 +934,9 @@ return view.extend({
 			E('h2', {}, _('Chord DNS Settings')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Configure plain-language Dual-Axis DNS, upstream servers, DNS access mode and ports, then manage Auto or Manual resolution rules and preview the resolved result. Save & Apply recompiles and validates the configuration.')),
-			tabsEl,
-			E('div', { 'class': 'cbi-section' }, [
-				E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px;' }, [
+			E('div', { 'class': 'cbi-section' }, [tabsEl]),
+			E('div', { 'class': 'cbi-page-actions' }, [
+				E('div', {}, [
 					E('button', {
 						'class': 'btn cbi-button cbi-button-apply',
 						'click': function(ev) { self.handleSaveApply(ev, '0'); }

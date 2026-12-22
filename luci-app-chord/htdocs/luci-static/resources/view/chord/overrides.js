@@ -1377,9 +1377,9 @@ return view.extend({
 			E('h2', {}, _('Chord Top Overrides')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Top overrides inspired by PassWall. Overrides work in both Fake-IP and Real-IP modes. Rules are injected at the top of the config during compile, ahead of built-in rules. Allow exempts the domain from DNS-level Adblock (including .mrs presets) and lets it follow normal routing; this list is shared with Adblock\'s manual list, so there is no need to configure it twice. Direct forces a real IP and sends traffic direct. Proxy forces a fake IP and routes traffic through the proxy ahead of geosite_cn. Block returns a real IP so the DNS reject policy blocks the domain.')),
-			tabsEl,
-			E('div', { 'class': 'cbi-section' }, [
-				E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px;' }, [
+			E('div', { 'class': 'cbi-section' }, [tabsEl]),
+			E('div', { 'class': 'cbi-page-actions' }, [
+				E('div', {}, [
 					E('button', {
 						'class': 'btn cbi-button cbi-button-apply',
 						'click': function(ev) { self.handleSaveApply(ev, '0'); }

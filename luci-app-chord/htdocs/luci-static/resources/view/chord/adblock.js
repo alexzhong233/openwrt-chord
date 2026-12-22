@@ -1313,9 +1313,9 @@ return view.extend({
 			E('h2', {}, _('Chord Adblock and Query Logs')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Manage single-core DNS-level adblock .mrs presets, custom .mrs rules, manual block and allow rules, blocking statistics, and live query logs from the DNS Tap.')),
-			tabsEl,
-			E('div', { 'class': 'cbi-section' }, [
-				E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px;' }, [
+			E('div', { 'class': 'cbi-section' }, [tabsEl]),
+			E('div', { 'class': 'cbi-page-actions' }, [
+				E('div', {}, [
 					E('button', {
 						'class': 'btn cbi-button cbi-button-apply',
 						'click': function(ev) { self.handleSaveApply(ev, '0'); }
