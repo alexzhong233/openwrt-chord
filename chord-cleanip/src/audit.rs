@@ -1979,7 +1979,143 @@ fn build_dingtalk_url(webhook_url: &str, secret: &str, timestamp_ms: u128) -> Re
     Ok(format!("{base}{sep}timestamp={timestamp_ms}&sign={sign}"))
 }
 
-fn try_send_dingtalk(cfg: &AuditConfig, text: &str) -> Result<(), String> {
+fn build_dingtalk_payload(
+    title: &str,
+    markdown_text: &str,
+    dashboard_url: &str,
+) -> Result<JsonValue, &'static str> {
+    let url = crate::config::validate_dashboard_url(dashboard_url)?;
+    if !url.is_empty() {
+        Ok(json!({
+            "msgtype": "actionCard",
+            "actionCard": {
+                "title": title,
+                "text": markdown_text,
+                "singleTitle": "查看完整节点体检网页",
+                "singleURL": url
+            }
+        }))
+    } else {
+        Ok(json!({
+            "msgtype": "markdown",
+            "markdown": {
+                "title": title,
+                "text": markdown_text
+            }
+        }))
+    }
+}
+
+fn build_dingtalk_audit_card(
+    cfg: &AuditConfig,
+    timestamp: u64,
+    mode: &str,
+    duration_ms: u64,
+    online_count: usize,
+    total_count: usize,
+    pure_count: usize,
+    grade_counts: &BTreeMap<String, usize>,
+    pure_message: &str,
+    results: &[NodeResult],
+) -> (String, String) {
+    let title = format!("Chord 纯净 IP 体检 ({online_count}/{total_count})");
+    let mut md = String::new();
+    md.push_str("### Chord 纯净 IP 节点体检报告\n\n");
+    md.push_str(&format!(
+        "- **时间 (UTC)**: {}\n- **节点概览**: 在线 **{} / {}**，纯净 **{}**（等级 ≥ {}）\n- **评分分布**: S:{} / A:{} / B:{} / C:{} / D:{}\n- **耗时 / 模式**: {:.1}s / `{}`\n- **纯净组**: {}\n",
+        format_unix_utc(timestamp),
+        online_count,
+        total_count,
+        pure_count,
+        cfg.min_grade,
+        grade_counts.get("S").copied().unwrap_or(0),
+        grade_counts.get("A").copied().unwrap_or(0),
+        grade_counts.get("B").copied().unwrap_or(0),
+        grade_counts.get("C").copied().unwrap_or(0),
+        grade_counts.get("D").copied().unwrap_or(0),
+        duration_ms as f64 / 1000.0,
+        mode,
+        markdown_escape(pure_message),
+    ));
+
+    let mut top: Vec<&NodeResult> = results
+        .iter()
+        .filter(|n| n.online && grade_meets(&n.purity.grade, &cfg.min_grade))
+        .collect();
+    if top.is_empty() {
+        top = results.iter().filter(|n| n.online).collect();
+    }
+    top.sort_by(|a, b| {
+        b.purity
+            .score
+            .cmp(&a.purity.score)
+            .then_with(|| {
+                a.latency_ms
+                    .unwrap_or(u64::MAX)
+                    .cmp(&b.latency_ms.unwrap_or(u64::MAX))
+            })
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    top.truncate(5);
+
+    if !top.is_empty() {
+        md.push_str("\n#### Top 5 高分节点\n");
+        for (idx, n) in top.iter().enumerate() {
+            let region = n
+                .geo
+                .as_ref()
+                .map(|g| {
+                    if !g.country_code.is_empty() {
+                        g.country_code.as_str()
+                    } else if !g.country.is_empty() {
+                        g.country.as_str()
+                    } else {
+                        "?"
+                    }
+                })
+                .unwrap_or("?");
+            let lat = n
+                .latency_ms
+                .map(|ms| format!("{ms}ms"))
+                .unwrap_or_else(|| "N/A".into());
+            md.push_str(&format!(
+                "{}. **{}** (`{}` / {} 分, {}, {})\n",
+                idx + 1,
+                markdown_escape(&n.name),
+                n.purity.grade,
+                n.purity.score,
+                markdown_escape(region),
+                lat
+            ));
+        }
+    }
+    (title, md)
+}
+
+fn build_dingtalk_test_card(
+    cfg: &AuditConfig,
+    timestamp: u64,
+    detail: &str,
+) -> (String, String) {
+    let title = "Chord 纯净 IP 测试通知".to_string();
+    let mode_label = if cfg.dingtalk.dashboard_url.trim().is_empty() {
+        "markdown"
+    } else {
+        "actionCard"
+    };
+    let md = format!(
+        "### Chord 纯净 IP 测试通知\n\n- **状态**: 连接与签名验证正常\n- **卡片模式**: `{mode_label}`\n- **时间 (UTC)**: {}\n- **详情**: {}\n",
+        format_unix_utc(timestamp),
+        markdown_escape(detail),
+    );
+    (title, md)
+}
+
+fn try_send_dingtalk_card(
+    cfg: &AuditConfig,
+    title: &str,
+    markdown_text: &str,
+) -> Result<(), String> {
     let dt = &cfg.dingtalk;
     if dt.webhook_url.trim().is_empty() {
         return Err("dingtalk webhook_url is not configured".into());
@@ -1999,11 +2135,9 @@ fn try_send_dingtalk(cfg: &AuditConfig, text: &str) -> Result<(), String> {
             "dingtalk notification skipped: proxy contains control characters".into(),
         );
     }
-    let payload = json!({
-        "msgtype": "text",
-        "text": { "content": text }
-    })
-    .to_string();
+    let payload = build_dingtalk_payload(title, markdown_text, &dt.dashboard_url)
+        .map_err(|reason| format!("dingtalk notification skipped: {reason}"))?
+        .to_string();
     let mut cmd = Command::new("curl");
     cmd.arg("-sS")
         .arg("--max-time")
@@ -2039,12 +2173,21 @@ fn try_send_dingtalk(cfg: &AuditConfig, text: &str) -> Result<(), String> {
     }
 }
 
-fn send_dingtalk(cfg: &AuditConfig, text: &str) {
+fn try_send_dingtalk_test(cfg: &AuditConfig, text: &str) -> Result<(), String> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (title, md) = build_dingtalk_test_card(cfg, now, text);
+    try_send_dingtalk_card(cfg, &title, &md)
+}
+
+fn send_dingtalk_card(cfg: &AuditConfig, title: &str, markdown_text: &str) {
     let dt = &cfg.dingtalk;
     if !dt.enabled || dt.webhook_url.trim().is_empty() {
         return;
     }
-    match try_send_dingtalk(cfg, text) {
+    match try_send_dingtalk_card(cfg, title, markdown_text) {
         Ok(()) => log_line("dingtalk summary sent"),
         Err(reason) => log_line(reason),
     }
@@ -2175,7 +2318,7 @@ pub fn run_test_notify(config_path: &str, channel: NotifyChannel) -> Result<(boo
     Ok(test_notify_with_senders(
         &cfg,
         channel,
-        try_send_dingtalk,
+        try_send_dingtalk_test,
         try_send_telegram,
     ))
 }
@@ -2380,7 +2523,19 @@ pub fn run_audit(config_path: &str) -> Result<(), String> {
     ));
     tg_text.push_str(&format!("Mode: {mode}\nPure group: {pure_message}\n"));
     send_telegram(&cfg, &tg_text);
-    send_dingtalk(&cfg, &tg_text);
+    let (dt_title, dt_md) = build_dingtalk_audit_card(
+        &cfg,
+        timestamp,
+        mode,
+        duration_ms,
+        online_count,
+        results.len(),
+        pure_count,
+        &grade_counts,
+        &pure_message,
+        &results,
+    );
+    send_dingtalk_card(&cfg, &dt_title, &dt_md);
     Ok(())
 }
 
@@ -2893,5 +3048,126 @@ proxy-providers:
         assert!(!ok_tg);
         assert_eq!(report_tg["results"]["telegram"]["ok"], json!(false));
         assert!(report_tg["results"].get("dingtalk").is_none());
+    }
+
+    fn sample_node(name: &str, grade: &str, score: i32, latency: u64, cc: &str, online: bool) -> NodeResult {
+        NodeResult {
+            name: name.to_string(),
+            provider: "p1".to_string(),
+            kind: "ss".to_string(),
+            online,
+            latency_ms: if online { Some(latency) } else { None },
+            exit_ipv4: None,
+            exit_ipv6: None,
+            previous_ip: None,
+            ip_changed: false,
+            ip_stable: true,
+            ip_changes: 0,
+            geo: Some(GeoInfo {
+                country: cc.to_string(),
+                country_code: cc.to_string(),
+                city: String::new(),
+                isp: String::new(),
+                org: String::new(),
+                asn: String::new(),
+            }),
+            ip_type: "residential".to_string(),
+            flags: IpFlags::default(),
+            purity: Purity {
+                grade: grade.to_string(),
+                score,
+            },
+            ai: None,
+            streaming: None,
+            ai_ok: 0,
+            ai_total: 0,
+            streaming_ok: 0,
+            streaming_total: 0,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn dingtalk_payload_uses_action_card_or_markdown_fallback() {
+        let dash = "http://192.168.88.1/cgi-bin/luci/admin/services/chord/cleanip";
+        let action = build_dingtalk_payload("Title", "Body", dash).unwrap();
+        assert_eq!(action["msgtype"], json!("actionCard"));
+        assert_eq!(action["actionCard"]["title"], json!("Title"));
+        assert_eq!(action["actionCard"]["text"], json!("Body"));
+        assert_eq!(
+            action["actionCard"]["singleTitle"],
+            json!("查看完整节点体检网页")
+        );
+        assert_eq!(action["actionCard"]["singleURL"], json!(dash));
+
+        let md = build_dingtalk_payload("Title", "Body", "").unwrap();
+        assert_eq!(md["msgtype"], json!("markdown"));
+        assert_eq!(md["markdown"]["title"], json!("Title"));
+        assert_eq!(md["markdown"]["text"], json!("Body"));
+        assert!(md.get("actionCard").is_none());
+
+        assert!(build_dingtalk_payload("Title", "Body", "javascript:alert(1)").is_err());
+    }
+
+    #[test]
+    fn dingtalk_audit_card_includes_stats_grades_duration_mode_and_top5() {
+        let cfg = AuditConfig::from_root(&json!({ "audit": { "min_grade": "B" } })).unwrap();
+        let mut grades = BTreeMap::new();
+        grades.insert("S".into(), 2);
+        grades.insert("A".into(), 2);
+        grades.insert("B".into(), 2);
+        grades.insert("C".into(), 0);
+        grades.insert("D".into(), 0);
+        let nodes = vec![
+            sample_node("n-low", "B", 65, 120, "SG", true),
+            sample_node("n-top1", "S", 95, 40, "US", true),
+            sample_node("n-top2", "S", 92, 50, "JP", true),
+            sample_node("n-top3", "A", 85, 30, "US", true),
+            sample_node("n-top4", "A", 80, 60, "HK", true),
+            sample_node("n-top5", "B", 70, 80, "TW", true),
+            sample_node("n-off", "S", 99, 10, "US", false),
+        ];
+        let (title, md) = build_dingtalk_audit_card(
+            &cfg,
+            1700000000,
+            "isolated",
+            12500,
+            6,
+            7,
+            6,
+            &grades,
+            "updated 6 nodes",
+            &nodes,
+        );
+        assert!(title.contains("6/7"));
+        assert!(md.contains("S:2 / A:2 / B:2 / C:0 / D:0"));
+        assert!(md.contains("12.5s"));
+        assert!(md.contains("isolated"));
+        assert!(md.contains("n-top1"));
+        assert!(md.contains("n-top5"));
+        assert!(!md.contains("n-low"));
+        assert!(!md.contains("n-off"));
+    }
+
+    #[test]
+    fn dingtalk_test_card_reflects_dashboard_url_mode() {
+        let cfg_md = AuditConfig::from_root(&json!({ "audit": {} })).unwrap();
+        let (t1, m1) = build_dingtalk_test_card(&cfg_md, 1700000000, "detail");
+        assert!(t1.contains("测试通知"));
+        assert!(m1.contains("`markdown`"));
+        let p1 = build_dingtalk_payload(&t1, &m1, &cfg_md.dingtalk.dashboard_url).unwrap();
+        assert_eq!(p1["msgtype"], json!("markdown"));
+
+        let cfg_card = AuditConfig::from_root(&json!({
+            "audit": {
+                "dt_dashboard_url": "https://router.local/cgi-bin/luci/admin/services/chord/cleanip"
+            }
+        }))
+        .unwrap();
+        let (t2, m2) = build_dingtalk_test_card(&cfg_card, 1700000000, "detail");
+        assert!(m2.contains("`actionCard`"));
+        let p2 = build_dingtalk_payload(&t2, &m2, &cfg_card.dingtalk.dashboard_url).unwrap();
+        assert_eq!(p2["msgtype"], json!("actionCard"));
+        assert_eq!(p2["actionCard"]["singleTitle"], json!("查看完整节点体检网页"));
     }
 }

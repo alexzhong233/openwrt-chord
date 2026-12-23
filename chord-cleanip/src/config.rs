@@ -14,6 +14,22 @@ pub struct DingTalkConfig {
     pub webhook_url: String,
     pub secret: String,
     pub proxy: String,
+    pub dashboard_url: String,
+}
+
+pub fn validate_dashboard_url(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err("dashboard URL contains control characters");
+    }
+    let parsed = crate::http::parse_url(trimmed).map_err(|_| "invalid dashboard URL")?;
+    if parsed.scheme != "http" && parsed.scheme != "https" {
+        return Err("dashboard URL must use http:// or https://");
+    }
+    Ok(trimmed.to_string())
 }
 
 #[derive(Debug, Clone)]
@@ -320,11 +336,14 @@ impl AuditConfig {
             proxy: as_string(tg_lookup("proxy"), ""),
         };
 
+        let dashboard_url = validate_dashboard_url(&as_string(dt_lookup("dashboard_url"), ""))
+            .map_err(|e| format!("invalid dt_dashboard_url: {e}"))?;
         let dingtalk = DingTalkConfig {
             enabled: as_bool(dt_lookup("enabled"), false),
             webhook_url: as_string(dt_lookup("webhook_url"), ""),
             secret: as_string(dt_lookup("secret"), ""),
             proxy: as_string(dt_lookup("proxy"), ""),
+            dashboard_url,
         };
 
         let runtime_config = match lookup(sec, root, "runtime_config") {
@@ -488,6 +507,7 @@ mod tests {
                 "dt_enabled": "1",
                 "dt_webhook_url": webhook,
                 "dt_secret": "SECflat",
+                "dt_dashboard_url": "http://192.168.88.1/cgi-bin/luci/admin/services/chord/cleanip",
                 "dt_proxy": format!("{}//127.0.0.1:7890", "http:")
             }
         });
@@ -495,6 +515,10 @@ mod tests {
         assert!(audit_flat.dingtalk.enabled);
         assert_eq!(audit_flat.dingtalk.webhook_url, webhook);
         assert_eq!(audit_flat.dingtalk.secret, "SECflat");
+        assert_eq!(
+            audit_flat.dingtalk.dashboard_url,
+            "http://192.168.88.1/cgi-bin/luci/admin/services/chord/cleanip"
+        );
         assert_eq!(
             audit_flat.dingtalk.proxy,
             format!("{}//127.0.0.1:7890", "http:")
@@ -514,5 +538,29 @@ mod tests {
         assert_eq!(audit_nested.dingtalk.webhook_url, webhook);
         assert_eq!(audit_nested.dingtalk.secret, "SECnested");
         assert!(audit_nested.dingtalk.proxy.is_empty());
+        assert!(audit_nested.dingtalk.dashboard_url.is_empty());
+    }
+
+    #[test]
+    fn validates_dashboard_url_schemes_and_control_chars() {
+        assert_eq!(validate_dashboard_url("").unwrap(), "");
+        assert_eq!(validate_dashboard_url("   ").unwrap(), "");
+        assert_eq!(
+            validate_dashboard_url("http://192.168.88.1/cgi-bin/luci/admin/services/chord/cleanip")
+                .unwrap(),
+            "http://192.168.88.1/cgi-bin/luci/admin/services/chord/cleanip"
+        );
+        assert_eq!(
+            validate_dashboard_url("https://router.local/cleanip").unwrap(),
+            "https://router.local/cleanip"
+        );
+        assert!(validate_dashboard_url("javascript:alert(1)").is_err());
+        assert!(validate_dashboard_url("ftp://example.test/cleanip").is_err());
+        assert!(validate_dashboard_url("http://example.test/\r\nX-Injected: 1").is_err());
+
+        let bad = json!({
+            "audit": { "dt_dashboard_url": "file:///etc/passwd" }
+        });
+        assert!(AuditConfig::from_root(&bad).is_err());
     }
 }

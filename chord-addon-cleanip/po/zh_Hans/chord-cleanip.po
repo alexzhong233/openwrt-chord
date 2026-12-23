@@ -708,3 +708,12 @@ msgstr "测试通知失败"
 
 msgid "Uses saved settings. Click \"Save & Apply\" after editing fields above."
 msgstr "使用已保存的设置。修改上方字段后请先点击“保存并应用”。"
+
+msgid "Dashboard URL"
+msgstr "面板页面地址"
+
+msgid "Optional http:// or https:// page URL. When set, DingTalk sends an actionCard with a button linking to this page; otherwise it sends a markdown card."
+msgstr "可选的 http:// 或 https:// 页面地址。填写后钉钉会发送带跳转按钮的 actionCard 卡片；留空则降级为 markdown 卡片。"
+
+msgid "DingTalk dashboard URL must use http:// or https:// without control characters."
+msgstr "钉钉面板页面地址必须使用 http:// 或 https:// 且不包含控制字符。"
