@@ -45,9 +45,16 @@ pub fn parse_url(raw: &str) -> Result<Url, String> {
     if scheme != "http" && scheme != "https" {
         return Err(format!("unsupported URL scheme '{scheme}'"));
     }
-    let (authority, path) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, "/"),
+    let (authority, path) = match rest.find(|c| c == '/' || c == '?' || c == '#') {
+        Some(idx) => {
+            let tail = &rest[idx..];
+            if tail.starts_with('/') {
+                (&rest[..idx], tail.to_string())
+            } else {
+                (&rest[..idx], format!("/{tail}"))
+            }
+        }
+        None => (rest, "/".to_string()),
     };
     let authority = authority.rsplit('@').next().unwrap_or(authority);
     let (host, port) = if let Some(stripped) = authority.strip_prefix('[') {
@@ -91,7 +98,7 @@ pub fn parse_url(raw: &str) -> Result<Url, String> {
         scheme,
         host,
         port,
-        path: path.to_string(),
+        path,
     })
 }
 
@@ -1114,5 +1121,39 @@ mod tests {
         emit_lines(&mut pending, b"one\ntw", &mut collect);
         emit_lines(&mut pending, b"o\r\nthree\n", &mut collect);
         assert_eq!(lines, vec!["one", "two", "three"]);
+    }
+
+    #[test]
+    fn parse_url_splits_authority_on_slash_query_and_fragment() {
+        let u1 = parse_url("http://example.com?foo=1").unwrap();
+        assert_eq!(u1.scheme, "http");
+        assert_eq!(u1.host, "example.com");
+        assert_eq!(u1.port, 80);
+        assert_eq!(u1.path, "/?foo=1");
+
+        let u2 = parse_url("https://example.com#section").unwrap();
+        assert_eq!(u2.scheme, "https");
+        assert_eq!(u2.host, "example.com");
+        assert_eq!(u2.port, 443);
+        assert_eq!(u2.path, "/#section");
+
+        let u3 = parse_url("https://example.com:8443?a=1&b=2#top").unwrap();
+        assert_eq!(u3.host, "example.com");
+        assert_eq!(u3.port, 8443);
+        assert_eq!(u3.path, "/?a=1&b=2#top");
+
+        let u4 = parse_url("http://[::1]:8080?x=1").unwrap();
+        assert_eq!(u4.host, "::1");
+        assert_eq!(u4.port, 8080);
+        assert_eq!(u4.path, "/?x=1");
+
+        let u5 = parse_url("http://example.com/path?q=1").unwrap();
+        assert_eq!(u5.host, "example.com");
+        assert_eq!(u5.port, 80);
+        assert_eq!(u5.path, "/path?q=1");
+
+        let u6 = parse_url("http://example.com").unwrap();
+        assert_eq!(u6.host, "example.com");
+        assert_eq!(u6.path, "/");
     }
 }
