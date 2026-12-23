@@ -45,7 +45,9 @@ pub fn parse_url(raw: &str) -> Result<Url, String> {
     if scheme != "http" && scheme != "https" {
         return Err(format!("unsupported URL scheme '{scheme}'"));
     }
-    let (authority, path) = match rest.find(|c| c == '/' || c == '?' || c == '#') {
+    // RFC 9112: strip #fragment before building the HTTP request-target.
+    let rest = rest.split('#').next().unwrap_or(rest);
+    let (authority, path) = match rest.find(|c| c == '/' || c == '?') {
         Some(idx) => {
             let tail = &rest[idx..];
             if tail.starts_with('/') {
@@ -1135,12 +1137,12 @@ mod tests {
         assert_eq!(u2.scheme, "https");
         assert_eq!(u2.host, "example.com");
         assert_eq!(u2.port, 443);
-        assert_eq!(u2.path, "/#section");
+        assert_eq!(u2.path, "/");
 
         let u3 = parse_url("https://example.com:8443?a=1&b=2#top").unwrap();
         assert_eq!(u3.host, "example.com");
         assert_eq!(u3.port, 8443);
-        assert_eq!(u3.path, "/?a=1&b=2#top");
+        assert_eq!(u3.path, "/?a=1&b=2");
 
         let u4 = parse_url("http://[::1]:8080?x=1").unwrap();
         assert_eq!(u4.host, "::1");
