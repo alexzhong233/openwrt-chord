@@ -717,3 +717,60 @@ msgstr "可选的 http:// 或 https:// 页面地址。填写后钉钉会发送�
 
 msgid "DingTalk dashboard URL must use http:// or https:// without control characters."
 msgstr "钉钉面板页面地址必须使用 http:// 或 https:// 且不包含控制字符。"
+
+msgid "All"
+msgstr "全部"
+
+msgid "All Providers"
+msgstr "全部订阅源"
+
+msgid "All Regions"
+msgstr "全部地区"
+
+msgid "Alive Only"
+msgstr "仅存活"
+
+msgid "S/A Grade"
+msgstr "S/A 级"
+
+msgid "Residential"
+msgstr "真家宽"
+
+msgid "AI Unlocked"
+msgstr "AI 解锁"
+
+msgid "Streaming Unlocked"
+msgstr "流媒体解锁"
+
+msgid "Collision & IP Jump"
+msgstr "碰撞与跳 IP"
+
+msgid "Region"
+msgstr "地区"
+
+msgid "Shared Exit IPs"
+msgstr "共享出口 IP"
+
+msgid "Shared"
+msgstr "共享"
+
+msgid "Shared exit IP with:"
+msgstr "共享出口 IP 节点："
+
+msgid "Grade / Score"
+msgstr "等级 / 评分"
+
+msgid "Click to sort"
+msgstr "点击排序"
+
+msgid "Copy"
+msgstr "复制"
+
+msgid "Copy IP"
+msgstr "复制 IP"
+
+msgid "Copied:"
+msgstr "已复制："
+
+msgid "Copy failed"
+msgstr "复制失败"
