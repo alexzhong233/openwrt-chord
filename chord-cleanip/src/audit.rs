@@ -1988,15 +1988,16 @@ fn send_dingtalk(cfg: &AuditConfig, text: &str) {
     cmd.arg("--").arg(&url);
     match cmd.output() {
         Ok(out) if out.status.success() => {
-            if let Ok(resp) = serde_json::from_slice::<JsonValue>(&out.stdout) {
-                if let Some(code) = resp.get("errcode").and_then(|v| v.as_i64()) {
-                    if code != 0 {
+            match serde_json::from_slice::<JsonValue>(&out.stdout) {
+                Ok(resp) => match resp.get("errcode").and_then(|v| v.as_i64()) {
+                    Some(0) => log_line("dingtalk summary sent"),
+                    Some(code) => {
                         log_line(format!("dingtalk notification rejected (errcode {code})"));
-                        return;
                     }
-                }
+                    None => log_line("dingtalk notification failed: missing errcode"),
+                },
+                Err(_) => log_line("dingtalk notification failed: invalid JSON response"),
             }
-            log_line("dingtalk summary sent");
         }
         Ok(out) => log_line(format!(
             "dingtalk notification failed (curl exit {:?})",
@@ -2610,6 +2611,17 @@ proxy-providers:
         assert_eq!(
             hex,
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        // RFC 4231 Test Case 6: 131-byte key (hits key.len() > 64 hashing branch)
+        let long_key = [0xaau8; 131];
+        let mac_long = hmac_sha256(
+            &long_key,
+            b"Test Using Larger Than Block-Size Key - Hash Key First",
+        );
+        let hex_long: String = mac_long.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex_long,
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
         );
     }
 
