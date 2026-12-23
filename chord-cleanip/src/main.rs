@@ -11,9 +11,10 @@ use std::path::Path;
 const USAGE: &str = r#"chord-cleanip <command> [options]
 
 Commands:
-  audit      --config <json>
-  monitor    --config <json>
-  query-agg  --dir <path> --kind hits|dns|errs [--q <filter>] [--page <n>] [--page-size <n>]
+  audit        --config <json>
+  monitor      --config <json>
+  test-notify  --config <json> [--channel all|dingtalk|telegram]
+  query-agg    --dir <path> --kind hits|dns|errs [--q <filter>] [--page <n>] [--page-size <n>]
 "#;
 
 fn parse_flags(args: &[String]) -> Result<Vec<(String, String)>, String> {
@@ -78,6 +79,21 @@ fn cmd_query_agg(flags: &[(String, String)]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_test_notify(flags: &[(String, String)]) -> Result<i32, (i32, String)> {
+    let config_path = require_flag(flags, "config").map_err(|e| (2, e))?;
+    let channel_raw = get_flag(flags, "channel").unwrap_or_else(|| "all".to_string());
+    let channel = audit::NotifyChannel::parse(&channel_raw).map_err(|e| (2, e))?;
+    match audit::run_test_notify(&config_path, channel) {
+        Ok((ok, report)) => {
+            let line = serde_json::to_string(&report)
+                .map_err(|e| (1, format!("unable to serialize test-notify result: {e}")))?;
+            println!("{line}");
+            Ok(if ok { 0 } else { 1 })
+        }
+        Err(e) => Err((1, e)),
+    }
+}
+
 fn dispatch(args: &[String]) -> Result<i32, (i32, String)> {
     if args.len() < 2 {
         return Err((2, USAGE.to_string()));
@@ -88,6 +104,9 @@ fn dispatch(args: &[String]) -> Result<i32, (i32, String)> {
         return Ok(0);
     }
     let flags = parse_flags(&args[2..]).map_err(|e| (2, e))?;
+    if cmd == "test-notify" {
+        return cmd_test_notify(&flags);
+    }
     let result = match cmd {
         "audit" => match require_flag(&flags, "config") {
             Ok(config_path) => audit::run_audit(&config_path),
@@ -147,5 +166,21 @@ mod tests {
         assert_eq!(get_flag(&flags, "kind").as_deref(), Some("hits"));
         assert_eq!(dispatch(&strs(&["chord-cleanip", "--help"])), Ok(0));
         assert!(parse_flags(&strs(&["--flag"])).is_err());
+    }
+
+    #[test]
+    fn test_notify_validates_config_and_channel_flags() {
+        let missing_cfg = dispatch(&strs(&["chord-cleanip", "test-notify"]));
+        assert_eq!(missing_cfg.unwrap_err().0, 2);
+
+        let bad_channel = dispatch(&strs(&[
+            "chord-cleanip",
+            "test-notify",
+            "--config",
+            "/tmp/nonexistent-chord-cleanip.json",
+            "--channel",
+            "slack",
+        ]));
+        assert_eq!(bad_channel.unwrap_err().0, 2);
     }
 }
