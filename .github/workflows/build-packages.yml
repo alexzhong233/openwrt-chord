@@ -33,6 +33,8 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -40,6 +42,20 @@ jobs:
           workspaces: |
             chord-helper -> target
             chord-cleanip -> target
+
+      - name: Check Rust formatting (non-blocking)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          cargo fmt --manifest-path chord-helper/Cargo.toml --check
+          cargo fmt --manifest-path chord-cleanip/Cargo.toml --check
+
+      - name: Run Clippy lints (non-blocking)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          cargo clippy --manifest-path chord-helper/Cargo.toml --all-targets
+          cargo clippy --manifest-path chord-cleanip/Cargo.toml --all-targets
 
       - name: Run Rust tests
         run: |
