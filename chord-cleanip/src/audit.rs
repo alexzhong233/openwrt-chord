@@ -1738,19 +1738,30 @@ fn build_report(
     out
 }
 
-fn send_telegram(cfg: &AuditConfig, text: &str) {
+fn try_send_telegram(cfg: &AuditConfig, text: &str) -> Result<(), String> {
     let tg = &cfg.telegram;
-    if !tg.enabled || tg.bot_token.trim().is_empty() || tg.chat_id.trim().is_empty() {
-        return;
+    let token = tg.bot_token.trim();
+    let chat_id = tg.chat_id.trim();
+    if token.is_empty() {
+        return Err("telegram bot_token is not configured".into());
+    }
+    if chat_id.is_empty() {
+        return Err("telegram chat_id is not configured".into());
+    }
+    if token.chars().any(|c| c.is_control()) {
+        return Err("telegram bot_token contains control characters".into());
+    }
+    if chat_id.chars().any(|c| c.is_control()) {
+        return Err("telegram chat_id contains control characters".into());
+    }
+    let proxy = tg.proxy.trim();
+    if !proxy.is_empty() && proxy.chars().any(|c| c.is_control()) {
+        return Err("telegram proxy contains control characters".into());
     }
     if !curl_available() {
-        log_line("telegram notification skipped: curl not available");
-        return;
+        return Err("curl not available".into());
     }
-    let url = format!(
-        "https://api.telegram.org/bot{}/sendMessage",
-        tg.bot_token.trim()
-    );
+    let url = format!("https://api.telegram.org/bot{token}/sendMessage");
     let mut cmd = Command::new("curl");
     cmd.arg("-sS")
         .arg("--max-time")
@@ -1758,20 +1769,46 @@ fn send_telegram(cfg: &AuditConfig, text: &str) {
         .arg("-X")
         .arg("POST")
         .arg("--data-urlencode")
-        .arg(format!("chat_id={}", tg.chat_id.trim()))
+        .arg(format!("chat_id={chat_id}"))
         .arg("--data-urlencode")
         .arg(format!("text={text}"));
-    if !tg.proxy.trim().is_empty() {
-        cmd.arg("-x").arg(tg.proxy.trim());
+    if !proxy.is_empty() {
+        cmd.arg("-x").arg(proxy);
     }
     cmd.arg("--").arg(&url);
     match cmd.output() {
-        Ok(out) if out.status.success() => log_line("telegram summary sent"),
-        Ok(out) => log_line(format!(
+        Ok(out) if out.status.success() => {
+            match serde_json::from_slice::<JsonValue>(&out.stdout) {
+                Ok(resp) => match resp.get("ok").and_then(|v| v.as_bool()) {
+                    Some(true) => Ok(()),
+                    Some(false) => {
+                        if let Some(code) = resp.get("error_code").and_then(|v| v.as_i64()) {
+                            Err(format!("telegram notification rejected (error_code {code})"))
+                        } else {
+                            Err("telegram notification rejected".into())
+                        }
+                    }
+                    None => Err("telegram notification failed: missing ok field".into()),
+                },
+                Err(_) => Err("telegram notification failed: invalid JSON response".into()),
+            }
+        }
+        Ok(out) => Err(format!(
             "telegram notification failed (curl exit {:?})",
             out.status.code()
         )),
-        Err(e) => log_line(format!("telegram notification failed: {e}")),
+        Err(_) => Err("telegram notification failed: curl execution error".into()),
+    }
+}
+
+fn send_telegram(cfg: &AuditConfig, text: &str) {
+    let tg = &cfg.telegram;
+    if !tg.enabled || tg.bot_token.trim().is_empty() || tg.chat_id.trim().is_empty() {
+        return;
+    }
+    match try_send_telegram(cfg, text) {
+        Ok(()) => log_line("telegram summary sent"),
+        Err(reason) => log_line(reason),
     }
 }
 
@@ -1942,30 +1979,25 @@ fn build_dingtalk_url(webhook_url: &str, secret: &str, timestamp_ms: u128) -> Re
     Ok(format!("{base}{sep}timestamp={timestamp_ms}&sign={sign}"))
 }
 
-fn send_dingtalk(cfg: &AuditConfig, text: &str) {
+fn try_send_dingtalk(cfg: &AuditConfig, text: &str) -> Result<(), String> {
     let dt = &cfg.dingtalk;
-    if !dt.enabled || dt.webhook_url.trim().is_empty() {
-        return;
+    if dt.webhook_url.trim().is_empty() {
+        return Err("dingtalk webhook_url is not configured".into());
     }
     if !curl_available() {
-        log_line("dingtalk notification skipped: curl not available");
-        return;
+        return Err("curl not available".into());
     }
     let timestamp_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let url = match build_dingtalk_url(&dt.webhook_url, &dt.secret, timestamp_ms) {
-        Ok(u) => u,
-        Err(reason) => {
-            log_line(format!("dingtalk notification skipped: {reason}"));
-            return;
-        }
-    };
+    let url = build_dingtalk_url(&dt.webhook_url, &dt.secret, timestamp_ms)
+        .map_err(|reason| format!("dingtalk notification skipped: {reason}"))?;
     let proxy = dt.proxy.trim();
     if !proxy.is_empty() && proxy.chars().any(|c| c.is_control()) {
-        log_line("dingtalk notification skipped: proxy contains control characters");
-        return;
+        return Err(
+            "dingtalk notification skipped: proxy contains control characters".into(),
+        );
     }
     let payload = json!({
         "msgtype": "text",
@@ -1990,21 +2022,162 @@ fn send_dingtalk(cfg: &AuditConfig, text: &str) {
         Ok(out) if out.status.success() => {
             match serde_json::from_slice::<JsonValue>(&out.stdout) {
                 Ok(resp) => match resp.get("errcode").and_then(|v| v.as_i64()) {
-                    Some(0) => log_line("dingtalk summary sent"),
-                    Some(code) => {
-                        log_line(format!("dingtalk notification rejected (errcode {code})"));
-                    }
-                    None => log_line("dingtalk notification failed: missing errcode"),
+                    Some(0) => Ok(()),
+                    Some(code) => Err(format!(
+                        "dingtalk notification rejected (errcode {code})"
+                    )),
+                    None => Err("dingtalk notification failed: missing errcode".into()),
                 },
-                Err(_) => log_line("dingtalk notification failed: invalid JSON response"),
+                Err(_) => Err("dingtalk notification failed: invalid JSON response".into()),
             }
         }
-        Ok(out) => log_line(format!(
+        Ok(out) => Err(format!(
             "dingtalk notification failed (curl exit {:?})",
             out.status.code()
         )),
-        Err(_) => log_line("dingtalk notification failed: curl execution error"),
+        Err(_) => Err("dingtalk notification failed: curl execution error".into()),
     }
+}
+
+fn send_dingtalk(cfg: &AuditConfig, text: &str) {
+    let dt = &cfg.dingtalk;
+    if !dt.enabled || dt.webhook_url.trim().is_empty() {
+        return;
+    }
+    match try_send_dingtalk(cfg, text) {
+        Ok(()) => log_line("dingtalk summary sent"),
+        Err(reason) => log_line(reason),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotifyChannel {
+    All,
+    DingTalk,
+    Telegram,
+}
+
+impl NotifyChannel {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "" | "all" => Ok(Self::All),
+            "dingtalk" | "dt" => Ok(Self::DingTalk),
+            "telegram" | "tg" => Ok(Self::Telegram),
+            other => Err(format!(
+                "invalid --channel '{other}' (expected all, dingtalk, or telegram)"
+            )),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::DingTalk => "dingtalk",
+            Self::Telegram => "telegram",
+        }
+    }
+}
+
+fn build_test_notify_text(channel: NotifyChannel) -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!(
+        "[Chord Clean IP] 测试通知 ({}) — {}",
+        channel.as_str(),
+        format_unix_utc(now)
+    )
+}
+
+pub fn test_notify_with_senders<FD, FT>(
+    cfg: &AuditConfig,
+    channel: NotifyChannel,
+    send_dt: FD,
+    send_tg: FT,
+) -> (bool, JsonValue)
+where
+    FD: FnOnce(&AuditConfig, &str) -> Result<(), String>,
+    FT: FnOnce(&AuditConfig, &str) -> Result<(), String>,
+{
+    let text = build_test_notify_text(channel);
+    let mut results = serde_json::Map::new();
+    let mut errors = Vec::new();
+    let mut attempted = 0usize;
+
+    let run_dt = match channel {
+        NotifyChannel::DingTalk => true,
+        NotifyChannel::Telegram => false,
+        NotifyChannel::All => cfg.dingtalk.enabled,
+    };
+    let run_tg = match channel {
+        NotifyChannel::Telegram => true,
+        NotifyChannel::DingTalk => false,
+        NotifyChannel::All => cfg.telegram.enabled,
+    };
+
+    if run_dt {
+        attempted += 1;
+        match send_dt(cfg, &text) {
+            Ok(()) => {
+                results.insert("dingtalk".into(), json!({ "ok": true, "message": "sent" }));
+            }
+            Err(err) => {
+                errors.push(format!("dingtalk: {err}"));
+                results.insert("dingtalk".into(), json!({ "ok": false, "error": err }));
+            }
+        }
+    }
+
+    if run_tg {
+        attempted += 1;
+        match send_tg(cfg, &text) {
+            Ok(()) => {
+                results.insert("telegram".into(), json!({ "ok": true, "message": "sent" }));
+            }
+            Err(err) => {
+                errors.push(format!("telegram: {err}"));
+                results.insert("telegram".into(), json!({ "ok": false, "error": err }));
+            }
+        }
+    }
+
+    if attempted == 0 {
+        let msg = "no notification channel is enabled".to_string();
+        return (
+            false,
+            json!({
+                "ok": false,
+                "channel": channel.as_str(),
+                "results": results,
+                "error": msg
+            }),
+        );
+    }
+
+    let ok = errors.is_empty();
+    let mut out = json!({
+        "ok": ok,
+        "channel": channel.as_str(),
+        "results": results
+    });
+    if !ok {
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("error".into(), json!(errors.join("; ")));
+        }
+    }
+    (ok, out)
+}
+
+pub fn run_test_notify(config_path: &str, channel: NotifyChannel) -> Result<(bool, JsonValue), String> {
+    let root = crate::config::load_json(config_path)?;
+    let cfg = AuditConfig::from_root(&root)?;
+    Ok(test_notify_with_senders(
+        &cfg,
+        channel,
+        try_send_dingtalk,
+        try_send_telegram,
+    ))
 }
 
 pub fn run_audit(config_path: &str) -> Result<(), String> {
@@ -2659,5 +2832,66 @@ proxy-providers:
         assert!(!sign_val.contains('/'));
         assert!(!sign_val.contains('='));
         assert!(build_dingtalk_url(&base_ok, "SEC\nbad", 1700000000000).is_err());
+    }
+
+    #[test]
+    fn notify_channel_parses_aliases_and_rejects_invalid() {
+        assert_eq!(NotifyChannel::parse("").unwrap(), NotifyChannel::All);
+        assert_eq!(NotifyChannel::parse("all").unwrap(), NotifyChannel::All);
+        assert_eq!(
+            NotifyChannel::parse("dingtalk").unwrap(),
+            NotifyChannel::DingTalk
+        );
+        assert_eq!(NotifyChannel::parse("dt").unwrap(), NotifyChannel::DingTalk);
+        assert_eq!(
+            NotifyChannel::parse("Telegram").unwrap(),
+            NotifyChannel::Telegram
+        );
+        assert_eq!(NotifyChannel::parse("tg").unwrap(), NotifyChannel::Telegram);
+        assert!(NotifyChannel::parse("email").is_err());
+    }
+
+    #[test]
+    fn test_notify_selects_channels_without_requiring_enabled_for_single_target() {
+        let root = json!({
+            "audit": {
+                "dt_enabled": false,
+                "tg_enabled": false
+            }
+        });
+        let cfg = AuditConfig::from_root(&root).unwrap();
+
+        let (ok_all, report_all) = test_notify_with_senders(
+            &cfg,
+            NotifyChannel::All,
+            |_, _| Ok(()),
+            |_, _| Ok(()),
+        );
+        assert!(!ok_all);
+        assert_eq!(report_all["ok"], json!(false));
+        assert_eq!(
+            report_all["error"],
+            json!("no notification channel is enabled")
+        );
+
+        let (ok_dt, report_dt) = test_notify_with_senders(
+            &cfg,
+            NotifyChannel::DingTalk,
+            |_, _| Ok(()),
+            |_, _| Err("should not run".into()),
+        );
+        assert!(ok_dt);
+        assert_eq!(report_dt["results"]["dingtalk"]["ok"], json!(true));
+        assert!(report_dt["results"].get("telegram").is_none());
+
+        let (ok_tg, report_tg) = test_notify_with_senders(
+            &cfg,
+            NotifyChannel::Telegram,
+            |_, _| Err("should not run".into()),
+            |_, _| Err("telegram bot_token is not configured".into()),
+        );
+        assert!(!ok_tg);
+        assert_eq!(report_tg["results"]["telegram"]["ok"], json!(false));
+        assert!(report_tg["results"].get("dingtalk").is_none());
     }
 }

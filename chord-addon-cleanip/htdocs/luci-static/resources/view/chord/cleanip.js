@@ -56,6 +56,14 @@ var callClearAgg = rpc.declare({
 	expect: {}
 });
 
+var callTestNotify = rpc.declare({
+	object: 'luci.chord.cleanip',
+	method: 'test_notify',
+	params: ['channel'],
+	expect: {},
+	timeout: 30
+});
+
 var callApply = rpc.declare({
 	object: 'luci.chord.cleanip',
 	method: 'apply',
@@ -1341,6 +1349,11 @@ return view.extend({
 		var tgProxyInput = textInput('text', draft.tg_proxy, chordUi.WIDTH.wide, function(v) {
 			draft.tg_proxy = v;
 		}, _('Optional proxy URL'));
+		var tgTestBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function() { return self.handleTestNotify('telegram', tgTestBtn); }
+		}, _('Test Telegram'));
 
 		var telegramSection = E('div', { 'class': 'cbi-section', 'style': 'margin-top:16px;' }, [
 			E('h3', { 'style': 'margin-top:0;' }, _('Telegram Notification')),
@@ -1348,7 +1361,9 @@ return view.extend({
 				_('Send audit summaries to a Telegram chat.')),
 			fieldRow(_('Bot Token'), tgTokenInput, _('Telegram bot API token.')),
 			fieldRow(_('Chat ID'), tgChatInput, _('Target Telegram chat identifier.')),
-			fieldRow(_('Proxy'), tgProxyInput, _('Optional proxy URL for Telegram requests.'))
+			fieldRow(_('Proxy'), tgProxyInput, _('Optional proxy URL for Telegram requests.')),
+			fieldRow(_('Test Telegram'), tgTestBtn,
+				_('Uses saved settings. Click "Save & Apply" after editing fields above.'))
 		]);
 
 		var dtEnabled = checkboxField(_('Enable DingTalk Summary'), draft.dt_enabled, function(v) {
@@ -1363,6 +1378,11 @@ return view.extend({
 		var dtProxyInput = textInput('text', draft.dt_proxy, chordUi.WIDTH.wide, function(v) {
 			draft.dt_proxy = v;
 		}, _('Optional proxy URL'));
+		var dtTestBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function() { return self.handleTestNotify('dingtalk', dtTestBtn); }
+		}, _('Test DingTalk'));
 
 		var dingtalkSection = E('div', { 'class': 'cbi-section', 'style': 'margin-top:16px;' }, [
 			E('h3', { 'style': 'margin-top:0;' }, _('DingTalk Notification')),
@@ -1373,7 +1393,9 @@ return view.extend({
 			fieldRow(_('Signing Secret'), dtSecretInput,
 				_('Optional SEC signing secret for HMAC-SHA256 verification.')),
 			fieldRow(_('Proxy'), dtProxyInput,
-				_('Optional proxy URL for DingTalk requests.'))
+				_('Optional proxy URL for DingTalk requests.')),
+			fieldRow(_('Test DingTalk'), dtTestBtn,
+				_('Uses saved settings. Click "Save & Apply" after editing fields above.'))
 		]);
 
 		return E('div', {}, [
@@ -1383,6 +1405,30 @@ return view.extend({
 			telegramSection,
 			dingtalkSection
 		]);
+	},
+
+	handleTestNotify: function(channel, btn) {
+		var label = channel === 'dingtalk' ? _('Test DingTalk') :
+			(channel === 'telegram' ? _('Test Telegram') : _('Test Notification'));
+		var okMsg = channel === 'dingtalk' ? _('DingTalk test notification sent') :
+			(channel === 'telegram' ? _('Telegram test notification sent') : _('Test notification sent'));
+		if (btn) {
+			btn.disabled = true;
+			btn.textContent = _('Testing...');
+		}
+		return safeRpc(callTestNotify(channel)).then(function(raw) {
+			var res = unwrapResult(raw) || {};
+			if (res.ok === false)
+				throw new Error(res.error || _('Test notification failed'));
+			notify('info', okMsg);
+		}).catch(function(e) {
+			notify('error', _('Test notification failed') + ': ' + errText(e));
+		}).then(function() {
+			if (btn) {
+				btn.disabled = false;
+				btn.textContent = label;
+			}
+		});
 	},
 
 	saveSettings: function() {

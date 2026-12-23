@@ -681,3 +681,30 @@ msgstr "视图"
 
 msgid "View Audit Log"
 msgstr "查看审计日志"
+
+msgid "Test DingTalk"
+msgstr "测试钉钉"
+
+msgid "Test Telegram"
+msgstr "测试 Telegram"
+
+msgid "Test Notification"
+msgstr "测试通知"
+
+msgid "Testing..."
+msgstr "测试中..."
+
+msgid "DingTalk test notification sent"
+msgstr "钉钉测试通知已发送"
+
+msgid "Telegram test notification sent"
+msgstr "Telegram 测试通知已发送"
+
+msgid "Test notification sent"
+msgstr "测试通知已发送"
+
+msgid "Test notification failed"
+msgstr "测试通知失败"
+
+msgid "Uses saved settings. Click \"Save & Apply\" after editing fields above."
+msgstr "使用已保存的设置。修改上方字段后请先点击“保存并应用”。"
