@@ -379,6 +379,7 @@ function readSettings() {
 		dt_webhook_url: uciString('audit', 'dt_webhook_url', ''),
 		dt_secret: uciString('audit', 'dt_secret', ''),
 		dt_proxy: uciString('audit', 'dt_proxy', ''),
+		dt_dashboard_url: uciString('audit', 'dt_dashboard_url', ''),
 		monitor_enabled: toBool(uciString('monitor', 'enabled', '1'), true),
 		log_level: uciString('monitor', 'log_level', 'info'),
 		persist: toBool(uciString('monitor', 'persist', '0'), false),
@@ -1378,6 +1379,9 @@ return view.extend({
 		var dtProxyInput = textInput('text', draft.dt_proxy, chordUi.WIDTH.wide, function(v) {
 			draft.dt_proxy = v;
 		}, _('Optional proxy URL'));
+		var dtDashboardInput = textInput('text', draft.dt_dashboard_url, chordUi.WIDTH.wide, function(v) {
+			draft.dt_dashboard_url = v;
+		}, 'http://192.168.88.1/cgi-bin/luci/admin/services/chord/cleanip');
 		var dtTestBtn = E('button', {
 			'type': 'button',
 			'class': 'btn cbi-button cbi-button-action',
@@ -1394,6 +1398,8 @@ return view.extend({
 				_('Optional SEC signing secret for HMAC-SHA256 verification.')),
 			fieldRow(_('Proxy'), dtProxyInput,
 				_('Optional proxy URL for DingTalk requests.')),
+			fieldRow(_('Dashboard URL'), dtDashboardInput,
+				_('Optional http:// or https:// page URL. When set, DingTalk sends an actionCard with a button linking to this page; otherwise it sends a markdown card.')),
 			fieldRow(_('Test DingTalk'), dtTestBtn,
 				_('Uses saved settings. Click "Save & Apply" after editing fields above.'))
 		]);
@@ -1474,6 +1480,11 @@ return view.extend({
 			notify('error', _('DingTalk proxy URL contains invalid control characters.'));
 			return Promise.resolve();
 		}
+		var dtDashboardUrl = trim(d.dt_dashboard_url || '');
+		if (dtDashboardUrl && (/[\r\n\0]/.test(dtDashboardUrl) || !/^https?:\/\//i.test(dtDashboardUrl))) {
+			notify('error', _('DingTalk dashboard URL must use http:// or https:// without control characters.'));
+			return Promise.resolve();
+		}
 
 		uci.set('chord_cleanip', 'audit', 'enabled', d.audit_enabled ? '1' : '0');
 		uci.set('chord_cleanip', 'audit', 'schedule', d.schedule);
@@ -1495,6 +1506,7 @@ return view.extend({
 		uci.set('chord_cleanip', 'audit', 'dt_webhook_url', dtWebhook);
 		uci.set('chord_cleanip', 'audit', 'dt_secret', dtSecret);
 		uci.set('chord_cleanip', 'audit', 'dt_proxy', dtProxy);
+		uci.set('chord_cleanip', 'audit', 'dt_dashboard_url', dtDashboardUrl);
 
 		uci.set('chord_cleanip', 'monitor', 'enabled', d.monitor_enabled ? '1' : '0');
 		uci.set('chord_cleanip', 'monitor', 'log_level', d.log_level);
