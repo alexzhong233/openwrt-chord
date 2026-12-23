@@ -56,6 +56,14 @@ var callClearAgg = rpc.declare({
 	expect: {}
 });
 
+var callTestNotify = rpc.declare({
+	object: 'luci.chord.cleanip',
+	method: 'test_notify',
+	params: ['channel'],
+	expect: {},
+	timeout: 30
+});
+
 var callApply = rpc.declare({
 	object: 'luci.chord.cleanip',
 	method: 'apply',
@@ -193,6 +201,33 @@ function gradeTone(grade) {
 	if (g === 's' || g === 'a' || g === 'b' || g === 'c' || g === 'd')
 		return g;
 	return 'gray';
+}
+
+function copyTextToClipboard(text) {
+	var val = String(text == null ? '' : text);
+	if (!val)
+		return;
+	if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+		navigator.clipboard.writeText(val).then(function() {
+			notify('info', _('Copied:') + ' ' + val);
+		}).catch(function() {
+			notify('error', _('Copy failed'));
+		});
+		return;
+	}
+	try {
+		var ta = document.createElement('textarea');
+		ta.value = val;
+		ta.style.position = 'fixed';
+		ta.style.opacity = '0';
+		document.body.appendChild(ta);
+		ta.select();
+		document.execCommand('copy');
+		document.body.removeChild(ta);
+		notify('info', _('Copied:') + ' ' + val);
+	} catch (e) {
+		notify('error', _('Copy failed'));
+	}
 }
 
 function normalizeStatus(raw) {
@@ -371,6 +406,7 @@ function readSettings() {
 		dt_webhook_url: uciString('audit', 'dt_webhook_url', ''),
 		dt_secret: uciString('audit', 'dt_secret', ''),
 		dt_proxy: uciString('audit', 'dt_proxy', ''),
+		dt_dashboard_url: uciString('audit', 'dt_dashboard_url', ''),
 		monitor_enabled: toBool(uciString('monitor', 'enabled', '1'), true),
 		log_level: uciString('monitor', 'log_level', 'info'),
 		persist: toBool(uciString('monitor', 'persist', '0'), false),
@@ -414,6 +450,11 @@ return view.extend({
 			audit: {
 				grade: 'all',
 				type: 'all',
+				provider: 'all',
+				region: 'all',
+				quick: '',
+				sortBy: 'score',
+				sortDir: 'desc',
 				q: '',
 				page: 1,
 				pageSize: 25
@@ -431,6 +472,8 @@ return view.extend({
 		};
 		this._auditPrevRunning = !!this.status.audit_running;
 		this._aggTimer = null;
+		this.auditKpiNode = null;
+		this.auditFilterBarNode = null;
 		this.auditTableNode = null;
 		this.aggTableNode = null;
 		this.monitorBarNode = null;
@@ -699,6 +742,8 @@ return view.extend({
 			qInput
 		]);
 
+		this.auditKpiNode = E('div', { 'style': 'margin:10px 0;' });
+		this.auditFilterBarNode = E('div', { 'style': 'margin:8px 0;' });
 		this.auditTableNode = E('div', { 'style': 'overflow-x:auto;' });
 
 		this.updateRunButtons();
@@ -708,6 +753,8 @@ return view.extend({
 			E('h3', { 'style': 'margin-top:0;' }, _('Node Purity Audit')),
 			this.auditBannerSlot,
 			toolbar,
+			this.auditKpiNode,
+			this.auditFilterBarNode,
 			this.auditTableNode
 		]);
 	},
@@ -730,13 +777,207 @@ return view.extend({
 		]));
 	},
 
-	filteredNodes: function() {
+	buildExitIpMap: function() {
+		var nodes = (this.results && this.results.nodes) || [];
+		var map = {};
+		nodes.forEach(function(n) {
+			if (!n || !n.online)
+				return;
+			var name = n.name || _('Unknown');
+			['exit_ipv4', 'exit_ipv6'].forEach(function(field) {
+				var ip = trim(n[field]);
+				if (!ip)
+					return;
+				if (!map[ip])
+					map[ip] = [];
+				map[ip].push(name);
+			});
+		});
+		return map;
+	},
+
+	nodeRegionKey: function(node) {
+		var geo = (node && node.geo) || {};
+		return trim(geo.country_code).toUpperCase() || trim(geo.country) || '';
+	},
+
+	nodeHasAi: function(node) {
+		if (!node)
+			return false;
+		if (Number(node.ai_ok) > 0)
+			return true;
+		if (node.ai && typeof node.ai === 'object') {
+			return Object.keys(node.ai).some(function(k) { return !!node.ai[k]; });
+		}
+		return false;
+	},
+
+	nodeHasStreaming: function(node) {
+		if (!node)
+			return false;
+		if (Number(node.streaming_ok) > 0)
+			return true;
+		if (node.streaming && typeof node.streaming === 'object') {
+			return Object.keys(node.streaming).some(function(k) { return !!node.streaming[k]; });
+		}
+		return false;
+	},
+
+	nodeHasCollision: function(node, ipMap) {
+		if (!node || !ipMap)
+			return false;
+		var v4 = trim(node.exit_ipv4);
+		var v6 = trim(node.exit_ipv6);
+		return (v4 && ipMap[v4] && ipMap[v4].length > 1) ||
+			(v6 && ipMap[v6] && ipMap[v6].length > 1);
+	},
+
+	renderAuditKpis: function(ipMap) {
+		var container = this.auditKpiNode;
+		if (!container)
+			return;
+		clearNode(container);
+		var nodes = (this.results && this.results.nodes) || [];
+		var summary = (this.results && this.results.summary) || {};
+		var total = Number(summary.total != null ? summary.total : nodes.length) || 0;
+		var online = Number(summary.online != null ? summary.online : 0);
+		var pure = Number(summary.pure != null ? summary.pure : 0);
+		var saCount = 0;
+		var jumpCount = 0;
+		var computedOnline = 0;
+		nodes.forEach(function(n) {
+			if (!n)
+				return;
+			if (n.online) {
+				computedOnline++;
+				var g = n.purity && n.purity.grade ? String(n.purity.grade).toUpperCase() : '';
+				if (g === 'S' || g === 'A')
+					saCount++;
+			}
+			if (n.ip_changed)
+				jumpCount++;
+		});
+		if (!summary.online && computedOnline > 0)
+			online = computedOnline;
+		var collisionIps = Object.keys(ipMap || {}).filter(function(ip) {
+			return ipMap[ip] && ipMap[ip].length > 1;
+		}).length;
+
+		var cards = [
+			{ label: _('Total Nodes'), value: fmtNumber(total), color: '' },
+			{ label: _('Online'), value: fmtNumber(online), color: '#15803d' },
+			{ label: _('Pure Nodes'), value: fmtNumber(pure), color: '#0369a1' },
+			{ label: _('S/A Grade'), value: fmtNumber(saCount), color: '#7e22ce' },
+			{ label: _('Shared Exit IPs'), value: fmtNumber(collisionIps), color: collisionIps > 0 ? '#b45309' : '' },
+			{ label: _('IP Changed'), value: fmtNumber(jumpCount), color: jumpCount > 0 ? '#b45309' : '' }
+		];
+		container.appendChild(E('div', {
+			'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;'
+		}, cards.map(function(c) {
+			return E('div', {
+				'style': 'border:1px solid rgba(128,128,128,0.28);border-radius:8px;padding:8px 12px;background:rgba(128,128,128,0.05);'
+			}, [
+				E('div', { 'class': 'chord-muted', 'style': 'font-size:82%;margin-bottom:2px;' }, c.label),
+				E('div', {
+					'style': 'font-size:135%;font-weight:700;line-height:1.2;' + (c.color ? 'color:' + c.color + ';' : '')
+				}, c.value)
+			]);
+		})));
+	},
+
+	renderAuditFilterBars: function() {
+		var self = this;
+		var container = this.auditFilterBarNode;
+		if (!container)
+			return;
+		clearNode(container);
+		var nodes = (this.results && this.results.nodes) || [];
+		var state = this.state.audit;
+
+		var provCounts = {};
+		var regionCounts = {};
+		nodes.forEach(function(n) {
+			if (!n)
+				return;
+			var p = trim(n.provider) || _('default');
+			provCounts[p] = (provCounts[p] || 0) + 1;
+			var r = self.nodeRegionKey(n);
+			if (r)
+				regionCounts[r] = (regionCounts[r] || 0) + 1;
+		});
+
+		function pill(label, active, onClick) {
+			return E('button', {
+				'type': 'button',
+				'class': active ? 'btn cbi-button cbi-button-action' : 'btn cbi-button cbi-button-neutral',
+				'style': 'padding:3px 10px;font-size:88%;border-radius:999px;line-height:1.4;',
+				'click': onClick
+			}, label);
+		}
+
+		var provPills = [pill(_('All Providers') + ' (' + nodes.length + ')', state.provider === 'all', function() {
+			state.provider = 'all';
+			state.page = 1;
+			self.updateAuditTable();
+		})];
+		Object.keys(provCounts).sort().forEach(function(p) {
+			provPills.push(pill(p + ' (' + provCounts[p] + ')', state.provider === p, function() {
+				state.provider = p;
+				state.page = 1;
+				self.updateAuditTable();
+			}));
+		});
+
+		var quickDefs = [
+			['', _('All')],
+			['alive', _('Alive Only')],
+			['sa', _('S/A Grade')],
+			['residential', _('Residential')],
+			['ai', _('AI Unlocked')],
+			['streaming', _('Streaming Unlocked')],
+			['collision', _('Collision & IP Jump')]
+		];
+		var quickPills = quickDefs.map(function(def) {
+			return pill(def[1], state.quick === def[0], function() {
+				state.quick = (state.quick === def[0] && def[0] !== '') ? '' : def[0];
+				state.page = 1;
+				self.updateAuditTable();
+			});
+		});
+
+		var regionOpts = [['all', _('All Regions')]];
+		Object.keys(regionCounts).sort().forEach(function(r) {
+			regionOpts.push([r, r + ' (' + regionCounts[r] + ')']);
+		});
+		var regionSel = selectInput(regionOpts, state.region, chordUi.WIDTH.small, function(val) {
+			state.region = val;
+			state.page = 1;
+			self.updateAuditTable();
+		});
+
+		container.appendChild(E('div', {
+			'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px;'
+		}, provPills));
+		container.appendChild(E('div', {
+			'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;'
+		}, quickPills.concat([
+			E('label', { 'style': 'display:inline-flex;align-items:center;gap:5px;margin-left:4px;' }, [
+				E('span', {}, _('Region')), regionSel
+			])
+		])));
+	},
+
+	filteredNodes: function(ipMap) {
+		var self = this;
 		var nodes = (this.results && this.results.nodes) || [];
 		var state = this.state.audit;
 		var q = trim(state.q).toLowerCase();
 		var grade = state.grade;
 		var type = state.type;
-		return nodes.filter(function(node) {
+		var provider = state.provider;
+		var region = state.region;
+		var quick = state.quick;
+		var list = nodes.filter(function(node) {
 			if (!node)
 				return false;
 			var g = node.purity && node.purity.grade ? String(node.purity.grade).toUpperCase() : '';
@@ -744,6 +985,25 @@ return view.extend({
 				return false;
 			var ipType = trim(node.ip_type).toLowerCase() || 'unknown';
 			if (type !== 'all' && ipType !== type)
+				return false;
+			if (provider !== 'all') {
+				var p = trim(node.provider) || _('default');
+				if (p !== provider)
+					return false;
+			}
+			if (region !== 'all' && self.nodeRegionKey(node) !== region)
+				return false;
+			if (quick === 'alive' && !node.online)
+				return false;
+			if (quick === 'sa' && !(node.online && (g === 'S' || g === 'A')))
+				return false;
+			if (quick === 'residential' && ipType !== 'residential')
+				return false;
+			if (quick === 'ai' && !self.nodeHasAi(node))
+				return false;
+			if (quick === 'streaming' && !self.nodeHasStreaming(node))
+				return false;
+			if (quick === 'collision' && !(node.ip_changed || self.nodeHasCollision(node, ipMap)))
 				return false;
 			if (!q)
 				return true;
@@ -754,6 +1014,23 @@ return view.extend({
 			].join(' ').toLowerCase();
 			return hay.indexOf(q) >= 0;
 		});
+		var sortBy = state.sortBy || 'score';
+		var dir = state.sortDir === 'asc' ? 1 : -1;
+		list.sort(function(a, b) {
+			if (sortBy === 'latency') {
+				var la = (a.online && a.latency_ms != null) ? Number(a.latency_ms) : Infinity;
+				var lb = (b.online && b.latency_ms != null) ? Number(b.latency_ms) : Infinity;
+				if (la !== lb)
+					return (la - lb) * dir;
+			} else {
+				var sa = (a.purity && a.purity.score != null) ? Number(a.purity.score) : -1;
+				var sb = (b.purity && b.purity.score != null) ? Number(b.purity.score) : -1;
+				if (sa !== sb)
+					return (sa - sb) * dir;
+			}
+			return String(a.name || '').localeCompare(String(b.name || ''));
+		});
+		return list;
 	},
 
 	updateAuditTable: function() {
@@ -763,8 +1040,12 @@ return view.extend({
 			return;
 		clearNode(node);
 
+		var ipMap = this.buildExitIpMap();
+		this.renderAuditKpis(ipMap);
+		this.renderAuditFilterBars();
+
 		var state = this.state.audit;
-		var filtered = this.filteredNodes();
+		var filtered = this.filteredNodes(ipMap);
 		var total = filtered.length;
 		var pageSize = state.pageSize || 25;
 		var pages = Math.max(1, Math.ceil(total / pageSize));
@@ -784,8 +1065,26 @@ return view.extend({
 				_('No matching nodes.')));
 		} else {
 			tbody = rows.map(function(node) {
-				return self.buildNodeRow(node);
+				return self.buildNodeRow(node, ipMap);
 			});
+		}
+
+		function sortHeader(label, key) {
+			var active = state.sortBy === key;
+			var arrow = active ? (state.sortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕';
+			return E('th', {
+				'style': 'white-space:nowrap;cursor:pointer;user-select:none;',
+				'title': _('Click to sort'),
+				'click': function() {
+					if (state.sortBy === key) {
+						state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
+					} else {
+						state.sortBy = key;
+						state.sortDir = key === 'latency' ? 'asc' : 'desc';
+					}
+					self.updateAuditTable();
+				}
+			}, label + arrow);
 		}
 
 		node.appendChild(E('div', { 'style': 'overflow-x:auto;' }, [
@@ -795,9 +1094,9 @@ return view.extend({
 					E('th', { 'style': 'white-space:nowrap;' }, _('Provider')),
 					E('th', { 'style': 'min-width:210px;' }, _('Exit IP & Region')),
 					E('th', { 'style': 'white-space:nowrap;' }, _('IP Type')),
-					E('th', { 'style': 'white-space:nowrap;' }, _('Grade')),
+					sortHeader(_('Grade / Score'), 'score'),
 					E('th', { 'style': 'min-width:315px;white-space:nowrap;' }, _('AI / Streaming')),
-					E('th', { 'style': 'white-space:nowrap;' }, _('Latency')),
+					sortHeader(_('Latency'), 'latency'),
 					E('th', { 'style': 'white-space:nowrap;' }, _('Stability'))
 				])),
 				E('tbody', {}, tbody)
@@ -821,7 +1120,7 @@ return view.extend({
 		}));
 	},
 
-	buildNodeRow: function(node) {
+	buildNodeRow: function(node, ipMap) {
 		var errStr = (node.error && !node.online) ? String(node.error) : '';
 		var nameChildren = [
 			E('div', { 'style': 'font-weight:600;word-break:break-word;line-height:1.35;' }, node.name || _('Unknown'))
@@ -840,14 +1139,40 @@ return view.extend({
 		var exitChildren = [];
 		var ipv4 = node.exit_ipv4 || '';
 		var ipv6 = node.exit_ipv6 || '';
+		function renderExitLine(ip, isV6) {
+			var shared = (ipMap && ipMap[ip]) || [];
+			var items = [
+				E('span', {
+					'title': ip,
+					'style': isV6
+						? 'font-family:monospace;font-size:82%;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'
+						: 'font-family:monospace;white-space:nowrap;'
+				}, ip),
+				E('button', {
+					'type': 'button',
+					'class': 'btn',
+					'title': _('Copy IP'),
+					'style': 'padding:1px 6px;font-size:78%;line-height:1.3;',
+					'click': function(ev) {
+						if (ev && ev.stopPropagation) ev.stopPropagation();
+						copyTextToClipboard(ip);
+					}
+				}, _('Copy'))
+			];
+			if (shared.length > 1) {
+				var peers = shared.filter(function(n) { return n !== node.name; }).slice(0, 8).join(', ');
+				items.push(E('span', {
+					'title': _('Shared exit IP with:') + ' ' + peers
+				}, chordUi.badge(_('Shared') + ' ×' + shared.length, 'amber')));
+			}
+			return E('div', {
+				'style': 'display:flex;align-items:center;gap:5px;line-height:1.35;' + (isV6 ? 'margin-top:2px;' : '')
+			}, items);
+		}
 		if (ipv4)
-			exitChildren.push(E('div', { 'style': 'font-family:monospace;white-space:nowrap;line-height:1.35;' }, ipv4));
+			exitChildren.push(renderExitLine(ipv4, false));
 		if (ipv6)
-			exitChildren.push(E('div', {
-				'class': 'chord-muted',
-				'title': ipv6,
-				'style': 'font-family:monospace;font-size:82%;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.3;'
-			}, ipv6));
+			exitChildren.push(renderExitLine(ipv6, true));
 		if (!ipv4 && !ipv6)
 			exitChildren.push(E('div', { 'class': 'chord-muted' }, _('None')));
 		var geo = node.geo || null;
@@ -1341,6 +1666,11 @@ return view.extend({
 		var tgProxyInput = textInput('text', draft.tg_proxy, chordUi.WIDTH.wide, function(v) {
 			draft.tg_proxy = v;
 		}, _('Optional proxy URL'));
+		var tgTestBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function() { return self.handleTestNotify('telegram', tgTestBtn); }
+		}, _('Test Telegram'));
 
 		var telegramSection = E('div', { 'class': 'cbi-section', 'style': 'margin-top:16px;' }, [
 			E('h3', { 'style': 'margin-top:0;' }, _('Telegram Notification')),
@@ -1348,7 +1678,9 @@ return view.extend({
 				_('Send audit summaries to a Telegram chat.')),
 			fieldRow(_('Bot Token'), tgTokenInput, _('Telegram bot API token.')),
 			fieldRow(_('Chat ID'), tgChatInput, _('Target Telegram chat identifier.')),
-			fieldRow(_('Proxy'), tgProxyInput, _('Optional proxy URL for Telegram requests.'))
+			fieldRow(_('Proxy'), tgProxyInput, _('Optional proxy URL for Telegram requests.')),
+			fieldRow(_('Test Telegram'), tgTestBtn,
+				_('Uses saved settings. Click "Save & Apply" after editing fields above.'))
 		]);
 
 		var dtEnabled = checkboxField(_('Enable DingTalk Summary'), draft.dt_enabled, function(v) {
@@ -1363,6 +1695,14 @@ return view.extend({
 		var dtProxyInput = textInput('text', draft.dt_proxy, chordUi.WIDTH.wide, function(v) {
 			draft.dt_proxy = v;
 		}, _('Optional proxy URL'));
+		var dtDashboardInput = textInput('text', draft.dt_dashboard_url, chordUi.WIDTH.wide, function(v) {
+			draft.dt_dashboard_url = v;
+		}, 'http://192.168.88.1/cgi-bin/luci/admin/services/chord/cleanip');
+		var dtTestBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function() { return self.handleTestNotify('dingtalk', dtTestBtn); }
+		}, _('Test DingTalk'));
 
 		var dingtalkSection = E('div', { 'class': 'cbi-section', 'style': 'margin-top:16px;' }, [
 			E('h3', { 'style': 'margin-top:0;' }, _('DingTalk Notification')),
@@ -1373,7 +1713,11 @@ return view.extend({
 			fieldRow(_('Signing Secret'), dtSecretInput,
 				_('Optional SEC signing secret for HMAC-SHA256 verification.')),
 			fieldRow(_('Proxy'), dtProxyInput,
-				_('Optional proxy URL for DingTalk requests.'))
+				_('Optional proxy URL for DingTalk requests.')),
+			fieldRow(_('Dashboard URL'), dtDashboardInput,
+				_('Optional http:// or https:// page URL. When set, DingTalk sends an actionCard with a button linking to this page; otherwise it sends a markdown card.')),
+			fieldRow(_('Test DingTalk'), dtTestBtn,
+				_('Uses saved settings. Click "Save & Apply" after editing fields above.'))
 		]);
 
 		return E('div', {}, [
@@ -1383,6 +1727,30 @@ return view.extend({
 			telegramSection,
 			dingtalkSection
 		]);
+	},
+
+	handleTestNotify: function(channel, btn) {
+		var label = channel === 'dingtalk' ? _('Test DingTalk') :
+			(channel === 'telegram' ? _('Test Telegram') : _('Test Notification'));
+		var okMsg = channel === 'dingtalk' ? _('DingTalk test notification sent') :
+			(channel === 'telegram' ? _('Telegram test notification sent') : _('Test notification sent'));
+		if (btn) {
+			btn.disabled = true;
+			btn.textContent = _('Testing...');
+		}
+		return safeRpc(callTestNotify(channel)).then(function(raw) {
+			var res = unwrapResult(raw) || {};
+			if (res.ok === false)
+				throw new Error(res.error || _('Test notification failed'));
+			notify('info', okMsg);
+		}).catch(function(e) {
+			notify('error', _('Test notification failed') + ': ' + errText(e));
+		}).then(function() {
+			if (btn) {
+				btn.disabled = false;
+				btn.textContent = label;
+			}
+		});
 	},
 
 	saveSettings: function() {
@@ -1428,6 +1796,11 @@ return view.extend({
 			notify('error', _('DingTalk proxy URL contains invalid control characters.'));
 			return Promise.resolve();
 		}
+		var dtDashboardUrl = trim(d.dt_dashboard_url || '');
+		if (dtDashboardUrl && (/[\r\n\0]/.test(dtDashboardUrl) || !/^https?:\/\//i.test(dtDashboardUrl))) {
+			notify('error', _('DingTalk dashboard URL must use http:// or https:// without control characters.'));
+			return Promise.resolve();
+		}
 
 		uci.set('chord_cleanip', 'audit', 'enabled', d.audit_enabled ? '1' : '0');
 		uci.set('chord_cleanip', 'audit', 'schedule', d.schedule);
@@ -1449,6 +1822,7 @@ return view.extend({
 		uci.set('chord_cleanip', 'audit', 'dt_webhook_url', dtWebhook);
 		uci.set('chord_cleanip', 'audit', 'dt_secret', dtSecret);
 		uci.set('chord_cleanip', 'audit', 'dt_proxy', dtProxy);
+		uci.set('chord_cleanip', 'audit', 'dt_dashboard_url', dtDashboardUrl);
 
 		uci.set('chord_cleanip', 'monitor', 'enabled', d.monitor_enabled ? '1' : '0');
 		uci.set('chord_cleanip', 'monitor', 'log_level', d.log_level);

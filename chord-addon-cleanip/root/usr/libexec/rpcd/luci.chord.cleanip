@@ -5,7 +5,7 @@
 #
 # Methods:
 #   status, run_audit, stop_audit, audit_log, results, agg_stats,
-#   flush_agg, clear_agg, apply
+#   flush_agg, clear_agg, test_notify, apply
 
 . /usr/share/libubox/jshn.sh
 
@@ -415,6 +415,40 @@ method_clear_agg() {
 	json_dump
 }
 
+method_test_notify() {
+	local channel='all' out='' rc=0
+
+	load_request
+	json_get_var channel channel
+	case "$channel" in
+		''|all) channel=all ;;
+		dingtalk|telegram) ;;
+		*) emit_error "invalid notification channel"; return 0 ;;
+	esac
+	if [ ! -x "$BIN" ]; then
+		emit_error "chord-cleanip binary is missing"
+		return 0
+	fi
+	if ! ensure_config; then
+		emit_error "unable to generate runtime config"
+		return 0
+	fi
+	out="$("$BIN" test-notify --config "$CONFIG_JSON" --channel "$channel" 2>&1)"
+	rc=$?
+	case "$out" in
+		'{'*)
+			printf '%s\n' "$out"
+			;;
+		*)
+			if [ "$rc" -eq 0 ]; then
+				emit_error "test-notify returned invalid JSON"
+			else
+				emit_error "$(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"
+			fi
+			;;
+	esac
+}
+
 method_apply() {
 	local out='' rc=0
 
@@ -446,6 +480,7 @@ list_methods() {
 	"agg_stats": { "kind": "string", "q": "string", "page": "integer", "page_size": "integer" },
 	"flush_agg": {},
 	"clear_agg": {},
+	"test_notify": { "channel": "string" },
 	"apply": {}
 }
 EOF
@@ -464,6 +499,7 @@ call_method() {
 		agg_stats) method_agg_stats ;;
 		flush_agg) method_flush_agg ;;
 		clear_agg) method_clear_agg ;;
+		test_notify) method_test_notify ;;
 		apply) method_apply ;;
 		*) emit_error "unknown method: $method" ;;
 	esac

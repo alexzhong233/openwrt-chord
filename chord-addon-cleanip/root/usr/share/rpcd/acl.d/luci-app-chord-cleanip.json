@@ -18,6 +18,7 @@
 					"run_audit",
 					"stop_audit",
 					"flush_agg",
+					"test_notify",
 					"clear_agg",
 					"apply"
 				]
