@@ -367,6 +367,10 @@ function readSettings() {
 		tg_bot_token: uciString('audit', 'tg_bot_token', ''),
 		tg_chat_id: uciString('audit', 'tg_chat_id', ''),
 		tg_proxy: uciString('audit', 'tg_proxy', ''),
+		dt_enabled: toBool(uciString('audit', 'dt_enabled', '0'), false),
+		dt_webhook_url: uciString('audit', 'dt_webhook_url', ''),
+		dt_secret: uciString('audit', 'dt_secret', ''),
+		dt_proxy: uciString('audit', 'dt_proxy', ''),
 		monitor_enabled: toBool(uciString('monitor', 'enabled', '1'), true),
 		log_level: uciString('monitor', 'log_level', 'info'),
 		persist: toBool(uciString('monitor', 'persist', '0'), false),
@@ -1347,11 +1351,37 @@ return view.extend({
 			fieldRow(_('Proxy'), tgProxyInput, _('Optional proxy URL for Telegram requests.'))
 		]);
 
+		var dtEnabled = checkboxField(_('Enable DingTalk Summary'), draft.dt_enabled, function(v) {
+			draft.dt_enabled = v;
+		});
+		var dtWebhookInput = textInput('password', draft.dt_webhook_url, chordUi.WIDTH.wide, function(v) {
+			draft.dt_webhook_url = v;
+		}, _('Webhook URL'));
+		var dtSecretInput = textInput('password', draft.dt_secret, chordUi.WIDTH.wide, function(v) {
+			draft.dt_secret = v;
+		}, _('Signing secret'));
+		var dtProxyInput = textInput('text', draft.dt_proxy, chordUi.WIDTH.wide, function(v) {
+			draft.dt_proxy = v;
+		}, _('Optional proxy URL'));
+
+		var dingtalkSection = E('div', { 'class': 'cbi-section', 'style': 'margin-top:16px;' }, [
+			E('h3', { 'style': 'margin-top:0;' }, _('DingTalk Notification')),
+			fieldRow(_('Enable DingTalk Summary'), dtEnabled,
+				_('Send audit summaries to a DingTalk custom robot webhook.')),
+			fieldRow(_('Webhook URL'), dtWebhookInput,
+				_('HTTPS webhook URL of the DingTalk custom robot.')),
+			fieldRow(_('Signing Secret'), dtSecretInput,
+				_('Optional SEC signing secret for HMAC-SHA256 verification.')),
+			fieldRow(_('Proxy'), dtProxyInput,
+				_('Optional proxy URL for DingTalk requests.'))
+		]);
+
 		return E('div', {}, [
 			auditSection,
 			highRiskSection,
 			monitorSection,
-			telegramSection
+			telegramSection,
+			dingtalkSection
 		]);
 	},
 
@@ -1383,6 +1413,22 @@ return view.extend({
 		if (!trim(d.helper_url))
 			d.helper_url = 'http://127.0.0.1:1058';
 
+		var dtWebhook = trim(d.dt_webhook_url || '');
+		if (dtWebhook && (/[\r\n\0]/.test(dtWebhook) || !/^https:\/\//i.test(dtWebhook))) {
+			notify('error', _('DingTalk webhook URL must use HTTPS without control characters.'));
+			return Promise.resolve();
+		}
+		var dtSecret = trim(d.dt_secret || '');
+		if (dtSecret && /[\r\n\0]/.test(dtSecret)) {
+			notify('error', _('DingTalk signing secret contains invalid control characters.'));
+			return Promise.resolve();
+		}
+		var dtProxy = trim(d.dt_proxy || '');
+		if (dtProxy && /[\r\n\0]/.test(dtProxy)) {
+			notify('error', _('DingTalk proxy URL contains invalid control characters.'));
+			return Promise.resolve();
+		}
+
 		uci.set('chord_cleanip', 'audit', 'enabled', d.audit_enabled ? '1' : '0');
 		uci.set('chord_cleanip', 'audit', 'schedule', d.schedule);
 		uci.set('chord_cleanip', 'audit', 'weekday', d.weekday);
@@ -1399,6 +1445,10 @@ return view.extend({
 		uci.set('chord_cleanip', 'audit', 'tg_bot_token', d.tg_bot_token || '');
 		uci.set('chord_cleanip', 'audit', 'tg_chat_id', d.tg_chat_id || '');
 		uci.set('chord_cleanip', 'audit', 'tg_proxy', d.tg_proxy || '');
+		uci.set('chord_cleanip', 'audit', 'dt_enabled', d.dt_enabled ? '1' : '0');
+		uci.set('chord_cleanip', 'audit', 'dt_webhook_url', dtWebhook);
+		uci.set('chord_cleanip', 'audit', 'dt_secret', dtSecret);
+		uci.set('chord_cleanip', 'audit', 'dt_proxy', dtProxy);
 
 		uci.set('chord_cleanip', 'monitor', 'enabled', d.monitor_enabled ? '1' : '0');
 		uci.set('chord_cleanip', 'monitor', 'log_level', d.log_level);

@@ -121,6 +121,9 @@ msgstr "启用定时审计"
 msgid "Enable Telegram Summary"
 msgstr "启用 Telegram 摘要"
 
+msgid "Enable DingTalk Summary"
+msgstr "启用钉钉摘要"
+
 msgid "Enabled"
 msgstr "已启用"
 
@@ -442,6 +445,9 @@ msgstr "星期日"
 msgid "Telegram Notification"
 msgstr "Telegram 通知"
 
+msgid "DingTalk Notification"
+msgstr "钉钉通知"
+
 msgid "Thursday"
 msgstr "星期四"
 
@@ -592,6 +598,9 @@ msgstr "需主动启用的高风险操作。写入符合条件的纯净节点订
 msgid "Optional proxy URL for Telegram requests."
 msgstr "Telegram 请求使用的可选代理地址。"
 
+msgid "Optional proxy URL for DingTalk requests."
+msgstr "钉钉请求使用的可选代理地址。"
+
 msgid "Parallel probe workers (1-32)."
 msgstr "并发探测线程数（1-32）。"
 
@@ -622,6 +631,9 @@ msgstr "搜索节点、IP、ISP 或国家"
 msgid "Send audit summaries to a Telegram chat."
 msgstr "将审计摘要发送到 Telegram 会话。"
 
+msgid "Send audit summaries to a DingTalk custom robot webhook."
+msgstr "将审计摘要发送到钉钉自定义机器人 Webhook。"
+
 msgid "Store aggregated counters on persistent storage."
 msgstr "将聚合计数器存储到持久化存储。"
 
@@ -630,6 +642,27 @@ msgstr "目标 Telegram 会话标识。"
 
 msgid "Telegram bot API token."
 msgstr "Telegram 机器人 API 令牌。"
+
+msgid "Webhook URL"
+msgstr "Webhook 地址"
+
+msgid "HTTPS webhook URL of the DingTalk custom robot."
+msgstr "钉钉自定义机器人的 HTTPS Webhook 地址。"
+
+msgid "Signing Secret"
+msgstr "加签密钥"
+
+msgid "Optional SEC signing secret for HMAC-SHA256 verification."
+msgstr "可选的 SEC 加签密钥（用于 HMAC-SHA256 签名验证）。"
+
+msgid "DingTalk webhook URL must use HTTPS without control characters."
+msgstr "钉钉 Webhook 地址必须使用 HTTPS 且不包含控制字符。"
+
+msgid "DingTalk signing secret contains invalid control characters."
+msgstr "钉钉加签密钥包含无效的控制字符。"
+
+msgid "DingTalk proxy URL contains invalid control characters."
+msgstr "钉钉代理地址包含无效的控制字符。"
 
 msgid "Time window"
 msgstr "时间范围"
