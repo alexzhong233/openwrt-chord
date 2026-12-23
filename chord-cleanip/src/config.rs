@@ -9,6 +9,14 @@ pub struct TelegramConfig {
 }
 
 #[derive(Debug, Clone)]
+pub struct DingTalkConfig {
+    pub enabled: bool,
+    pub webhook_url: String,
+    pub secret: String,
+    pub proxy: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct ProbeEndpoint {
     pub key: String,
     pub url: String,
@@ -41,6 +49,7 @@ pub struct AuditConfig {
     pub ai_endpoints: Vec<ProbeEndpoint>,
     pub stream_endpoints: Vec<ProbeEndpoint>,
     pub telegram: TelegramConfig,
+    pub dingtalk: DingTalkConfig,
 }
 
 #[derive(Debug, Clone)]
@@ -244,6 +253,28 @@ impl AuditConfig {
             lookup(sec, root, &prefixed)
         };
 
+        let dt_sec = sec.and_then(|s| s.get("dingtalk")).filter(|v| v.is_object());
+        let root_dt = root.get("dingtalk").filter(|v| v.is_object());
+
+        let dt_lookup = |key: &str| -> Option<&JsonValue> {
+            if let Some(d) = dt_sec {
+                if let Some(v) = d.get(key) {
+                    if !v.is_null() {
+                        return Some(v);
+                    }
+                }
+            }
+            match root_dt {
+                Some(d) => match d.get(key) {
+                    Some(v) if !v.is_null() => return Some(v),
+                    _ => {}
+                },
+                None => {}
+            }
+            let prefixed = format!("dt_{key}");
+            lookup(sec, root, &prefixed)
+        };
+
         let workers = as_u64(lookup(sec, root, "workers"), 4).clamp(1, 32) as usize;
         let timeout_sec = as_u64(lookup(sec, root, "timeout_sec"), 8).clamp(1, 120);
         let pure_min_nodes = as_u64(lookup(sec, root, "pure_min_nodes"), 5) as usize;
@@ -287,6 +318,13 @@ impl AuditConfig {
             bot_token: as_string(tg_lookup("bot_token"), ""),
             chat_id: as_string(tg_lookup("chat_id"), ""),
             proxy: as_string(tg_lookup("proxy"), ""),
+        };
+
+        let dingtalk = DingTalkConfig {
+            enabled: as_bool(dt_lookup("enabled"), false),
+            webhook_url: as_string(dt_lookup("webhook_url"), ""),
+            secret: as_string(dt_lookup("secret"), ""),
+            proxy: as_string(dt_lookup("proxy"), ""),
         };
 
         let runtime_config = match lookup(sec, root, "runtime_config") {
@@ -358,6 +396,7 @@ impl AuditConfig {
                 ],
             ),
             telegram,
+            dingtalk,
         })
     }
 }
@@ -439,5 +478,41 @@ mod tests {
         assert!(monitor.persist);
         assert_eq!(monitor.flush_interval, 30);
         assert_eq!(monitor.agg_dir, "/tmp/test-agg");
+    }
+
+    #[test]
+    fn parses_flat_and_nested_dingtalk_config() {
+        let webhook = format!("{}//example.test/robot/send?access_token=abc", "https:");
+        let flat = json!({
+            "audit": {
+                "dt_enabled": "1",
+                "dt_webhook_url": webhook,
+                "dt_secret": "SECflat",
+                "dt_proxy": format!("{}//127.0.0.1:7890", "http:")
+            }
+        });
+        let audit_flat = AuditConfig::from_root(&flat).unwrap();
+        assert!(audit_flat.dingtalk.enabled);
+        assert_eq!(audit_flat.dingtalk.webhook_url, webhook);
+        assert_eq!(audit_flat.dingtalk.secret, "SECflat");
+        assert_eq!(
+            audit_flat.dingtalk.proxy,
+            format!("{}//127.0.0.1:7890", "http:")
+        );
+
+        let nested = json!({
+            "audit": {
+                "dingtalk": {
+                    "enabled": true,
+                    "webhook_url": webhook,
+                    "secret": "SECnested"
+                }
+            }
+        });
+        let audit_nested = AuditConfig::from_root(&nested).unwrap();
+        assert!(audit_nested.dingtalk.enabled);
+        assert_eq!(audit_nested.dingtalk.webhook_url, webhook);
+        assert_eq!(audit_nested.dingtalk.secret, "SECnested");
+        assert!(audit_nested.dingtalk.proxy.is_empty());
     }
 }
