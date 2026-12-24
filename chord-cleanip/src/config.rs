@@ -15,6 +15,17 @@ pub struct DingTalkConfig {
     pub secret: String,
     pub proxy: String,
     pub dashboard_url: String,
+    pub trigger_mode: String,
+}
+
+impl DingTalkConfig {
+    pub fn normalize_trigger_mode(raw: &str) -> &'static str {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "on_warning" | "warning" | "alert" => "on_warning",
+            "scheduled_only" | "scheduled" | "cron" => "scheduled_only",
+            _ => "always",
+        }
+    }
 }
 
 pub fn validate_dashboard_url(raw: &str) -> Result<String, &'static str> {
@@ -344,6 +355,11 @@ impl AuditConfig {
             secret: as_string(dt_lookup("secret"), ""),
             proxy: as_string(dt_lookup("proxy"), ""),
             dashboard_url,
+            trigger_mode: DingTalkConfig::normalize_trigger_mode(&as_string(
+                dt_lookup("trigger_mode"),
+                "always",
+            ))
+            .to_string(),
         };
 
         let runtime_config = match lookup(sec, root, "runtime_config") {

@@ -407,6 +407,7 @@ function readSettings() {
 		dt_secret: uciString('audit', 'dt_secret', ''),
 		dt_proxy: uciString('audit', 'dt_proxy', ''),
 		dt_dashboard_url: uciString('audit', 'dt_dashboard_url', ''),
+		dt_trigger_mode: uciString('audit', 'dt_trigger_mode', 'always'),
 		monitor_enabled: toBool(uciString('monitor', 'enabled', '1'), true),
 		log_level: uciString('monitor', 'log_level', 'info'),
 		persist: toBool(uciString('monitor', 'persist', '0'), false),
@@ -1698,6 +1699,18 @@ return view.extend({
 		var dtDashboardInput = textInput('text', draft.dt_dashboard_url, chordUi.WIDTH.wide, function(v) {
 			draft.dt_dashboard_url = v;
 		}, 'http://192.168.88.1/cgi-bin/luci/admin/services/chord/cleanip');
+		var dtTriggerSel = E('select', {
+			'class': 'cbi-input-select',
+			'style': 'width:100%;max-width:' + chordUi.WIDTH.medium + ';box-sizing:border-box;'
+		}, [
+			E('option', { 'value': 'always', 'selected': (draft.dt_trigger_mode || 'always') === 'always' ? 'selected' : null }, _('Always (manual & scheduled)')),
+			E('option', { 'value': 'on_warning', 'selected': draft.dt_trigger_mode === 'on_warning' ? 'selected' : null }, _('Warnings only (failed or C/D nodes)')),
+			E('option', { 'value': 'scheduled_only', 'selected': draft.dt_trigger_mode === 'scheduled_only' ? 'selected' : null }, _('Scheduled audits only'))
+		]);
+		dtTriggerSel.addEventListener('change', function() {
+			draft.dt_trigger_mode = dtTriggerSel.value;
+		});
+
 		var dtTestBtn = E('button', {
 			'type': 'button',
 			'class': 'btn cbi-button cbi-button-action',
@@ -1716,6 +1729,8 @@ return view.extend({
 				_('Optional proxy URL for DingTalk requests.')),
 			fieldRow(_('Dashboard URL'), dtDashboardInput,
 				_('Optional http:// or https:// page URL. When set, DingTalk sends an actionCard with a button linking to this page; otherwise it sends a markdown card.')),
+			fieldRow(_('Trigger Mode'), dtTriggerSel,
+				_('Choose whether to push after every audit, only when failed/C/D nodes exist, or only on scheduled runs.')),
 			fieldRow(_('Test DingTalk'), dtTestBtn,
 				_('Uses saved settings. Click "Save & Apply" after editing fields above.'))
 		]);
@@ -1823,6 +1838,7 @@ return view.extend({
 		uci.set('chord_cleanip', 'audit', 'dt_secret', dtSecret);
 		uci.set('chord_cleanip', 'audit', 'dt_proxy', dtProxy);
 		uci.set('chord_cleanip', 'audit', 'dt_dashboard_url', dtDashboardUrl);
+		uci.set('chord_cleanip', 'audit', 'dt_trigger_mode', d.dt_trigger_mode || 'always');
 
 		uci.set('chord_cleanip', 'monitor', 'enabled', d.monitor_enabled ? '1' : '0');
 		uci.set('chord_cleanip', 'monitor', 'log_level', d.log_level);
