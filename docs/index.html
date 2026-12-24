@@ -10,6 +10,9 @@
   <meta property="og:url" content="https://chord.alexzhong233.tech">
   <meta property="og:title" content="OpenWrt Chord — Dual-Core Transparent Proxy & Smart DNS">
   <meta property="og:description" content="Run Concord (Rust) or Mihomo (Go) with atomic -t validation, LuCI management, DNS-layer adblock, and CleanIP auditing on OpenWrt.">
+  <script>
+    (function(){try{var t=localStorage.getItem("chord_theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(_){}})();
+  </script>
   <style>
     :root {
       --bg: #070b10;
@@ -421,6 +424,83 @@
       .hero { padding: 48px 0 32px; }
       section { padding: 40px 0; }
     }
+
+    .theme-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-elev);
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+    }
+    .theme-btn:hover { color: var(--text); border-color: var(--emerald); }
+
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg: #f8fafc;
+      --bg-elev: #ffffff;
+      --card: #ffffff;
+      --card-hover: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --emerald: #059669;
+      --emerald-dim: rgba(5, 150, 105, 0.10);
+      --blue: #0284c7;
+      --blue-dim: rgba(2, 132, 199, 0.10);
+      --amber: #d97706;
+    }
+    :root[data-theme="light"] header {
+      background: rgba(248, 250, 252, 0.86);
+      border-bottom-color: rgba(226, 232, 240, 0.9);
+    }
+    :root[data-theme="light"] .badge,
+    :root[data-theme="light"] .lang-toggle button.active { color: #047857; }
+    :root[data-theme="light"] .btn:hover { border-color: #cbd5e1; }
+    :root[data-theme="light"] pre, :root[data-theme="light"] .cmd-box { background: #f1f5f9; color: #0f172a; }
+    :root[data-theme="light"] svg rect[fill="#0c121a"],
+    :root[data-theme="light"] svg rect[fill="#0f1722"] { fill: #f1f5f9; stroke: #cbd5e1; }
+    :root[data-theme="light"] svg text[fill="#e6edf5"] { fill: #0f172a; }
+    :root[data-theme="light"] svg text[fill="#8fa3b8"] { fill: #475569; }
+
+    @media (prefers-color-scheme: light) {
+      :root:not([data-theme="dark"]) {
+        color-scheme: light;
+        --bg: #f8fafc;
+        --bg-elev: #ffffff;
+        --card: #ffffff;
+        --card-hover: #f1f5f9;
+        --border: #e2e8f0;
+        --text: #0f172a;
+        --muted: #475569;
+        --emerald: #059669;
+        --emerald-dim: rgba(5, 150, 105, 0.10);
+        --blue: #0284c7;
+        --blue-dim: rgba(2, 132, 199, 0.10);
+        --amber: #d97706;
+      }
+      :root:not([data-theme="dark"]) header {
+        background: rgba(248, 250, 252, 0.86);
+        border-bottom-color: rgba(226, 232, 240, 0.9);
+      }
+      :root:not([data-theme="dark"]) .badge,
+      :root:not([data-theme="dark"]) .lang-toggle button.active { color: #047857; }
+      :root:not([data-theme="dark"]) .btn:hover { border-color: #cbd5e1; }
+      :root:not([data-theme="dark"]) pre, :root:not([data-theme="dark"]) .cmd-box { background: #f1f5f9; color: #0f172a; }
+      :root:not([data-theme="dark"]) svg rect[fill="#0c121a"],
+      :root:not([data-theme="dark"]) svg rect[fill="#0f1722"] { fill: #f1f5f9; stroke: #cbd5e1; }
+      :root:not([data-theme="dark"]) svg text[fill="#e6edf5"] { fill: #0f172a; }
+      :root:not([data-theme="dark"]) svg text[fill="#8fa3b8"] { fill: #475569; }
+    }
   </style>
 </head>
 <body>
@@ -441,6 +521,7 @@
           <button type="button" id="btn-en" class="active">EN</button>
           <button type="button" id="btn-zh">中文</button>
         </div>
+        <button type="button" id="btn-theme" class="theme-btn" aria-label="Toggle theme" title="Theme: Auto / Light / Dark">◐ Auto</button>
         <a class="btn" href="https://github.com/alexzhong233/openwrt-chord" target="_blank" rel="noopener noreferrer">GitHub</a>
       </div>
     </div>
@@ -736,7 +817,7 @@
           feat_title: "为稳定可控的路由器运维而设计",
           feat_sub: "全部运行态位于 /tmp/chord（tmpfs），配置原子暂存、预检校验通过后再切换，不产生多余后台核心。",
           f1_title: "双核支持（Concord 与 Mihomo）",
-          f1_desc: "默认保持 <code>concord</code> 实现 100% 向后兼容，可通过 UCI <code>global.core</code> 切换至 <code>mihomo</code>。自动适配启动参数、日志级别、<code>rcode://</code> 拼写（<code>name_error</code> / <code>nxdomain</code>）及热重载方式（<code>SIGHUP</code> / <code>PUT /configs?force=true</code>）。",
+          f1_desc: "默认保持 <code>concord</code> 实现 100% 向后兼容，可通过 UCI <code>global.core</code> 切换至 <code>mihomo</code>。自动适配启动参数、日志级别、DNS <code>rcode://name_error</code> 拦截及热重载方式（<code>SIGHUP</code> / <code>PUT /configs?force=true</code>）。",
           f2_title: "切换前 -t 预检与自动回滚",
           f2_desc: "切换内核时先使用目标内核编译临时配置并执行 <code>-t</code> 校验，校验失败或二进制缺失时直接拒绝切换，保持原 UCI 配置不变。",
           f3_title: "LuCI 原生管理界面",
@@ -815,6 +896,31 @@
 
       document.getElementById("year").textContent = String(new Date().getFullYear());
       applyLang(lang);
+
+      var themeBtn = document.getElementById("btn-theme");
+      var themeOrder = ["auto", "light", "dark"];
+      function getThemePref() {
+        try {
+          var v = localStorage.getItem("chord_theme");
+          return v === "light" || v === "dark" ? v : "auto";
+        } catch (_) { return "auto"; }
+      }
+      function applyTheme(mode) {
+        if (mode === "light" || mode === "dark") {
+          document.documentElement.setAttribute("data-theme", mode);
+          try { localStorage.setItem("chord_theme", mode); } catch (_) {}
+        } else {
+          document.documentElement.removeAttribute("data-theme");
+          try { localStorage.removeItem("chord_theme"); } catch (_) {}
+        }
+        var labels = { auto: "◐ Auto", light: "☀ Light", dark: "☾ Dark" };
+        themeBtn.textContent = labels[mode] || labels.auto;
+      }
+      themeBtn.addEventListener("click", function () {
+        var cur = getThemePref();
+        applyTheme(themeOrder[(themeOrder.indexOf(cur) + 1) % themeOrder.length]);
+      });
+      applyTheme(getThemePref());
     })();
   </script>
 </body>
