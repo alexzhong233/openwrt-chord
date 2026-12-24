@@ -18,6 +18,7 @@ VERSION="${CHORD_VERSION:-latest}"
 MIRROR="${MIRROR:-${GITHUB_MIRROR:-}}"
 RELEASE_OVERRIDE="${CHORD_RELEASE:-}"
 ARCH_OVERRIDE="${CHORD_ARCH:-}"
+CORE_MODE="${CHORD_CORE:-auto}"
 INSTALL_TSNET=1
 INSTALL_XBOX=1
 INSTALL_CLEANIP=1
@@ -48,6 +49,7 @@ Options:
   --mirror <https://..> GitHub mirror prefix or template containing {url}
   --release <series>    Override OpenWrt series: 22.03 | 24.10 | 25.12
   --arch <arch>         Override arch: x86_64 | aarch64_generic | aarch64_cortex-a53 | aarch64_cortex-a72
+  --core <mode>         Core mode: auto | concord | mihomo (default: auto; skips concord if /usr/bin/mihomo exists)
   --minimal             Install core + LuCI + zh-cn + Zashboard only (skip tsnet/xbox/cleanip)
   --no-tsnet            Skip optional chord-tsnet (Tailscale userspace library)
   --no-xbox             Skip optional chord-addon-xbox (Game CDN Accelerator)
@@ -61,6 +63,7 @@ Options:
 Environment variables:
   MIRROR / GITHUB_MIRROR   Same as --mirror
   CHORD_VERSION            Same as --version
+  CHORD_CORE               Same as --core
 EOF
 }
 
@@ -78,6 +81,13 @@ while [ "$#" -gt 0 ]; do
 		--arch)
 			[ "$#" -ge 2 ] || die "--arch requires a value"
 			ARCH_OVERRIDE="$2"; shift 2 ;;
+		--core)
+			[ "$#" -ge 2 ] || die "--core requires a value"
+			case "$2" in
+				auto|concord|mihomo) CORE_MODE="$2" ;;
+				*) die "Invalid --core value '$2' (expected auto|concord|mihomo)" ;;
+			esac
+			shift 2 ;;
 		--minimal)
 			INSTALL_TSNET=0; INSTALL_XBOX=0; INSTALL_CLEANIP=0; shift ;;
 		--no-tsnet)
@@ -268,6 +278,19 @@ detect_pkg_mgr
 detect_release_series
 detect_arch
 
+SKIP_CONCORD=0
+RESOLVED_CORE="$CORE_MODE"
+if [ "$CORE_MODE" = "auto" ]; then
+	if [ -x /usr/bin/mihomo ]; then
+		RESOLVED_CORE="mihomo"
+		SKIP_CONCORD=1
+	else
+		RESOLVED_CORE="concord"
+	fi
+elif [ "$CORE_MODE" = "mihomo" ] && [ -x /usr/bin/mihomo ]; then
+	SKIP_CONCORD=1
+fi
+
 if [ "$VERSION" = "latest" ]; then
 	say "Resolving latest release from ${REPO}..."
 	TAG=$(resolve_latest_tag)
@@ -283,7 +306,11 @@ SUMS_URL=$(apply_mirror "${RAW_BASE}/SHA256SUMS")
 say "Target: OpenWrt ${SERIES} | Arch: ${ARCH_LABEL} | PkgMgr: ${PKG_MGR} (.${PKG_EXT})"
 say "Release: ${TAG} | Bundle: ${BUNDLE}"
 say "URL: ${BUNDLE_URL}"
+say "Core: ${RESOLVED_CORE} (mode=${CORE_MODE}, skip_concord=${SKIP_CONCORD})"
 say "Options: ui=${INSTALL_UI} zh=${INSTALL_ZH} tsnet=${INSTALL_TSNET} xbox=${INSTALL_XBOX} cleanip=${INSTALL_CLEANIP}"
+if [ "$SKIP_CONCORD" -eq 1 ]; then
+	say "Detected existing /usr/bin/mihomo; will skip installing concord binary package if separate."
+fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
 	say "Dry run complete (no files downloaded or modified)."
@@ -352,6 +379,16 @@ fi
 # Refresh LuCI menu cache and rpcd so newly installed pages appear immediately.
 rm -rf /tmp/luci-indexcache /tmp/luci-modulecache 2>/dev/null || true
 [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+
+if [ "$RESOLVED_CORE" = "mihomo" ] && command -v uci >/dev/null 2>&1; then
+	uci set chord.global.core='mihomo' 2>/dev/null || true
+	uci commit chord 2>/dev/null || true
+	if [ ! -x /usr/bin/mihomo ]; then
+		warn "global.core set to 'mihomo', but /usr/bin/mihomo is not yet installed. Place your mihomo binary at /usr/bin/mihomo before starting Chord."
+	else
+		say "Configured chord.global.core='mihomo' using existing /usr/bin/mihomo."
+	fi
+fi
 
 say "Installation complete!"
 cat <<'EOF'

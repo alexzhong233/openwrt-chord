@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenWrt Chord — Lightweight Dual-Core Transparent Proxy & Smart DNS</title>
+  <meta name="description" content="OpenWrt Chord is a lightweight transparent proxy and smart DNS suite for OpenWrt 22.03 / 24.10 / 25.12 with Concord & Mihomo dual-core support, LuCI UI, provider health checks, and CleanIP auditing.">
+  <link rel="canonical" href="https://chord.alexzhong233.tech">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://chord.alexzhong233.tech">
+  <meta property="og:title" content="OpenWrt Chord — Dual-Core Transparent Proxy & Smart DNS">
+  <meta property="og:description" content="Run Concord (Rust) or Mihomo (Go) with atomic -t validation, LuCI management, DNS-layer adblock, and CleanIP auditing on OpenWrt.">
+  <style>
+    :root {
+      --bg: #070b10;
+      --bg-elev: #0c121a;
+      --card: #0f1722;
+      --card-hover: #131e2c;
+      --border: #1c2939;
+      --text: #e6edf5;
+      --muted: #8fa3b8;
+      --emerald: #10b981;
+      --emerald-dim: rgba(16, 185, 129, 0.14);
+      --blue: #38bdf8;
+      --blue-dim: rgba(56, 189, 248, 0.12);
+      --amber: #f59e0b;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "PingFang SC", "Noto Sans SC", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background:
+        radial-gradient(900px 420px at 15% -10%, rgba(16, 185, 129, 0.13), transparent 60%),
+        radial-gradient(760px 380px at 88% 0%, rgba(56, 189, 248, 0.11), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; text-decoration: none; }
+    code, pre { font-family: var(--mono); }
+
+    .container {
+      width: 100%;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    /* Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(7, 11, 16, 0.82);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(28, 41, 57, 0.7);
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 64px;
+      gap: 16px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--emerald), var(--blue));
+      box-shadow: 0 0 12px rgba(16, 185, 129, 0.65);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .nav-links a:hover { color: var(--text); }
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .lang-toggle {
+      display: inline-flex;
+      align-items: center;
+      border: 1px solid var(--border);
+      background: var(--bg-elev);
+      border-radius: 8px;
+      padding: 3px;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    .lang-toggle button {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: inherit;
+      font-weight: 600;
+      transition: background 0.15s, color 0.15s;
+    }
+    .lang-toggle button.active {
+      background: var(--emerald-dim);
+      color: #6ee7b7;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      cursor: pointer;
+      transition: transform 0.12s, background 0.15s, border-color 0.15s;
+    }
+    .btn:hover {
+      background: var(--card-hover);
+      border-color: #2b3f57;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #059669, #0284c7);
+      border-color: rgba(56, 189, 248, 0.35);
+      color: #fff;
+    }
+    .btn-primary:hover {
+      background: linear-gradient(135deg, #10b981, #0ea5e9);
+      transform: translateY(-1px);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 72px 0 48px;
+      text-align: center;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      background: var(--emerald-dim);
+      color: #6ee7b7;
+      font-family: var(--mono);
+      font-size: 12px;
+      margin-bottom: 20px;
+    }
+    h1 {
+      margin: 0 auto 16px;
+      max-width: 820px;
+      font-size: clamp(32px, 5vw, 54px);
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+    }
+    .accent {
+      background: linear-gradient(90deg, var(--emerald), var(--blue));
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .hero p.lead {
+      margin: 0 auto 28px;
+      max-width: 680px;
+      font-size: clamp(15px, 2vw, 18px);
+      color: var(--muted);
+    }
+    .hero-cta {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 32px;
+    }
+    .meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px 20px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .meta-strip span::before {
+      content: "▪ ";
+      color: var(--emerald);
+    }
+
+    /* Sections */
+    section {
+      padding: 56px 0;
+    }
+    .section-head {
+      max-width: 720px;
+      margin-bottom: 28px;
+    }
+    .section-kicker {
+      font-family: var(--mono);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--blue);
+      margin-bottom: 8px;
+    }
+    h2 {
+      margin: 0 0 10px;
+      font-size: clamp(24px, 3vw, 34px);
+      letter-spacing: -0.02em;
+    }
+    .section-head p {
+      margin: 0;
+      color: var(--muted);
+    }
+
+    /* Grid cards */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .card:hover {
+      border-color: #294058;
+      background: var(--card-hover);
+    }
+    .card-tag {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--blue-dim);
+      color: #7dd3fc;
+      margin-bottom: 12px;
+    }
+    .card-tag.emerald {
+      background: var(--emerald-dim);
+      color: #6ee7b7;
+    }
+    .card h3 {
+      margin: 0 0 8px;
+      font-size: 17px;
+      letter-spacing: -0.01em;
+    }
+    .card p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .card code {
+      color: #c7e2f8;
+      background: rgba(56, 189, 248, 0.09);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 12.5px;
+    }
+
+    /* Architecture box */
+    .arch-box {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px;
+      overflow-x: auto;
+    }
+    .arch-box svg {
+      display: block;
+      width: 100%;
+      min-width: 720px;
+      height: auto;
+    }
+
+    /* Install block */
+    .install-panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+    }
+    .code-wrap {
+      position: relative;
+      background: #060a0f;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      overflow-x: auto;
+      margin-top: 14px;
+    }
+    .code-wrap pre {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.65;
+      color: #d6e4f2;
+    }
+    .copy-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      padding: 5px 10px;
+      font-family: var(--mono);
+      font-size: 12px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .copy-btn:hover { color: var(--text); border-color: #2c435c; }
+    .install-notes {
+      margin-top: 14px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .install-note {
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-elev);
+    }
+    .install-note strong {
+      display: block;
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12.5px;
+      margin-bottom: 4px;
+    }
+
+    /* FAQ */
+    .faq-list {
+      display: grid;
+      gap: 12px;
+    }
+    details.faq {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 20px;
+    }
+    details.faq[open] { border-color: #2a4057; }
+    details.faq summary {
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 15px;
+      list-style: none;
+    }
+    details.faq summary::-webkit-details-marker { display: none; }
+    details.faq summary::after {
+      content: "+";
+      float: right;
+      color: var(--emerald);
+      font-family: var(--mono);
+      font-weight: 700;
+    }
+    details.faq[open] summary::after { content: "−"; }
+    details.faq p {
+      margin: 10px 0 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 0 42px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+    }
+    .footer-links a:hover { color: var(--text); }
+
+    @media (max-width: 900px) {
+      .grid, .install-notes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .nav-links { display: none; }
+    }
+    @media (max-width: 600px) {
+      .grid, .install-notes { grid-template-columns: 1fr; }
+      .hero { padding: 48px 0 32px; }
+      section { padding: 40px 0; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a href="#" class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>OpenWrt Chord</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#features" data-i18n="nav_features">Features</a>
+        <a href="#architecture" data-i18n="nav_arch">Architecture</a>
+        <a href="#install" data-i18n="nav_install">Install</a>
+        <a href="#faq" data-i18n="nav_faq">FAQ</a>
+      </nav>
+      <div class="nav-actions">
+        <div class="lang-toggle" role="group" aria-label="Language toggle">
+          <button type="button" id="btn-en" class="active">EN</button>
+          <button type="button" id="btn-zh">中文</button>
+        </div>
+        <a class="btn" href="https://github.com/alexzhong233/openwrt-chord" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <div class="badge" data-i18n="hero_badge">OpenWrt 22.03 · 24.10 · 25.12 · Dual-Core Ready</div>
+        <h1>
+          <span data-i18n="hero_title_1">Lightweight</span>
+          <span class="accent" data-i18n="hero_title_accent">Dual-Core</span>
+          <span data-i18n="hero_title_2">Transparent Proxy &amp; Smart DNS</span>
+        </h1>
+        <p class="lead" data-i18n="hero_lead">
+          Run Concord (Rust) or Mihomo (Go) on OpenWrt with pre-flight -t config validation, tmpfs runtime layout, LuCI native controls, DNS-layer adblock, and optional CleanIP &amp; Xbox addons.
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="#install" data-i18n="hero_cta_install">Quick Install</a>
+          <a class="btn" href="https://github.com/alexzhong233/openwrt-chord" target="_blank" rel="noopener noreferrer" data-i18n="hero_cta_github">View on GitHub</a>
+        </div>
+        <div class="meta-strip">
+          <span data-i18n="meta_cores">concord &amp; mihomo</span>
+          <span data-i18n="meta_arch">x86_64 · aarch64 · armv7</span>
+          <span data-i18n="meta_pkg">opkg &amp; apk</span>
+          <span data-i18n="meta_license">MIT Licensed</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker" data-i18n="feat_kicker">Capabilities</div>
+          <h2 data-i18n="feat_title">Built for predictable router operations</h2>
+          <p data-i18n="feat_sub">Everything runs inside /tmp/chord (tmpfs) with atomic config staging, pre-flight validation, and zero unnecessary background cores.</p>
+        </div>
+
+        <div class="grid">
+          <article class="card">
+            <span class="card-tag emerald">global.core</span>
+            <h3 data-i18n="f1_title">Dual-Core Support (Concord &amp; Mihomo)</h3>
+            <p data-i18n="f1_desc">Defaults to <code>concord</code> for full backwards compatibility and supports <code>mihomo</code> via UCI <code>global.core</code>. Adapts CLI flags, log levels, <code>rcode://</code> spelling (<code>name_error</code> / <code>nxdomain</code>), and hot reload (<code>SIGHUP</code> / <code>PUT /configs?force=true</code>).</p>
+          </article>
+
+          <article class="card">
+            <span class="card-tag">switch_core</span>
+            <h3 data-i18n="f2_title">Pre-Flight -t Validation &amp; Rollback</h3>
+            <p data-i18n="f2_desc">Switching cores compiles a staged configuration and runs the target binary's <code>-t</code> check before touching live settings. Invalid configs or missing binaries are rejected and UCI stays cleanly rolled back.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-tag emerald">luci-app-chord</span>
+            <h3 data-i18n="f3_title">Native LuCI Control Center</h3>
+            <p data-i18n="f3_desc">Overview cards dynamically show active core name, version, PID, and RSS. Includes profile editing, dynamic <code>-t</code> validation labels, DNS-layer adblock controls, and a built-in Tailscale page that flags Concord-exclusive features when running Mihomo.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-tag">MetaCubeX/mihomo</span>
+            <h3 data-i18n="f4_title">Online Mihomo Updater &amp; Provider Health</h3>
+            <p data-i18n="f4_desc">Checks upstream releases with architecture mapping and HTTPS <code>github_mirror</code> support, extracts in tmpfs, validates with <code>-t</code>, swaps atomically, and rolls back on restart failure. Queries <code>/providers/proxies</code> and <code>/providers/rules</code> to flag empty or stale entries.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-tag emerald">chord-addon-cleanip</span>
+            <h3 data-i18n="f5_title">CleanIP Auditing &amp; DingTalk Cards</h3>
+            <p data-i18n="f5_desc">Isolated core instance audits node egress IPv4/IPv6, GeoIP/ASN, purity grade (S/A/B/C/D), and streaming unlocks. Pushes signed DingTalk Webhook Markdown/actionCard summaries with configurable <code>dt_trigger_mode</code> (<code>always</code>, <code>on_warning</code>, <code>scheduled_only</code>).</p>
+          </article>
+
+          <article class="card">
+            <span class="card-tag">chord-addon-xbox</span>
+            <h3 data-i18n="f6_title">Xbox CDN Addon &amp; Smart Installer</h3>
+            <p data-i18n="f6_desc"><code>chord-addon-xbox</code> detects both <code>concord</code> and <code>mihomo</code> processes automatically. <code>install.sh --core auto|concord|mihomo</code> skips Concord when firmware already ships <code>/usr/bin/mihomo</code>.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker" data-i18n="arch_kicker">Architecture</div>
+          <h2 data-i18n="arch_title">Clean single-plane traffic &amp; DNS flow</h2>
+          <p data-i18n="arch_sub">No flash wear from periodic writes: compiled configs, geodata mounts, logs, and staged updates live in tmpfs.</p>
+        </div>
+
+        <div class="arch-box">
+          <svg viewBox="0 0 920 260" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="OpenWrt Chord architecture flow diagram">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+              </marker>
+              <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981"/>
+              </marker>
+            </defs>
+
+            <!-- LAN -->
+            <rect x="18" y="88" width="136" height="84" rx="12" fill="#0b131d" stroke="#284058"/>
+            <text x="86" y="122" text-anchor="middle" fill="#e6edf5" font-size="14" font-weight="700" data-i18n="svg_lan_t">LAN Clients</text>
+            <text x="86" y="145" text-anchor="middle" fill="#8fa3b8" font-size="11" font-family="monospace" data-i18n="svg_lan_s">IPv4 / IPv6 + DNS</text>
+
+            <!-- nftables -->
+            <rect x="200" y="30" width="170" height="82" rx="12" fill="#0b131d" stroke="#1f4d43"/>
+            <text x="285" y="62" text-anchor="middle" fill="#6ee7b7" font-size="13" font-weight="700">nftables inet chord</text>
+            <text x="285" y="84" text-anchor="middle" fill="#8fa3b8" font-size="11" font-family="monospace" data-i18n="svg_nft_s">redir :7891 / tproxy :7892</text>
+
+            <!-- chord-helper -->
+            <rect x="200" y="148" width="170" height="82" rx="12" fill="#0b131d" stroke="#1e4866"/>
+            <text x="285" y="180" text-anchor="middle" fill="#7dd3fc" font-size="13" font-weight="700">chord-helper</text>
+            <text x="285" y="202" text-anchor="middle" fill="#8fa3b8" font-size="11" font-family="monospace" data-i18n="svg_helper_s">DNS Tap :1053 · API :1058</text>
+
+            <!-- Dual Core -->
+            <rect x="424" y="54" width="218" height="152" rx="14" fill="#0f1b29" stroke="#10b981" stroke-width="1.5"/>
+            <text x="533" y="88" text-anchor="middle" fill="#e6edf5" font-size="14" font-weight="700" data-i18n="svg_core_t">Active Core (global.core)</text>
+            <rect x="444" y="102" width="178" height="36" rx="8" fill="#09111a" stroke="#1f4d43"/>
+            <text x="533" y="124" text-anchor="middle" fill="#6ee7b7" font-size="12" font-family="monospace">concord (Rust · tsnet)</text>
+            <rect x="444" y="148" width="178" height="36" rx="8" fill="#09111a" stroke="#1e4866"/>
+            <text x="533" y="170" text-anchor="middle" fill="#7dd3fc" font-size="12" font-family="monospace">mihomo (Go · Clash.Meta)</text>
+
+            <!-- Right column -->
+            <rect x="698" y="26" width="204" height="62" rx="12" fill="#0b131d" stroke="#284058"/>
+            <text x="800" y="53" text-anchor="middle" fill="#e6edf5" font-size="13" font-weight="700" data-i18n="svg_ui_t">LuCI + Zashboard</text>
+            <text x="800" y="72" text-anchor="middle" fill="#8fa3b8" font-size="11" font-family="monospace" data-i18n="svg_ui_s">Health · Pre-flight -t</text>
+
+            <rect x="698" y="100" width="204" height="62" rx="12" fill="#0b131d" stroke="#284058"/>
+            <text x="800" y="127" text-anchor="middle" fill="#e6edf5" font-size="13" font-weight="700" data-i18n="svg_dns_t">DNS Adblock &amp; Rules</text>
+            <text x="800" y="146" text-anchor="middle" fill="#8fa3b8" font-size="11" font-family="monospace">.mrs · rcode://</text>
+
+            <rect x="698" y="174" width="204" height="62" rx="12" fill="#0b131d" stroke="#284058"/>
+            <text x="800" y="201" text-anchor="middle" fill="#e6edf5" font-size="13" font-weight="700" data-i18n="svg_addons_t">Optional Addons</text>
+            <text x="800" y="220" text-anchor="middle" fill="#8fa3b8" font-size="11" font-family="monospace">cleanip · xbox · tsnet</text>
+
+            <!-- Arrows -->
+            <line x1="154" y1="114" x2="198" y2="78" stroke="#10b981" stroke-width="1.6" marker-end="url(#arrow-green)"/>
+            <line x1="154" y1="146" x2="198" y2="184" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#arrow)"/>
+            <line x1="370" y1="74" x2="422" y2="104" stroke="#10b981" stroke-width="1.6" marker-end="url(#arrow-green)"/>
+            <line x1="370" y1="186" x2="422" y2="156" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#arrow)"/>
+            <line x1="642" y1="98" x2="696" y2="62" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="642" y1="130" x2="696" y2="130" stroke="#10b981" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+            <line x1="642" y1="164" x2="696" y2="202" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#arrow)"/>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker" data-i18n="inst_kicker">Quick Install</div>
+          <h2 data-i18n="inst_title">One command on OpenWrt</h2>
+          <p data-i18n="inst_sub">Auto-detects OpenWrt 22.03 / 24.10 / 25.12, CPU architecture, opkg/apk, and existing /usr/bin/mihomo binaries.</p>
+        </div>
+
+        <div class="install-panel">
+          <div class="code-wrap">
+            <button type="button" class="copy-btn" id="copy-btn" data-i18n="copy">Copy</button>
+            <pre><code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/alexzhong233/openwrt-chord/main/install.sh | sh -s -- --core auto</code></pre>
+          </div>
+          <div class="install-notes">
+            <div class="install-note">
+              <strong>--core auto</strong>
+              <span data-i18n="note_auto">Uses existing /usr/bin/mihomo if present (skips concord); otherwise defaults to concord.</span>
+            </div>
+            <div class="install-note">
+              <strong>--core concord</strong>
+              <span data-i18n="note_concord">Installs the default Concord Rust core with built-in userspace tsnet support.</span>
+            </div>
+            <div class="install-note">
+              <strong>--core mihomo</strong>
+              <span data-i18n="note_mihomo">Sets chord.global.core='mihomo' and integrates with /usr/bin/mihomo &amp; online updater.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">FAQ</div>
+          <h2 data-i18n="faq_title">Compatibility &amp; design notes</h2>
+        </div>
+        <div class="faq-list">
+          <details class="faq" open>
+            <summary data-i18n="q1">What features are exclusive to Concord?</summary>
+            <p data-i18n="a1">Built-in mesh.tailscale (merge_tailscale_mesh), /usr/bin/libconcord_tsnet.so, and the built-in TAILSCALE outbound are Concord-exclusive. When global.core is set to mihomo, Chord skips emitting mesh.tailscale, emits clear warnings, and shows a notice in the LuCI Tailscale view.</p>
+          </details>
+          <details class="faq">
+            <summary data-i18n="q2">How does Chord handle switching cores safely?</summary>
+            <p data-i18n="a2">The rpcd switch_core method compiles a temporary config using the target core's settings and runs concord -t -c or mihomo -d &lt;home&gt; -t -f before updating UCI. If validation fails or the target binary is missing, the switch is rejected and existing settings remain intact.</p>
+          </details>
+          <details class="faq">
+            <summary data-i18n="q3">How do DingTalk notifications work in chord-cleanip?</summary>
+            <p data-i18n="a3">chord-cleanip supports HTTPS DingTalk custom robot webhooks with optional HMAC-SHA256 signing secrets, actionCard/markdown summary cards, a Test DingTalk button in LuCI, and dt_trigger_mode set to always, on_warning (failed or C/D nodes), or scheduled_only.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>© <span id="year">2026</span> OpenWrt Chord · <span data-i18n="footer_lic">MIT License</span></div>
+      <div class="footer-links">
+        <a href="https://chord.alexzhong233.tech">chord.alexzhong233.tech</a>
+        <a href="https://github.com/alexzhong233/openwrt-chord" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="mailto:hello@alexzhong233.tech">hello@alexzhong233.tech</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var dict = {
+        en: {
+          nav_features: "Features",
+          nav_arch: "Architecture",
+          nav_install: "Install",
+          nav_faq: "FAQ",
+          hero_badge: "OpenWrt 22.03 · 24.10 · 25.12 · Dual-Core Ready",
+          hero_title_1: "Lightweight",
+          hero_title_accent: "Dual-Core",
+          hero_title_2: "Transparent Proxy & Smart DNS",
+          hero_lead: "Run Concord (Rust) or Mihomo (Go) on OpenWrt with pre-flight -t config validation, tmpfs runtime layout, LuCI native controls, DNS-layer adblock, and optional CleanIP & Xbox addons.",
+          hero_cta_install: "Quick Install",
+          hero_cta_github: "View on GitHub",
+          meta_cores: "concord & mihomo",
+          meta_arch: "x86_64 · aarch64 · armv7",
+          meta_pkg: "opkg & apk",
+          meta_license: "MIT Licensed",
+          feat_kicker: "Capabilities",
+          feat_title: "Built for predictable router operations",
+          feat_sub: "Everything runs inside /tmp/chord (tmpfs) with atomic config staging, pre-flight validation, and zero unnecessary background cores.",
+          f1_title: "Dual-Core Support (Concord & Mihomo)",
+          f1_desc: "Defaults to <code>concord</code> for full backwards compatibility and supports <code>mihomo</code> via UCI <code>global.core</code>. Adapts CLI flags, log levels, <code>rcode://</code> spelling (<code>name_error</code> / <code>nxdomain</code>), and hot reload (<code>SIGHUP</code> / <code>PUT /configs?force=true</code>).",
+          f2_title: "Pre-Flight -t Validation & Rollback",
+          f2_desc: "Switching cores compiles a staged configuration and runs the target binary's <code>-t</code> check before touching live settings. Invalid configs or missing binaries are rejected and UCI stays cleanly rolled back.",
+          f3_title: "Native LuCI Control Center",
+          f3_desc: "Overview cards dynamically show active core name, version, PID, and RSS. Includes profile editing, dynamic <code>-t</code> validation labels, DNS-layer adblock controls, and a built-in Tailscale page that flags Concord-exclusive features when running Mihomo.",
+          f4_title: "Online Mihomo Updater & Provider Health",
+          f4_desc: "Checks upstream releases with architecture mapping and HTTPS <code>github_mirror</code> support, extracts in tmpfs, validates with <code>-t</code>, swaps atomically, and rolls back on restart failure. Queries <code>/providers/proxies</code> and <code>/providers/rules</code> to flag empty or stale entries.",
+          f5_title: "CleanIP Auditing & DingTalk Cards",
+          f5_desc: "Isolated core instance audits node egress IPv4/IPv6, GeoIP/ASN, purity grade (S/A/B/C/D), and streaming unlocks. Pushes signed DingTalk Webhook Markdown/actionCard summaries with configurable <code>dt_trigger_mode</code> (<code>always</code>, <code>on_warning</code>, <code>scheduled_only</code>).",
+          f6_title: "Xbox CDN Addon & Smart Installer",
+          f6_desc: "<code>chord-addon-xbox</code> detects both <code>concord</code> and <code>mihomo</code> processes automatically. <code>install.sh --core auto|concord|mihomo</code> skips Concord when firmware already ships <code>/usr/bin/mihomo</code>.",
+          arch_kicker: "Architecture",
+          arch_title: "Clean single-plane traffic & DNS flow",
+          arch_sub: "No flash wear from periodic writes: compiled configs, geodata mounts, logs, and staged updates live in tmpfs.",
+          svg_lan_t: "LAN Clients",
+          svg_lan_s: "IPv4 / IPv6 + DNS",
+          svg_nft_s: "redir :7891 / tproxy :7892",
+          svg_helper_s: "DNS Tap :1053 · API :1058",
+          svg_core_t: "Active Core (global.core)",
+          svg_ui_t: "LuCI + Zashboard",
+          svg_ui_s: "Health · Pre-flight -t",
+          svg_dns_t: "DNS Adblock & Rules",
+          svg_addons_t: "Optional Addons",
+          inst_kicker: "Quick Install",
+          inst_title: "One command on OpenWrt",
+          inst_sub: "Auto-detects OpenWrt 22.03 / 24.10 / 25.12, CPU architecture, opkg/apk, and existing /usr/bin/mihomo binaries.",
+          copy: "Copy",
+          copied: "Copied",
+          note_auto: "Uses existing /usr/bin/mihomo if present (skips concord); otherwise defaults to concord.",
+          note_concord: "Installs the default Concord Rust core with built-in userspace tsnet support.",
+          note_mihomo: "Sets chord.global.core='mihomo' and integrates with /usr/bin/mihomo & online updater.",
+          faq_title: "Compatibility & design notes",
+          q1: "What features are exclusive to Concord?",
+          a1: "Built-in mesh.tailscale (merge_tailscale_mesh), /usr/bin/libconcord_tsnet.so, and the built-in TAILSCALE outbound are Concord-exclusive. When global.core is set to mihomo, Chord skips emitting mesh.tailscale, emits clear warnings, and shows a notice in the LuCI Tailscale view.",
+          q2: "How does Chord handle switching cores safely?",
+          a2: "The rpcd switch_core method compiles a temporary config using the target core's settings and runs concord -t -c or mihomo -d <home> -t -f before updating UCI. If validation fails or the target binary is missing, the switch is rejected and existing settings remain intact.",
+          q3: "How do DingTalk notifications work in chord-cleanip?",
+          a3: "chord-cleanip supports HTTPS DingTalk custom robot webhooks with optional HMAC-SHA256 signing secrets, actionCard/markdown summary cards, a Test DingTalk button in LuCI, and dt_trigger_mode set to always, on_warning (failed or C/D nodes), or scheduled_only.",
+          footer_lic: "MIT License"
+        },
+        zh: {
+          nav_features: "特性",
+          nav_arch: "架构",
+          nav_install: "安装",
+          nav_faq: "常见问题",
+          hero_badge: "OpenWrt 22.03 · 24.10 · 25.12 · 双核就绪",
+          hero_title_1: "轻量级",
+          hero_title_accent: "双核",
+          hero_title_2: "透明代理与智能 DNS 套件",
+          hero_lead: "在 OpenWrt 上运行 Concord（Rust）或 Mihomo（Go），内置切换前 -t 配置预检、tmpfs 内存运行布局、LuCI 原生界面、DNS 层去广告与可选 CleanIP / Xbox 插件。",
+          hero_cta_install: "快速安装",
+          hero_cta_github: "访问 GitHub",
+          meta_cores: "concord 与 mihomo",
+          meta_arch: "x86_64 · aarch64 · armv7",
+          meta_pkg: "opkg 与 apk",
+          meta_license: "MIT 开源许可",
+          feat_kicker: "核心能力",
+          feat_title: "为稳定可控的路由器运维而设计",
+          feat_sub: "全部运行态位于 /tmp/chord（tmpfs），配置原子暂存、预检校验通过后再切换，不产生多余后台核心。",
+          f1_title: "双核支持（Concord 与 Mihomo）",
+          f1_desc: "默认保持 <code>concord</code> 实现 100% 向后兼容，可通过 UCI <code>global.core</code> 切换至 <code>mihomo</code>。自动适配启动参数、日志级别、<code>rcode://</code> 拼写（<code>name_error</code> / <code>nxdomain</code>）及热重载方式（<code>SIGHUP</code> / <code>PUT /configs?force=true</code>）。",
+          f2_title: "切换前 -t 预检与自动回滚",
+          f2_desc: "切换内核时先使用目标内核编译临时配置并执行 <code>-t</code> 校验，校验失败或二进制缺失时直接拒绝切换，保持原 UCI 配置不变。",
+          f3_title: "LuCI 原生管理界面",
+          f3_desc: "概览卡片动态展示当前内核名称、版本、PID 与 RSS 内存；支持配置编辑、动态 <code>-t</code> 校验按钮、DNS 层去广告控制，以及在 Mihomo 模式下提示 Concord 独占特性的 Tailscale 页面。",
+          f4_title: "Mihomo 在线更新与订阅健康面板",
+          f4_desc: "查询官方 Release 并自动映射 CPU 架构，复用 HTTPS <code>github_mirror</code>，在 tmpfs 中解压、<code>-t</code> 校验后原子替换，重启失败自动回滚。实时查询 <code>/providers/proxies</code> 与 <code>/providers/rules</code> 告警空订阅与缺失规则集。",
+          f5_title: "CleanIP 体检与钉钉卡片推送",
+          f5_desc: "通过隔离核心实例并发检测节点出口 IPv4/IPv6、GeoIP/ASN、S/A/B/C/D 纯净度分级与流媒体解锁；支持 HMAC-SHA256 加签的钉钉 Markdown/actionCard 推送及 <code>dt_trigger_mode</code>（<code>always</code>、<code>on_warning</code>、<code>scheduled_only</code>）。",
+          f6_title: "Xbox 插件兼容与智能安装器",
+          f6_desc: "<code>chord-addon-xbox</code> 自动兼容检测 <code>concord</code> 与 <code>mihomo</code> 进程。<code>install.sh --core auto|concord|mihomo</code> 在固件已预装 <code>/usr/bin/mihomo</code> 时可自动跳过 Concord。",
+          arch_kicker: "系统架构",
+          arch_title: "简洁的流量与 DNS 单平面协作",
+          arch_sub: "避免周期性写入闪存：编译产物、运行日志、规则挂载与更新暂存全部在 tmpfs 中完成。",
+          svg_lan_t: "局域网设备",
+          svg_lan_s: "IPv4 / IPv6 + DNS",
+          svg_nft_s: "redir :7891 / tproxy :7892",
+          svg_helper_s: "DNS Tap :1053 · API :1058",
+          svg_core_t: "当前内核 (global.core)",
+          svg_ui_t: "LuCI + Zashboard",
+          svg_ui_s: "健康检查 · -t 预检",
+          svg_dns_t: "DNS 去广告与规则",
+          svg_addons_t: "可选功能插件",
+          inst_kicker: "快速安装",
+          inst_title: "OpenWrt 一键部署",
+          inst_sub: "自动识别 OpenWrt 22.03 / 24.10 / 25.12、CPU 架构、opkg/apk 以及固件内已有的 /usr/bin/mihomo。",
+          copy: "复制",
+          copied: "已复制",
+          note_auto: "检测到 /usr/bin/mihomo 时自动跳过 concord 并启用 mihomo；否则默认 concord。",
+          note_concord: "安装默认 Concord Rust 内核，支持内置用户态 tsnet 接入。",
+          note_mihomo: "将 chord.global.core 设为 'mihomo' 并接入在线更新与健康检查。",
+          faq_title: "兼容性与设计说明",
+          q1: "哪些功能仅 Concord 独占？",
+          a1: "内置 mesh.tailscale（merge_tailscale_mesh）、/usr/bin/libconcord_tsnet.so 与内置 TAILSCALE 出站仅 Concord 支持。在 global.core=mihomo 模式下，编译器会跳过生成 mesh.tailscale 并给出告警，LuCI Tailscale 页面也会显示兼容提示。",
+          q2: "切换内核如何保证不断网、不写坏配置？",
+          a2: "rpcd 的 switch_core 方法会在写入 UCI 前先用目标内核编译临时配置并执行 concord -t -c 或 mihomo -d <home> -t -f；只要校验不通过或二进制不存在，就会拒绝切换并保留现有配置。",
+          q3: "chord-cleanip 的钉钉通知支持哪些选项？",
+          a3: "支持 HTTPS 钉钉自定义机器人 Webhook、可选 HMAC-SHA256 加签密钥、actionCard/markdown 摘要卡片、LuCI 测试通知按钮，以及 always、on_warning（存在失败或 C/D 节点）、scheduled_only（仅定时任务）三种触发模式。",
+          footer_lic: "MIT 许可"
+        }
+      };
+
+      var lang = localStorage.getItem("chord_lang");
+      if (lang !== "en" && lang !== "zh") {
+        lang = (navigator.language || "").toLowerCase().indexOf("zh") === 0 ? "zh" : "en";
+      }
+
+      function applyLang(next) {
+        lang = next;
+        localStorage.setItem("chord_lang", next);
+        document.documentElement.lang = next === "zh" ? "zh-CN" : "en";
+        var t = dict[next];
+        var nodes = document.querySelectorAll("[data-i18n]");
+        for (var i = 0; i < nodes.length; i++) {
+          var key = nodes[i].getAttribute("data-i18n");
+          if (t[key] !== undefined) {
+            nodes[i].innerHTML = t[key];
+          }
+        }
+        document.getElementById("btn-en").className = next === "en" ? "active" : "";
+        document.getElementById("btn-zh").className = next === "zh" ? "active" : "";
+      }
+
+      document.getElementById("btn-en").addEventListener("click", function () { applyLang("en"); });
+      document.getElementById("btn-zh").addEventListener("click", function () { applyLang("zh"); });
+
+      var copyBtn = document.getElementById("copy-btn");
+      copyBtn.addEventListener("click", function () {
+        var text = document.getElementById("install-cmd").textContent;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () {
+            copyBtn.textContent = dict[lang].copied;
+            setTimeout(function () { copyBtn.textContent = dict[lang].copy; }, 1400);
+          });
+        }
+      });
+
+      document.getElementById("year").textContent = String(new Date().getFullYear());
+      applyLang(lang);
+    })();
+  </script>
+</body>
+</html>

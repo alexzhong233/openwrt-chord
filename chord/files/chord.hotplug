@@ -10,7 +10,7 @@ case "${ACTION:-}" in
 	*) exit 0 ;;
 esac
 
-pidof concord >/dev/null 2>&1 || pidof chord-helper >/dev/null 2>&1 || exit 0
+pidof concord >/dev/null 2>&1 || pidof mihomo >/dev/null 2>&1 || pidof chord-helper >/dev/null 2>&1 || exit 0
 
 FW_UC=/usr/lib/chord/firewall.uc
 [ -f "$FW_UC" ] || exit 0

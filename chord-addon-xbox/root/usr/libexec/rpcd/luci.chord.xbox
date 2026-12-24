@@ -44,7 +44,7 @@ xbox_lookup_speed() {
 }
 
 xbox_chord_running() {
-	pidof concord >/dev/null 2>&1
+	pidof concord >/dev/null 2>&1 || pidof mihomo >/dev/null 2>&1
 }
 
 rpc_status() {

@@ -112,11 +112,13 @@ function readGlobalState(profiles) {
 	var profile = trim(getScalar(uci.get('chord', 'global', 'profile')));
 	var enabled = toBool(uci.get('chord', 'global', 'enabled'), false);
 	var mirror = trim(getScalar(uci.get('chord', 'global', 'github_mirror')));
+	var core = trim(getScalar(uci.get('chord', 'global', 'core'))).toLowerCase() === 'mihomo' ? 'mihomo' : 'concord';
 	if (profile && names.indexOf(profile) < 0)
 		names.push(profile);
 	return {
 		enabled: enabled,
 		profile: profile,
+		core: core,
 		profiles: names,
 		github_mirror: mirror
 	};
@@ -165,7 +167,10 @@ return view.extend({
 
 	buildActionBar: function() {
 		var self = this;
-		var reloadHint = _('Reload rules via SIGHUP without dropping active connections');
+		var activeCore = (this.globalState && this.globalState.core === 'mihomo') ? 'mihomo' : 'concord';
+		var reloadHint = activeCore === 'mihomo'
+			? _('Reload rules via Mihomo HTTP controller (PUT /configs?force=true)')
+			: _('Reload rules via SIGHUP without dropping active connections');
 
 		var openBtn = E('button', {
 			'class': 'btn cbi-button cbi-button-positive',
@@ -199,7 +204,25 @@ return view.extend({
 
 	buildServiceControlSection: function() {
 		var self = this;
-		var state = this.globalState || { enabled: false, profile: '', profiles: [] };
+		var state = this.globalState || { enabled: false, profile: '', core: 'concord', profiles: [] };
+		state.core = (state.core === 'mihomo') ? 'mihomo' : 'concord';
+
+		var coreSel = E('select', {
+			'class': 'cbi-input-select',
+			'style': 'width:100%;max-width:360px;box-sizing:border-box;'
+		}, [
+			E('option', { 'value': 'concord', 'selected': state.core === 'concord' ? 'selected' : null }, 'concord (Rust / built-in tsnet)'),
+			E('option', { 'value': 'mihomo', 'selected': state.core === 'mihomo' ? 'selected' : null }, 'mihomo (Go / Clash.Meta)')
+		]);
+		coreSel.addEventListener('change', function() {
+			state.core = coreSel.value === 'mihomo' ? 'mihomo' : 'concord';
+		});
+		this.coreSelectEl = coreSel;
+
+		var coreNotice = state.core === 'mihomo'
+			? E('div', { 'class': 'alert-message warning', 'style': 'margin-top:6px;' },
+				_('Mihomo mode active: Concord-exclusive mesh.tailscale, libconcord_tsnet.so, and TAILSCALE outbound are unavailable.'))
+			: null;
 
 		var enableCb = E('input', { 'type': 'checkbox', 'class': 'cbi-checkbox' });
 		enableCb.checked = !!state.enabled;
@@ -233,6 +256,11 @@ return view.extend({
 
 		return E('div', { 'class': 'cbi-section' }, [
 			E('h3', {}, _('Service Control')),
+			fieldRow(
+				_('Proxy Core'),
+				_('Select proxy core binary. Switching performs a pre-flight -t validation and rolls back automatically on failure.'),
+				coreNotice ? E('div', {}, [coreSel, coreNotice]) : coreSel
+			),
 			fieldRow(
 				_('Enable Service'),
 				_('Save-to-apply: changes are written to UCI and then the service is started, stopped, or restarted as needed.'),
@@ -360,11 +388,13 @@ return view.extend({
 	},
 
 	buildStatusCards: function(st) {
-		var coreRunning = !!(st.concord_running || st.running);
+		var coreName = String(st.core || (this.globalState && this.globalState.core) || 'concord').toLowerCase() === 'mihomo' ? 'mihomo' : 'concord';
+		var coreTitle = coreName === 'mihomo' ? 'Mihomo' : 'Concord';
+		var coreRunning = !!(st.core_running != null ? st.core_running : (st.concord_running || st.running));
 		var helperRunning = !!(st.helper_running || st.chord_helper_running);
 		var dns = st.dns || {};
 		var proxy = st.proxy || {};
-		var version = st.concord_version || st.version || '';
+		var version = st.core_version || st.concord_version || st.version || '';
 		var activeProfile = st.active_profile || '';
 		var uiReady = !!st.ui_ready;
 		var uiSource = st.ui_source || '';
@@ -372,6 +402,7 @@ return view.extend({
 		var coreRss = st.concord_rss_kb != null ? st.concord_rss_kb : st.rss_kb;
 		var helperRss = st.helper_rss_kb != null ? st.helper_rss_kb : 0;
 		var totalRss = st.memory_rss_kb != null ? st.memory_rss_kb : ((Number(coreRss) || 0) + (Number(helperRss) || 0));
+		var corePid = st.core_pid != null ? st.core_pid : (st.concord_pid != null ? st.concord_pid : st.pid);
 		var health = overallHealth(st);
 
 		function row(label, value) {
@@ -398,22 +429,22 @@ return view.extend({
 		var cards = [
 			card(_('Service Status'), [
 				row(_('Overall Status'), chordUI.badge(health.label, health.variant)),
-				row(_('Concord Core'), runningBadge(coreRunning)),
+				row(coreTitle + ' ' + _('Core'), runningBadge(coreRunning)),
 				row(_('DNS Helper'), runningBadge(helperRunning))
 			]),
 			card(_('Version and Resources'), [
-				row(_('Concord Version'), verText),
+				row(coreTitle + ' ' + _('Version'), verText),
 				row(_('Active Profile'), activeProfile !== '' ? activeProfile : _('Not Selected')),
-				row(_('Combined RSS (concord + helper)'), formatKb(totalRss))
+				row(_('Combined RSS') + ' (' + coreName + ' + helper)', formatKb(totalRss))
 			]),
 			card(_('DNS and Transparent Proxy'), [
 				row(_('DNS Mode'), (dns.access_mode || st.dns_access_mode || 'dnat') + ' / ' + (dns.mode || 'managed')),
 				row(_('Resolution Mode'), dns.enhanced_mode || st.dns_enhanced_mode || 'fake-ip'),
 				row(_('Proxy Mode'), proxy.mode || st.proxy_mode || 'redirect')
 			]),
-			card(_('Proxy Core (concord)'), [
+			card(_('Proxy Core') + ' (' + coreName + ')', [
 				row(_('Running Status'), runningBadge(coreRunning)),
-				row(_('PID'), st.concord_pid != null ? String(st.concord_pid) : (st.pid != null ? String(st.pid) : '-')),
+				row(_('PID'), corePid != null ? String(corePid) : '-'),
 				row(_('Memory Usage (RSS)'), formatKb(coreRss))
 			]),
 			card(_('DNS Tap (chord-helper)'), [
@@ -598,14 +629,34 @@ return view.extend({
 		var state = this.globalState || {};
 		if (btn)
 			btn.disabled = true;
-		var wasRunning = !!(this.statusData && (this.statusData.running || this.statusData.concord_running));
+		var wasRunning = !!(this.statusData && (this.statusData.running || this.statusData.core_running || this.statusData.concord_running));
+		var prevCore = trim(getScalar(uci.get('chord', 'global', 'core'))).toLowerCase() === 'mihomo' ? 'mihomo' : 'concord';
+		var targetCore = state.core === 'mihomo' ? 'mihomo' : 'concord';
 
-		uci.set('chord', 'global', 'enabled', state.enabled ? '1' : '0');
-		uci.set('chord', 'global', 'profile', trim(state.profile));
+		var preflight = (targetCore !== prevCore)
+			? chordRpc.callSwitchCore(targetCore).then(function(res) {
+				res = res || {};
+				if (res.ok === false || res.error) {
+					state.core = prevCore;
+					if (self.coreSelectEl)
+						self.coreSelectEl.value = prevCore;
+					notify('error', _('Core switch rejected by pre-flight validation') + ': ' + errorText(res, targetCore));
+					return false;
+				}
+				return true;
+			})
+			: Promise.resolve(true);
 
-		return uci.save().then(function() {
-			return applyUciChanges();
-		}).then(function() {
+		return preflight.then(function(ok) {
+			if (!ok)
+				return null;
+			uci.set('chord', 'global', 'enabled', state.enabled ? '1' : '0');
+			uci.set('chord', 'global', 'profile', trim(state.profile));
+			uci.set('chord', 'global', 'core', targetCore);
+			return uci.save().then(function() { return applyUciChanges(); });
+		}).then(function(applied) {
+			if (applied === null)
+				return self.refreshStatus();
 			var action = !state.enabled ? 'stop' : (wasRunning ? 'restart' : 'start');
 			return chordRpc.callServiceAction(action).then(function(res) {
 				res = res || {};

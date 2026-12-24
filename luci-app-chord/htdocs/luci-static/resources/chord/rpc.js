@@ -16,6 +16,13 @@ var callServiceAction = rpc.declare({
 	expect: {}
 });
 
+var callSwitchCore = rpc.declare({
+	object: 'luci.chord',
+	method: 'switch_core',
+	params: ['core'],
+	expect: {}
+});
+
 var callListProfiles = rpc.declare({
 	object: 'luci.chord',
 	method: 'list_profiles',
@@ -150,6 +157,7 @@ var callProviderHealth = rpc.declare({
 return baseclass.extend({
 	callStatus: callStatus,
 	callServiceAction: callServiceAction,
+	callSwitchCore: callSwitchCore,
 	callListProfiles: callListProfiles,
 	callGetProfile: callGetProfile,
 	callSaveProfile: callSaveProfile,
