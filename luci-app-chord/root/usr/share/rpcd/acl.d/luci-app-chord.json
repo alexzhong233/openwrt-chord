@@ -15,6 +15,7 @@
 					"get_identifiers",
 					"check_core_update",
 					"tailscale_status",
+					"provider_health",
 					"runtime_preview"
 				]
 			},

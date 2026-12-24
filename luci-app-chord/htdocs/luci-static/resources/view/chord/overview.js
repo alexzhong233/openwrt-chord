@@ -504,6 +504,76 @@ return view.extend({
 		this.updateDownloadStatus(this.statusData);
 	},
 
+	buildProviderHealthSection: function() {
+		var self = this;
+		var host = E('div', { 'class': 'chord-muted' }, _('Click Refresh to query /providers/proxies and /providers/rules from the active core.'));
+		this.providerHealthHost = host;
+		var btn = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'type': 'button',
+			'click': function() {
+				btn.disabled = true;
+				chordRpc.callProviderHealth().then(function(res) {
+					self.renderProviderHealth(res || {});
+				}, function(err) {
+					dom.content(host, E('div', { 'class': 'alert-message error' }, _('Failed to load provider health: ') + (err && err.message ? err.message : '')));
+				}).then(function() { btn.disabled = false; });
+			}
+		}, _('Refresh Provider Health'));
+		return E('div', { 'class': 'cbi-section' }, [
+			E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;' }, [
+				E('h3', { 'style': 'margin:0;' }, _('Provider & Rule-Set Health')),
+				btn
+			]),
+			E('div', { 'style': 'margin-top:8px;' }, [host])
+		]);
+	},
+
+	renderProviderHealth: function(res) {
+		if (!this.providerHealthHost)
+			return;
+		if (!res || !res.ok) {
+			dom.content(this.providerHealthHost, E('div', { 'class': 'alert-message warning' },
+				_('Unable to query provider health (is the core running?).')));
+			return;
+		}
+		var sum = res.summary || {};
+		var badges = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;' }, [
+			chordUI.badge(_('Proxy Providers') + ': ' + (sum.proxy_providers || 0) + ' (' + (sum.total_nodes || 0) + ' ' + _('nodes') + ')', 'neutral'),
+			chordUI.badge(_('Rule Providers') + ': ' + (sum.rule_providers || 0) + ' (' + (sum.total_rules || 0) + ' ' + _('rules') + ')', 'neutral'),
+			chordUI.badge(_('Alerts') + ': ' + (sum.alerts || 0), (sum.alerts || 0) > 0 ? 'warning' : 'ok')
+		]);
+		var rows = [];
+		(res.proxies || []).forEach(function(p) {
+			rows.push(E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td' }, 'proxy'),
+				E('td', { 'class': 'td' }, p.name || '-'),
+				E('td', { 'class': 'td' }, String(p.node_count || 0)),
+				E('td', { 'class': 'td' }, p.updated_at || '-'),
+				E('td', { 'class': 'td' }, chordUI.badge(p.alert ? _('Empty/Stale') : _('OK'), p.alert ? 'warning' : 'ok'))
+			]));
+		});
+		(res.rules || []).forEach(function(r) {
+			rows.push(E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td' }, 'rule'),
+				E('td', { 'class': 'td' }, r.name || '-'),
+				E('td', { 'class': 'td' }, String(r.rule_count || 0)),
+				E('td', { 'class': 'td' }, r.updated_at || '-'),
+				E('td', { 'class': 'td' }, chordUI.badge(r.alert ? _('Missing/Empty') : _('OK'), r.alert ? 'warning' : 'ok'))
+			]));
+		});
+		var table = rows.length ? E('table', { 'class': 'table' }, [
+			E('tr', { 'class': 'tr table-titles' }, [
+				E('th', { 'class': 'th' }, _('Type')),
+				E('th', { 'class': 'th' }, _('Name')),
+				E('th', { 'class': 'th' }, _('Count')),
+				E('th', { 'class': 'th' }, _('Updated')),
+				E('th', { 'class': 'th' }, _('Status'))
+			])
+		].concat(rows)) : E('div', { 'class': 'chord-muted' }, _('No proxy or rule providers reported.'));
+		dom.content(this.providerHealthHost, E('div', {}, [badges, table]));
+	},
+
 	render: function(data) {
 		var self = this;
 		data = data || {};
@@ -518,6 +588,7 @@ return view.extend({
 		var actionBar = this.buildActionBar();
 		var serviceSection = this.buildServiceControlSection();
 		var downloadsSection = this.buildDownloadsSection();
+		var providerHealthSection = this.buildProviderHealthSection();
 
 		this.updateStatus(this.statusData);
 
@@ -537,7 +608,8 @@ return view.extend({
 				this.statusNode
 			]),
 			serviceSection,
-			downloadsSection
+			downloadsSection,
+			providerHealthSection
 		]);
 	},
 
