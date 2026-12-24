@@ -544,7 +544,7 @@ return view.extend({
 				E('div', { 'style': 'margin-left: auto;' }, updateBtn)
 			]),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('Ad blocking is performed entirely at the DNS layer by concord: enabled .mrs rule-sets are injected into fake-ip-filter and return rcode responses, with no data-plane forwarding overhead and no extra adblock core.')),
+				_('Ad blocking is performed entirely at the DNS layer by the active proxy core (concord/mihomo): enabled .mrs rule-sets are injected into fake-ip-filter and return rcode responses, with no data-plane forwarding overhead and no extra adblock core.')),
 			this.fieldRow(_('Enable'), _('When off, .mrs presets are no longer injected into DNS rules.'), enabledCb),
 			this.fieldRow(_('Block Action'), _('rcode returned by nameserver-policy when an ad rule matches.'), blockActionSel),
 			this.fieldRow(_('Auto Update'), _('The backend checks and updates presets on schedule, writing to the persistent directory only on explicit trigger or when the interval is due.'), autoUpdateCb),

@@ -1149,7 +1149,7 @@ return view.extend({
 		this.previewValidateBtn = E('button', {
 			'class': 'btn cbi-button cbi-button-apply',
 			'click': function() { self.loadPreview({ run_check: true }); }
-		}, _('Validate (concord -t)'));
+		}, (uci.get('chord', 'global', 'core') === 'mihomo') ? _('Validate (mihomo -t)') : _('Validate (concord -t)'));
 
 		this.previewCheckBox = E('div', { 'style': 'display: none; margin-bottom: 10px;' });
 
@@ -1317,10 +1317,11 @@ return view.extend({
 		clearNode(box);
 		box.style.display = 'block';
 		var ok = !!(check && check.ok);
+		var coreName = (uci.get('chord', 'global', 'core') === 'mihomo') ? 'mihomo' : 'concord';
 		var header = E('div', {
 			'style': 'display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px;'
 		}, [
-			chordUI.badge(ok ? _('concord -t: Valid') : _('concord -t: Failed'), ok ? 'green' : 'red')
+			chordUI.badge(ok ? (coreName + ' -t: ' + _('Valid')) : (coreName + ' -t: ' + _('Failed')), ok ? 'green' : 'red')
 		]);
 		if (check && check.code != null)
 			header.appendChild(chordUI.badge(_('Exit code: ') + check.code, 'neutral'));
