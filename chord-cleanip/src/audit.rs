@@ -1,4 +1,4 @@
-use crate::config::{AuditConfig, ProbeEndpoint};
+use crate::config::{AuditConfig, DingTalkConfig, ProbeEndpoint};
 use crate::http::{
     curl_available, encode_component, http_get_json, join_api, probe_via_proxy,
 };
@@ -2196,6 +2196,25 @@ fn try_send_dingtalk_test(cfg: &AuditConfig, text: &str) -> Result<(), String> {
     try_send_dingtalk_card(cfg, &title, &md)
 }
 
+fn should_send_dingtalk(
+    cfg: &AuditConfig,
+    mode: &str,
+    online_count: usize,
+    total_count: usize,
+    grade_counts: &BTreeMap<String, usize>,
+) -> bool {
+    match DingTalkConfig::normalize_trigger_mode(&cfg.dingtalk.trigger_mode) {
+        "scheduled_only" => !mode.trim().eq_ignore_ascii_case("manual"),
+        "on_warning" => {
+            let has_failed = online_count < total_count;
+            let has_high_risk = grade_counts.get("C").copied().unwrap_or(0) > 0
+                || grade_counts.get("D").copied().unwrap_or(0) > 0;
+            has_failed || has_high_risk
+        }
+        _ => true,
+    }
+}
+
 fn send_dingtalk_card(cfg: &AuditConfig, title: &str, markdown_text: &str) {
     let dt = &cfg.dingtalk;
     if !dt.enabled || dt.webhook_url.trim().is_empty() {
@@ -2549,7 +2568,14 @@ pub fn run_audit(config_path: &str) -> Result<(), String> {
         &pure_message,
         &results,
     );
-    send_dingtalk_card(&cfg, &dt_title, &dt_md);
+    if should_send_dingtalk(&cfg, mode, online_count, results.len(), &grade_counts) {
+        send_dingtalk_card(&cfg, &dt_title, &dt_md);
+    } else {
+        log_line(format!(
+            "dingtalk notification skipped by trigger_mode={} (mode={})",
+            cfg.dingtalk.trigger_mode, mode
+        ));
+    }
     Ok(())
 }
 
@@ -3183,5 +3209,23 @@ proxy-providers:
         let p2 = build_dingtalk_payload(&t2, &m2, &cfg_card.dingtalk.dashboard_url).unwrap();
         assert_eq!(p2["msgtype"], json!("actionCard"));
         assert_eq!(p2["actionCard"]["singleTitle"], json!("查看完整节点体检网页"));
+    }
+
+    #[test]
+    fn dingtalk_trigger_mode_filters_notifications() {
+        let mut c = AuditConfig::from_root(&json!({ "audit": { "dt_trigger_mode": "always" } })).unwrap();
+        let mut clean = BTreeMap::new();
+        clean.insert("A".to_string(), 3usize);
+        assert!(should_send_dingtalk(&c, "manual", 3, 3, &clean));
+
+        c.dingtalk.trigger_mode = "scheduled_only".into();
+        assert!(!should_send_dingtalk(&c, "manual", 3, 3, &clean));
+        assert!(should_send_dingtalk(&c, "weekly", 3, 3, &clean));
+
+        c.dingtalk.trigger_mode = "on_warning".into();
+        assert!(!should_send_dingtalk(&c, "manual", 3, 3, &clean));
+        assert!(should_send_dingtalk(&c, "manual", 2, 3, &clean));
+        clean.insert("D".to_string(), 1usize);
+        assert!(should_send_dingtalk(&c, "manual", 3, 3, &clean));
     }
 }
