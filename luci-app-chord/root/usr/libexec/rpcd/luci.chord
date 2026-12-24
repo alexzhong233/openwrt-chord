@@ -2386,10 +2386,141 @@ function validate_archive_entries(archive) {
 	return { ok: true, count: entries };
 }
 
+function detect_mihomo_arch() {
+	let r = run("uname -m");
+	let arch = lower_ascii(trim(as_str(r.output)));
+	if (arch == "x86_64" || arch == "amd64")
+		return "amd64";
+	if (arch == "aarch64" || arch == "arm64")
+		return "arm64";
+	if (arch == "armv7l" || arch == "armv7")
+		return "armv7";
+	if (arch == "armv6l" || arch == "armv6")
+		return "armv6";
+	if (arch == "i386" || arch == "i686")
+		return "386";
+	if (arch == "mipsel" || arch == "mipsle")
+		return "mipsle-softfloat";
+	return "";
+}
+
+function mihomo_installed_version() {
+	let bin = "/usr/bin/mihomo";
+	if (!fs.access(bin))
+		return "";
+	let r = run(shquote(bin) + " -v");
+	if (r.code == 0) {
+		let lines = split(trim(as_str(r.output)), "\n");
+		return truncate(trim(lines[0] ?? ""), 120);
+	}
+	return "";
+}
+
+function method_check_mihomo_update(req, mirror) {
+	let arch = detect_mihomo_arch();
+	if (arch == "")
+		return { ok: false, core: "mihomo", error: "unsupported CPU architecture for MetaCubeX/mihomo" };
+	let current = mihomo_installed_version();
+	let api_url = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest";
+	let fr = fetch_text_url(api_url, 20);
+	if (!fr.ok)
+		return { ok: false, core: "mihomo", arch: arch, current_version: current, error: fr.error ?? "failed to query MetaCubeX/mihomo releases" };
+	let data = json(fr.output);
+	if (data == null || type(data) != "object")
+		return { ok: false, core: "mihomo", arch: arch, current_version: current, error: "invalid JSON from GitHub releases API" };
+	let tag = trim(as_str(data.tag_name));
+	let assets = type(data.assets) == "array" ? data.assets : [];
+	let prefix = "mihomo-linux-" + arch + "-";
+	let matched = null;
+	for (let i = 0; i < length(assets); i++) {
+		let name = as_str(assets[i].name);
+		if (substr(name, 0, length(prefix)) == prefix && substr(name, length(name) - 3) == ".gz") {
+			matched = assets[i];
+			break;
+		}
+	}
+	if (matched == null)
+		return { ok: false, core: "mihomo", arch: arch, current_version: current, latest_tag: tag, error: "no matching .gz release asset for " + prefix };
+	let raw_url = as_str(matched.browser_download_url);
+	let dl_url = apply_github_mirror(raw_url, mirror);
+	let upd = (tag != "" && index(current, tag) < 0);
+	return {
+		ok: true,
+		core: "mihomo",
+		arch: arch,
+		current_version: current,
+		latest_tag: tag,
+		update_available: upd,
+		asset_name: as_str(matched.name),
+		download_url: dl_url,
+		expected_sha256: ""
+	};
+}
+
+function method_update_mihomo(req, sections, mirror) {
+	let chk = method_check_mihomo_update(req, mirror);
+	if (!chk.ok)
+		return chk;
+	let url = trim(as_str(req.url));
+	if (url == "")
+		url = chk.download_url;
+	if (!valid_https_url(url))
+		return { ok: false, core: "mihomo", error: "mihomo update URL must use https://" };
+	let work_dir = "/tmp/chord-mihomo-upd";
+	run("rm -rf " + shquote(work_dir) + " && mkdir -p " + shquote(work_dir));
+	let gz_path = work_dir + "/mihomo.gz";
+	let bin_staged = work_dir + "/mihomo";
+	let dl = download_to_file(url, gz_path, 120);
+	if (!dl.ok) {
+		run("rm -rf " + shquote(work_dir));
+		return { ok: false, core: "mihomo", error: "failed to download mihomo archive", output: truncate(dl.output, 800) };
+	}
+	let ext = run("gzip -dc " + shquote(gz_path) + " > " + shquote(bin_staged) + " && chmod 0755 " + shquote(bin_staged));
+	if (ext.code != 0 || !fs.access(bin_staged)) {
+		run("rm -rf " + shquote(work_dir));
+		return { ok: false, core: "mihomo", error: "failed to decompress mihomo archive", output: truncate(ext.output, 800) };
+	}
+	let run_dir = get_run_dir(sections);
+	let home_dir = get_home_dir(sections);
+	let active_cfg = run_dir + "/config.yaml";
+	if (fs.access(active_cfg)) {
+		let chk_cfg = run(shquote(bin_staged) + " -d " + shquote(home_dir) + " -t -f " + shquote(active_cfg));
+		if (chk_cfg.code != 0) {
+			run("rm -rf " + shquote(work_dir));
+			return { ok: false, core: "mihomo", error: "new mihomo binary rejected current runtime config", output: truncate(chk_cfg.output, 1000) };
+		}
+	}
+	let target = "/usr/bin/mihomo";
+	let bak = work_dir + "/mihomo.bak";
+	let had_old = fs.access(target);
+	if (had_old)
+		run("cp -f " + shquote(target) + " " + shquote(bak));
+	let inst = run("mv -f " + shquote(bin_staged) + " " + shquote(target) + " && chmod 0755 " + shquote(target));
+	if (inst.code != 0) {
+		if (had_old)
+			run("cp -f " + shquote(bak) + " " + shquote(target) + " && chmod 0755 " + shquote(target));
+		run("rm -rf " + shquote(work_dir));
+		return { ok: false, core: "mihomo", error: "failed to install new mihomo binary", output: truncate(inst.output, 800) };
+	}
+	let rr = run(shquote(INIT_SCRIPT) + " restart");
+	if (rr.code != 0 || length(get_pids("mihomo")) == 0) {
+		if (had_old) {
+			run("cp -f " + shquote(bak) + " " + shquote(target) + " && chmod 0755 " + shquote(target));
+			run(shquote(INIT_SCRIPT) + " restart");
+		}
+		run("rm -rf " + shquote(work_dir));
+		return { ok: false, core: "mihomo", rolled_back: had_old, error: "mihomo restart failed after update; rolled back", output: truncate(rr.output, 1000) };
+	}
+	run("rm -rf " + shquote(work_dir));
+	return { ok: true, core: "mihomo", latest_tag: chk.latest_tag, new_version: mihomo_installed_version() };
+}
+
 function method_check_core_update(req) {
 	let sections = read_uci_sections();
 	let global = find_section(sections, "global");
 	let mirror = trim(as_str(opt(global, "github_mirror", "")));
+	if (lower_ascii(as_trim(opt(global, "core", "concord"))) == "mihomo")
+		return method_check_mihomo_update(req, mirror);
 	let triple = detect_concord_triple();
 	if (triple == "")
 		return { ok: false, error: "unable to detect system architecture" };
@@ -2575,6 +2706,8 @@ function method_update_core(req) {
 	let sections = read_uci_sections();
 	let global = find_section(sections, "global");
 	let mirror = trim(as_str(opt(global, "github_mirror", "")));
+	if (lower_ascii(as_trim(opt(global, "core", "concord"))) == "mihomo")
+		return method_update_mihomo(req, sections, mirror);
 	let run_dir = get_run_dir(sections);
 	let prev_ver = concord_version();
 	let url = trim(as_str(req.url));
@@ -3320,6 +3453,93 @@ function method_runtime_preview(req) {
 }
 
 /* -------------------------------------------------------------------------
+ * ubus method: provider_health (proxy & rule-set provider diagnostics)
+ * ------------------------------------------------------------------------- */
+
+function fetch_controller_json(sections, path) {
+	let global = find_section(sections, "global");
+	let listen = as_trim(opt(global, "api_listen", "127.0.0.1:9090"));
+	let secret = as_trim(opt(global, "api_secret", ""));
+	let port_m = match(listen, /:([0-9]+)$/);
+	let port = (port_m != null && length(port_m) > 1) ? port_m[1] : "9090";
+	let host = replace(listen, /:[0-9]+$/, "");
+	if (host == "" || host == "0.0.0.0" || host == "[::]" || host == "::")
+		host = "127.0.0.1";
+	let cmd = "curl -sS --connect-timeout 2 --max-time 5";
+	if (secret != "")
+		cmd += " -H " + shquote("Authorization: Bearer " + secret);
+	cmd += " " + shquote("http://" + host + ":" + port + path);
+	let r = run(cmd);
+	if (r.code != 0)
+		return { ok: false, error: "controller request failed: " + path };
+	let data = json(r.output);
+	if (data == null || type(data) != "object")
+		return { ok: false, error: "invalid JSON from controller: " + path };
+	return { ok: true, data: data };
+}
+
+function method_provider_health(req) {
+	let sections = read_uci_sections();
+	let pr = fetch_controller_json(sections, "/providers/proxies");
+	let rr = fetch_controller_json(sections, "/providers/rules");
+	let proxies = [];
+	let rules = [];
+	let total_nodes = 0;
+	let total_rules = 0;
+	let alerts = 0;
+
+	if (pr.ok && type(pr.data.providers) == "object") {
+		for (let name, info in pr.data.providers) {
+			let list = type(info.proxies) == "array" ? info.proxies : [];
+			let cnt = length(list);
+			total_nodes += cnt;
+			let updated = as_str(info.updatedAt);
+			let alert = (cnt == 0);
+			if (alert) alerts++;
+			proxies[length(proxies)] = {
+				name: name,
+				vehicle_type: as_str(info.vehicleType),
+				node_count: cnt,
+				updated_at: updated,
+				alert: alert
+			};
+		}
+	}
+	if (rr.ok && type(rr.data.providers) == "object") {
+		for (let name, info in rr.data.providers) {
+			let cnt = int(info.ruleCount ?? 0);
+			total_rules += cnt;
+			let updated = as_str(info.updatedAt);
+			let alert = (cnt == 0);
+			if (alert) alerts++;
+			rules[length(rules)] = {
+				name: name,
+				behavior: as_str(info.behavior),
+				rule_count: cnt,
+				updated_at: updated,
+				alert: alert
+			};
+		}
+	}
+	return {
+		ok: (pr.ok || rr.ok),
+		proxies: proxies,
+		rules: rules,
+		summary: {
+			proxy_providers: length(proxies),
+			total_nodes: total_nodes,
+			rule_providers: length(rules),
+			total_rules: total_rules,
+			alerts: alerts
+		},
+		errors: {
+			proxies: pr.ok ? "" : pr.error,
+			rules: rr.ok ? "" : rr.error
+		}
+	};
+}
+
+/* -------------------------------------------------------------------------
  * rpcd dispatcher
  * ------------------------------------------------------------------------- */
 
@@ -3346,6 +3566,7 @@ function methods_spec() {
 		update_core: { url: "string", api_url: "string" },
 		tailscale_status: {},
 		tailscale_clear_state: {},
+		provider_health: {},
 		runtime_preview: { section: "string", redact: "boolean", include_nft: "boolean", run_check: "boolean" }
 	};
 }
@@ -3427,6 +3648,8 @@ else if (method == "tailscale_status")
 	result = method_tailscale_status(req);
 else if (method == "tailscale_clear_state")
 	result = method_tailscale_clear_state(req);
+else if (method == "provider_health")
+	result = method_provider_health(req);
 else if (method == "runtime_preview")
 	result = method_runtime_preview(req);
 else

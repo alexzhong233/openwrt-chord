@@ -141,6 +141,12 @@ var callTailscaleClearState = rpc.declare({
 	expect: {}
 });
 
+var callProviderHealth = rpc.declare({
+	object: 'luci.chord',
+	method: 'provider_health',
+	expect: {}
+});
+
 return baseclass.extend({
 	callStatus: callStatus,
 	callServiceAction: callServiceAction,
@@ -162,5 +168,6 @@ return baseclass.extend({
 	callCheckCoreUpdate: callCheckCoreUpdate,
 	callUpdateCore: callUpdateCore,
 	callTailscaleStatus: callTailscaleStatus,
-	callTailscaleClearState: callTailscaleClearState
+	callTailscaleClearState: callTailscaleClearState,
+	callProviderHealth: callProviderHealth
 });
