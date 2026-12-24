@@ -24,6 +24,7 @@
 			"ubus": {
 				"luci.chord": [
 					"service_action",
+					"switch_core",
 					"save_profile",
 					"delete_profile",
 					"update_subscription",

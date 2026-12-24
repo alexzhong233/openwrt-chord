@@ -3414,6 +3414,65 @@ function method_runtime_preview(req) {
 }
 
 /* -------------------------------------------------------------------------
+ * ubus method: switch_core (pre-flight validation guard)
+ * ------------------------------------------------------------------------- */
+
+function method_switch_core(req) {
+	let target = lower_ascii(as_trim(req.core));
+	if (target != "concord" && target != "mihomo")
+		return { ok: false, error: "invalid core; expected concord or mihomo" };
+	let bin = (target == "mihomo") ? "/usr/bin/mihomo" : CONCORD;
+	if (!fs.access(bin))
+		return { ok: false, core: target, error: target + " binary not found at " + bin };
+
+	let sections = read_uci_sections();
+	let global = find_section(sections, "global");
+	let prev_core = lower_ascii(as_trim(opt(global, "core", "concord")));
+	let home_dir = get_home_dir(sections);
+	let run_dir = get_run_dir(sections);
+	let prof = resolve_profile_for_rpc(sections, "");
+	if (prof == null)
+		return { ok: false, core: target, error: "no usable profile found for pre-flight validation" };
+
+	let staged = run_dir + "/config.yaml.preflight." + target;
+	let export_path = run_dir + "/uci-export.preflight.json";
+	let sim_sections = [];
+	for (let i = 0; i < length(sections); i++) {
+		let sec = sections[i];
+		if (sec[".type"] == "global" || sec[".name"] == "global") {
+			let copy = {};
+			for (let k in sec)
+				copy[k] = sec[k];
+			copy.core = target;
+			sim_sections[length(sim_sections)] = copy;
+		} else {
+			sim_sections[length(sim_sections)] = sec;
+		}
+	}
+	if (!write_uci_export(sim_sections, export_path))
+		return { ok: false, core: target, error: "failed to write pre-flight UCI snapshot" };
+	let comp_cmd = shquote(HELPER) + " compile --profile " + shquote(prof.path) +
+		" --config-json " + shquote(export_path) + " --output " + shquote(staged);
+	if (fs.access(RESOLV_AUTO))
+		comp_cmd += " --resolv " + shquote(RESOLV_AUTO);
+	let cr = run(comp_cmd);
+	if (cr.code != 0 || !fs.access(staged)) {
+		fs.unlink(export_path);
+		fs.unlink(staged);
+		return { ok: false, core: target, error: "chord-helper compile failed for " + target, output: truncate(cr.output, 1500) };
+	}
+	let vcmd = (target == "mihomo")
+		? (shquote(bin) + " -d " + shquote(home_dir) + " -t -f " + shquote(staged))
+		: (shquote(bin) + " -t -c " + shquote(staged));
+	let vr = run(vcmd);
+	fs.unlink(export_path);
+	fs.unlink(staged);
+	if (vr.code != 0)
+		return { ok: false, core: target, rolled_back_to: prev_core, error: target + " -t pre-flight validation failed", output: truncate(vr.output, 2000) };
+	return { ok: true, core: target, previous_core: prev_core, warnings: truncate(vr.output, 1000) };
+}
+
+/* -------------------------------------------------------------------------
  * rpcd dispatcher
  * ------------------------------------------------------------------------- */
 
@@ -3421,6 +3480,7 @@ function methods_spec() {
 	return {
 		status: {},
 		service_action: { action: "string" },
+		switch_core: { core: "string" },
 		list_profiles: {},
 		get_profile: { name: "string" },
 		save_profile: { name: "string", content: "string" },
@@ -3483,6 +3543,8 @@ if (method == "status")
 	result = method_status(req);
 else if (method == "service_action")
 	result = method_service_action(req);
+else if (method == "switch_core")
+	result = method_switch_core(req);
 else if (method == "list_profiles")
 	result = method_list_profiles(req);
 else if (method == "get_profile")

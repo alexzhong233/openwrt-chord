@@ -33,6 +33,7 @@ var STATE_INFO = {
 	needs_approval: { label: _('Needs Approval'), variant: 'warning' },
 	starting: { label: _('Starting'), variant: 'blue' },
 	missing_lib: { label: _('Missing Library'), variant: 'warning' },
+	unsupported_core: { label: _('Unsupported on Mihomo'), variant: 'warning' },
 	disabled: { label: _('Disabled'), variant: 'neutral' },
 	error: { label: _('Error'), variant: 'error' }
 };
@@ -691,10 +692,15 @@ return view.extend({
 		data = data || {};
 		var groups = Array.isArray(data.groups) ? data.groups : normalizeGroups(data.groups);
 
+		var activeCore = trim(uci.get('chord', 'global', 'core')).toLowerCase();
 		var m = new form.Map('chord', _('Tailscale Userspace Access'),
 			_('Configure userspace tailnet access via optional chord-tsnet (supports MagicDNS, accepting remote subnet routes, using remote exit nodes, dialer proxy, and loopback inbound ports; does not advertise local subnet routes or act as an exit node—use standalone tailscale for that).'));
+		if (activeCore === 'mihomo') {
+			m.description = E('div', { 'class': 'alert-message warning' },
+				_('Built-in Tailscale (mesh.tailscale, /usr/bin/libconcord_tsnet.so, and TAILSCALE outbound) is Concord-exclusive and disabled while global.core is set to mihomo. Switch back to concord in Overview to use this feature.'));
+		}
 
-		var s = m.section(form.NamedSection, 'tailscale', 'tailscale', _('Tailscale Settings'));
+		var s = m.section(form.NamedSection, 'tailscale', 'tailscale', activeCore === 'mihomo' ? _('Tailscale Settings (Disabled on Mihomo)') : _('Tailscale Settings'));
 		s.addremove = false;
 
 		s.tab('basic', _('Basic Settings'));
