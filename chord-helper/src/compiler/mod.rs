@@ -459,6 +459,12 @@ fn merge_tailscale_mesh(root: &mut Mapping, cfg: &ChordConfig, warnings: &mut Ve
     if !ts.enabled {
         return;
     }
+    if cfg.global.is_mihomo() {
+        warnings.push(
+            "tailscale: mesh.tailscale is Concord-exclusive and unsupported on mihomo core; skipping".to_string(),
+        );
+        return;
+    }
     let mut mesh = yaml_map_get(root, "mesh")
         .and_then(Value::as_mapping)
         .cloned()
@@ -840,6 +846,16 @@ pub fn compile_yaml(
     }
     for o in &grouped.proxy {
         counts.proxy += 1;
+        if cfg.global.is_mihomo()
+            && o.rule
+                .target_group
+                .as_deref()
+                .is_some_and(|t| t.trim().eq_ignore_ascii_case("TAILSCALE"))
+        {
+            warnings.push(
+                "tailscale: built-in TAILSCALE outbound is Concord-exclusive and unsupported on mihomo core".to_string(),
+            );
+        }
         if let Some(m) = dns_auto::parse_domain_spec(&o.rule.domain) {
             let target = dns_auto::resolve_override_group(
                 &o.rule,
@@ -1883,6 +1899,27 @@ mesh:
                 outcome.preview.warnings
             );
         }
+    }
+
+    #[test]
+    fn tailscale_warns_and_skips_mesh_on_mihomo_core() {
+        let mut c = cfg();
+        c.global.core = "mihomo".into();
+        c.tailscale.enabled = true;
+        c.tailscale.hostname = "should-not-apply".into();
+        c.tailscale.auth_key = "tskey-ignored".into();
+        c.overrides.push(OverrideRule {
+            action: OverrideAction::Proxy,
+            domain: "ts.example".into(),
+            target_group: Some("TAILSCALE".into()),
+        });
+        let outcome = compile_yaml(MESH_PROFILE, &c, None).unwrap();
+        let ts = mesh_tailscale(&outcome);
+        assert_eq!(yaml_map_get(&ts, "enable").and_then(Value::as_bool), Some(false));
+        assert_eq!(yaml_map_get(&ts, "hostname").and_then(Value::as_str), Some("old-host"));
+        assert!(yaml_map_get(&ts, "auth-key").is_none());
+        assert!(outcome.preview.warnings.iter().any(|w| w.contains("mesh.tailscale") && w.contains("mihomo")));
+        assert!(outcome.preview.warnings.iter().any(|w| w.contains("TAILSCALE outbound") && w.contains("mihomo")));
     }
 
     #[test]

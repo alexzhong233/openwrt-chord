@@ -24,6 +24,7 @@
 import * as fs from 'fs';
 
 const CONCORD = "/usr/bin/concord";
+const MIHOMO = "/usr/bin/mihomo";
 const TSNET_LIB = "/usr/bin/libconcord_tsnet.so";
 const TSNET_STATE_DIR = "/etc/chord/tsnet";
 const HELPER = "/usr/bin/chord-helper";
@@ -611,13 +612,41 @@ function base_semver_token(v) {
 	return "";
 }
 
-function concord_version() {
-	if (!fs.access(CONCORD))
+function normalize_core_name(raw) {
+	let s = lower_ascii(as_trim(raw));
+	if (s == "mihomo" || s == "clash-meta" || s == "clash.meta")
+		return "mihomo";
+	return "concord";
+}
+
+function get_core_info(sections) {
+	let global = find_section(sections, "global");
+	let name = normalize_core_name(opt(global, "core", "concord"));
+	let is_mihomo = (name == "mihomo");
+	return {
+		name: name,
+		bin: is_mihomo ? MIHOMO : CONCORD,
+		proc: is_mihomo ? "mihomo" : "concord",
+		is_mihomo: is_mihomo
+	};
+}
+
+function validate_config_cmd(core, cfg_path, home_dir) {
+	if (core.is_mihomo)
+		return shquote(core.bin) + " -d " + shquote(home_dir) + " -t -f " + shquote(cfg_path);
+	// Contract: concord validates without -d, only -t -c <file>.
+	return shquote(core.bin) + " -t -c " + shquote(cfg_path);
+}
+
+function core_version(core) {
+	let bin = (core != null && core.bin != null) ? core.bin : CONCORD;
+	let is_mihomo = (core != null && core.is_mihomo == true);
+	if (!fs.access(bin))
 		return "";
 	let detected = "";
-	let args = ["--version", "-v", "version"];
+	let args = is_mihomo ? ["-v", "version"] : ["--version", "-v", "version"];
 	for (let i = 0; i < length(args); i++) {
-		let r = run(shquote(CONCORD) + " " + args[i]);
+		let r = run(shquote(bin) + " " + args[i]);
 		let out = trim(as_str(r.output));
 		if (r.code == 0 && out != "") {
 			let lines = split(out, "\n");
@@ -628,6 +657,8 @@ function concord_version() {
 			}
 		}
 	}
+	if (is_mihomo)
+		return detected;
 	let base = base_semver_token(detected);
 	let stamped = read_installed_core_tag();
 	if (stamped != "" && (base == "" || base_semver_token(stamped) == base))
@@ -640,6 +671,10 @@ function concord_version() {
 		return pkg_ver;
 	}
 	return detected;
+}
+
+function concord_version() {
+	return core_version({ name: "concord", bin: CONCORD, proc: "concord", is_mihomo: false });
 }
 
 function dir_nonempty(path) {
@@ -782,11 +817,16 @@ function compile_and_validate(profile_path, out_path, sections) {
 	if (!fs.access(out_path))
 		return { ok: false, error: "chord-helper produced no output", output: truncate(r.output, 2000) };
 
-	// Contract: validate without -d, only -t -c <file>.
-	let v = run(shquote(CONCORD) + " -t -c " + shquote(out_path));
+	let core = get_core_info(sections);
+	let home_dir = get_home_dir(sections);
+	let v = run(validate_config_cmd(core, out_path, home_dir));
 	if (v.code != 0) {
 		fs.unlink(out_path);
-		return { ok: false, error: "concord -t -c rejected config", output: truncate(v.output, 2000) };
+		return {
+			ok: false,
+			error: core.is_mihomo ? "mihomo -t -f rejected config" : "concord -t -c rejected config",
+			output: truncate(v.output, 2000)
+		};
 	}
 	return { ok: true, summary: truncate(r.output, 1000), warnings: truncate(v.output, 1000) };
 }
@@ -799,13 +839,41 @@ function install_config(new_path, active_path) {
 	return true;
 }
 
-function send_sighup() {
-	let pids = get_pids("concord");
+function send_sighup(proc_name) {
+	let proc = proc_name != null && proc_name != "" ? proc_name : "concord";
+	let pids = get_pids(proc);
 	if (length(pids) == 0)
-		return { ok: false, error: "concord is not running" };
+		return { ok: false, error: proc + " is not running" };
 	let r = run("kill -HUP " + join(" ", pids));
 	if (r.code != 0)
 		return { ok: false, error: "failed to send SIGHUP", output: truncate(r.output, 500) };
+	return { ok: true, pids: pids };
+}
+
+function reload_core(sections, active_path) {
+	let core = get_core_info(sections);
+	if (!core.is_mihomo)
+		return send_sighup(core.proc);
+	let pids = get_pids(core.proc);
+	if (length(pids) == 0)
+		return { ok: false, error: core.proc + " is not running" };
+	let global = find_section(sections, "global");
+	let listen = as_trim(opt(global, "api_listen", "127.0.0.1:9090"));
+	let secret = as_trim(opt(global, "api_secret", ""));
+	let port_m = match(listen, /:([0-9]+)$/);
+	let port = (port_m != null && length(port_m) > 1) ? port_m[1] : "9090";
+	let host = replace(listen, /:[0-9]+$/, "");
+	if (host == "" || host == "0.0.0.0" || host == "[::]" || host == "::")
+		host = "127.0.0.1";
+	let body = sprintf("%J", { path: active_path });
+	let cmd = "curl -sS --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/json'";
+	if (secret != "")
+		cmd += " -H " + shquote("Authorization: Bearer " + secret);
+	cmd += " --data " + shquote(body) + " " + shquote("http://" + host + ":" + port + "/configs?force=true");
+	let r = run(cmd);
+	let code = trim(as_str(r.output));
+	if (r.code != 0 || (code != "200" && code != "204"))
+		return { ok: false, error: "mihomo PUT /configs?force=true failed (HTTP " + (code != "" ? code : "err") + ")" };
 	return { ok: true, pids: pids };
 }
 
@@ -824,7 +892,7 @@ function reload_direct() {
 		fs.unlink(staged);
 		return { ok: false, error: "failed to replace active config" };
 	}
-	let hup = send_sighup();
+	let hup = reload_core(sections, active);
 	if (!hup.ok)
 		return { ok: false, error: hup.error, output: hup.output ?? "" };
 	return { ok: true, warnings: comp.warnings ?? "", profile: prof.name };
@@ -842,7 +910,8 @@ function method_status(req) {
 	let adblock = find_section(sections, "adblock");
 	let tailscale = find_section(sections, "tailscale");
 
-	let concord_pids = get_pids("concord");
+	let core = get_core_info(sections);
+	let concord_pids = get_pids(core.proc);
 	let helper_pids = get_pids("chord-helper");
 	let concord_rss = total_rss_kb(concord_pids);
 	let helper_rss = total_rss_kb(helper_pids);
@@ -851,21 +920,26 @@ function method_status(req) {
 	let prof = resolve_profile_for_rpc(sections, "");
 	let active_name = prof != null ? prof.name : "";
 	let active_path = prof != null ? prof.path : "";
-	let version = concord_version();
+	let version = core_version(core);
 	let enabled = as_bool(opt(global, "enabled", "0"), false);
 	let dns_access = as_trim(opt(dns, "access_mode", "dnat"));
 	let proxy_mode = as_trim(opt(proxy, "mode", "redirect"));
 
 	return {
 		ok: true,
+		core: core.name,
+		core_bin: core.bin,
 		running: length(concord_pids) > 0,
+		core_running: length(concord_pids) > 0,
 		concord_running: length(concord_pids) > 0,
 		helper_running: length(helper_pids) > 0,
 		chord_helper_running: length(helper_pids) > 0,
 		pid: length(concord_pids) > 0 ? parse_uint(concord_pids[0], 0) : null,
+		core_pid: length(concord_pids) > 0 ? parse_uint(concord_pids[0], 0) : null,
 		concord_pid: length(concord_pids) > 0 ? parse_uint(concord_pids[0], 0) : null,
 		helper_pid: length(helper_pids) > 0 ? parse_uint(helper_pids[0], 0) : null,
 		rss_kb: concord_rss,
+		core_rss_kb: concord_rss,
 		concord_rss_kb: concord_rss,
 		helper_rss_kb: helper_rss,
 		memory_rss_kb: concord_rss + helper_rss,
@@ -874,6 +948,7 @@ function method_status(req) {
 		profile: active_name,
 		profile_path: active_path,
 		version: version,
+		core_version: version,
 		concord_version: version,
 		ui_ready: ui.ready,
 		ui_source: ui.source,
@@ -929,17 +1004,23 @@ function method_service_action(req) {
 		return { ok: false, error: "invalid action; expected start, stop, restart or reload" };
 
 	let sections = read_uci_sections();
+	let core = get_core_info(sections);
+	let home_dir = get_home_dir(sections);
 	let run_dir = get_run_dir(sections);
 	let active = run_dir + "/config.yaml";
 
-	// Only pre-validate the live runtime config for reload (SIGHUP). For
+	// Only pre-validate the live runtime config for reload. For
 	// start/restart hand off directly to the init script so it can recompile
 	// and validate a fresh config from the read-only source profile even if
 	// the stale runtime config.yaml is corrupted.
 	if (action == "reload" && fs.access(active)) {
-		let v = run(shquote(CONCORD) + " -t -c " + shquote(active));
+		let v = run(validate_config_cmd(core, active, home_dir));
 		if (v.code != 0)
-			return { ok: false, error: "concord -t -c validation failed", output: truncate(v.output, 1500) };
+			return {
+				ok: false,
+				error: core.is_mihomo ? "mihomo -t -f validation failed" : "concord -t -c validation failed",
+				output: truncate(v.output, 1500)
+			};
 	}
 
 	if (fs.access(INIT_SCRIPT)) {
@@ -949,7 +1030,7 @@ function method_service_action(req) {
 			ok: ok,
 			action: action,
 			output: truncate(r.output, 2000),
-			running: length(get_pids("concord")) > 0
+			running: length(get_pids(core.proc)) > 0
 		};
 		if (!ok)
 			res.error = "service " + action + " failed";
@@ -959,12 +1040,12 @@ function method_service_action(req) {
 	if (action == "reload") {
 		let r = reload_direct();
 		r.action = "reload";
-		r.running = length(get_pids("concord")) > 0;
+		r.running = length(get_pids(core.proc)) > 0;
 		return r;
 	}
 
 	if (action == "stop") {
-		let pids = get_pids("concord");
+		let pids = get_pids(core.proc);
 		let hpids = get_pids("chord-helper");
 		let all = [];
 		for (let i = 0; i < length(pids); i++)
@@ -1321,8 +1402,9 @@ function method_list_groups(req) {
 	}
 	out.ok = true;
 	out.profile = prof.name;
+	let core = get_core_info(sections);
 	let ts_sec = find_section(sections, "tailscale");
-	if (as_bool(opt(ts_sec, "enabled", "0"), false) && type(out.groups) == "array") {
+	if (!core.is_mihomo && as_bool(opt(ts_sec, "enabled", "0"), false) && type(out.groups) == "array") {
 		let has_ts = false;
 		for (let i = 0; i < length(out.groups); i++) {
 			if (out.groups[i] == "TAILSCALE") {
@@ -2388,6 +2470,9 @@ function validate_archive_entries(archive) {
 
 function method_check_core_update(req) {
 	let sections = read_uci_sections();
+	let core = get_core_info(sections);
+	if (core.is_mihomo)
+		return { ok: false, core: core.name, error: "built-in core updater only supports concord-net/concord; update /usr/bin/mihomo manually" };
 	let global = find_section(sections, "global");
 	let mirror = trim(as_str(opt(global, "github_mirror", "")));
 	let triple = detect_concord_triple();
@@ -2573,6 +2658,9 @@ function method_check_core_update(req) {
 
 function method_update_core(req) {
 	let sections = read_uci_sections();
+	let core = get_core_info(sections);
+	if (core.is_mihomo)
+		return { ok: false, core: core.name, error: "built-in core updater only supports concord-net/concord; update /usr/bin/mihomo manually" };
 	let global = find_section(sections, "global");
 	let mirror = trim(as_str(opt(global, "github_mirror", "")));
 	let run_dir = get_run_dir(sections);
@@ -2985,8 +3073,9 @@ function method_tailscale_status(req) {
 		state_exists = true;
 
 	let state_mounted = is_path_mounted(runtime_state_dir);
-	let concord_running = length(get_pids("concord")) > 0;
-	let outbound = concord_running ? probe_tailscale_outbound(sections) : { active: false };
+	let core = get_core_info(sections);
+	let concord_running = length(get_pids(core.proc)) > 0;
+	let outbound = (!core.is_mihomo && concord_running) ? probe_tailscale_outbound(sections) : { active: false };
 	let log_info = read_tailscale_logs();
 
 	let state = "disabled";
@@ -2994,6 +3083,9 @@ function method_tailscale_status(req) {
 	let last_error = "";
 	if (!enabled) {
 		state = "disabled";
+	} else if (core.is_mihomo) {
+		state = "unsupported_core";
+		last_error = "mesh.tailscale and libconcord_tsnet.so are Concord-exclusive and unavailable on mihomo core";
 	} else if (!lib_installed) {
 		state = "missing_lib";
 		last_error = "libconcord_tsnet.so is not installed";
@@ -3305,7 +3397,9 @@ function method_runtime_preview(req) {
 		if (!active_exists) {
 			res.check = { ok: false, code: 1, error: "active compiled config not found" };
 		} else {
-			let cr = run(shquote(CONCORD) + " -t -c " + shquote(active_cfg));
+			let core = get_core_info(sections);
+			let home_dir = get_home_dir(sections);
+			let cr = run(validate_config_cmd(core, active_cfg, home_dir));
 			let parsed = parse_json_output(cr.output);
 			res.check = {
 				ok: cr.code == 0,

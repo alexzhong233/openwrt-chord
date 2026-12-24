@@ -333,6 +333,7 @@ pub fn matcher_matches_name(m: &DomainMatcher, name: &str) -> bool {
 }
 
 pub fn block_action_to_rcode(action: &str) -> &'static str {
+    // Both Concord and Mihomo accept `rcode://name_error` (Mihomo rejects `rcode://nxdomain`).
     match action.trim().to_ascii_lowercase().as_str() {
         "refused" => "rcode://refused",
         "nodata" | "success" | "null" | "zero" => "rcode://success",
@@ -1556,6 +1557,7 @@ dns:
                 JsonValue::String("https://8.8.8.8/dns-query#Proxy".into()),
             ]))
         );
+        assert_eq!(block_action_to_rcode("nxdomain"), "rcode://name_error");
         assert!(!dns_map.contains_key(Value::String("respect-rules".into())));
         // Chord always pins concord DNS listener to loopback core_dns_port so LAN
         // queries always pass through the chord-helper tap on :1053.
