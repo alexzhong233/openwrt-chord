@@ -830,13 +830,13 @@ reload_mihomo_api() {
 	fi
 	body="{\"path\":\"$cfg_path\"}"
 	if [ -n "$api_secret" ]; then
-		code=$(curl -sS -o /dev/null -w '%{http_code}' -X PUT \
+		code=$(curl -sS --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' -X PUT \
 			-H "Authorization: Bearer $api_secret" \
 			-H 'Content-Type: application/json' \
 			--data "$body" \
 			"http://${host}:${port}/configs?force=true" 2>/dev/null)
 	else
-		code=$(curl -sS -o /dev/null -w '%{http_code}' -X PUT \
+		code=$(curl -sS --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' -X PUT \
 			-H 'Content-Type: application/json' \
 			--data "$body" \
 			"http://${host}:${port}/configs?force=true" 2>/dev/null)
@@ -979,12 +979,23 @@ stop_service() {
 }
 
 reload_service() {
-	local profile_path pids
+	local profile_path pids other_proc
 
 	load_settings
 	if ! is_enabled_value "$enabled"; then
 		log_info "disabled; reload skipped"
 		return 0
+	fi
+
+	if [ "$core" = "mihomo" ]; then
+		other_proc=concord
+	else
+		other_proc=mihomo
+	fi
+	if [ -z "$(pidof "$core_proc" 2>/dev/null)" ] && [ -n "$(pidof "$other_proc" 2>/dev/null)" ]; then
+		log_info "configured core ($core_proc) differs from running core ($other_proc); restarting service"
+		restart_service_for_helper_change
+		return $?
 	fi
 
 	if helper_runtime_changed; then

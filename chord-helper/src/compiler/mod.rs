@@ -1906,14 +1906,18 @@ mesh:
         let mut c = cfg();
         c.global.core = "mihomo".into();
         c.tailscale.enabled = true;
+        c.tailscale.hostname = "should-not-apply".into();
+        c.tailscale.auth_key = "tskey-ignored".into();
         c.overrides.push(OverrideRule {
             action: OverrideAction::Proxy,
             domain: "ts.example".into(),
             target_group: Some("TAILSCALE".into()),
         });
         let outcome = compile_yaml(MESH_PROFILE, &c, None).unwrap();
-        let root = outcome.compiled.as_mapping().unwrap();
-        assert!(yaml_map_get(root, "mesh").is_none());
+        let ts = mesh_tailscale(&outcome);
+        assert_eq!(yaml_map_get(&ts, "enable").and_then(Value::as_bool), Some(false));
+        assert_eq!(yaml_map_get(&ts, "hostname").and_then(Value::as_str), Some("old-host"));
+        assert!(yaml_map_get(&ts, "auth-key").is_none());
         assert!(outcome.preview.warnings.iter().any(|w| w.contains("mesh.tailscale") && w.contains("mihomo")));
         assert!(outcome.preview.warnings.iter().any(|w| w.contains("TAILSCALE outbound") && w.contains("mihomo")));
     }

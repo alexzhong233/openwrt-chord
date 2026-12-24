@@ -866,7 +866,7 @@ function reload_core(sections, active_path) {
 	if (host == "" || host == "0.0.0.0" || host == "[::]" || host == "::")
 		host = "127.0.0.1";
 	let body = sprintf("%J", { path: active_path });
-	let cmd = "curl -sS -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/json'";
+	let cmd = "curl -sS --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/json'";
 	if (secret != "")
 		cmd += " -H " + shquote("Authorization: Bearer " + secret);
 	cmd += " --data " + shquote(body) + " " + shquote("http://" + host + ":" + port + "/configs?force=true");
