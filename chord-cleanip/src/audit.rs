@@ -1,4 +1,4 @@
-use crate::config::{AuditConfig, ProbeEndpoint};
+use crate::config::{AuditConfig, DingTalkConfig, ProbeEndpoint};
 use crate::http::{
     curl_available, encode_component, http_get_json, join_api, probe_via_proxy,
 };
@@ -2187,7 +2187,7 @@ fn should_send_dingtalk(
     mode: &str,
     online_count: usize,
     total_count: usize,
-    grade_counts: &HashMap<String, usize>,
+    grade_counts: &BTreeMap<String, usize>,
 ) -> bool {
     match DingTalkConfig::normalize_trigger_mode(&cfg.dingtalk.trigger_mode) {
         "scheduled_only" => !mode.trim().eq_ignore_ascii_case("manual"),
@@ -3200,7 +3200,7 @@ proxy-providers:
     #[test]
     fn dingtalk_trigger_mode_filters_notifications() {
         let mut c = AuditConfig::from_root(&json!({ "audit": { "dt_trigger_mode": "always" } })).unwrap();
-        let mut clean = HashMap::new();
+        let mut clean = BTreeMap::new();
         clean.insert("A".to_string(), 3usize);
         assert!(should_send_dingtalk(&c, "manual", 3, 3, &clean));
 
