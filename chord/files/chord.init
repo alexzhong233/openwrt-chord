@@ -15,6 +15,7 @@ START=95
 STOP=10
 
 CONCORD=/usr/bin/concord
+MIHOMO=/usr/bin/mihomo
 HELPER=/usr/bin/chord-helper
 LIB_DIR=/usr/lib/chord
 CONFIG_DIR=/etc/chord
@@ -25,6 +26,9 @@ RESOLV_AUTO=/tmp/resolv.conf.d/resolv.conf.auto
 
 # These are filled by load_settings().
 enabled=0
+core=concord
+core_bin="$CONCORD"
+core_proc=concord
 profile=''
 log_level=warning
 api_listen='0.0.0.0:9090'
@@ -61,10 +65,30 @@ log_info() { log_msg info "$*"; }
 log_warn() { log_msg warning "$*"; }
 log_error() { log_msg err "$*"; }
 
+normalize_core() {
+	case "$(printf '%s' "$1" | tr 'A-Z' 'a-z')" in
+		mihomo|clash-meta|clash.meta) printf 'mihomo' ;;
+		*) printf 'concord' ;;
+	esac
+}
+
+resolve_core_vars() {
+	core="$(normalize_core "$1")"
+	if [ "$core" = "mihomo" ]; then
+		core_bin="$MIHOMO"
+		core_proc=mihomo
+	else
+		core_bin="$CONCORD"
+		core_proc=concord
+	fi
+}
+
 load_settings() {
 	config_load chord
 
 	config_get_bool enabled global enabled 0
+	config_get core global core 'concord'
+	resolve_core_vars "$core"
 	config_get profile global profile ''
 	config_get log_level global log_level 'warning'
 	config_get api_listen global api_listen '0.0.0.0:9090'
@@ -751,17 +775,34 @@ compile_config() {
 		return 1
 	fi
 
-	# Contract: validate with `concord -t -c <file>` and never pass the home
-	# directory flag to a validation run.
-	out=$("$CONCORD" -t -c "$new_file" 2>&1)
-	rc=$?
-	if [ "$rc" -ne 0 ]; then
-		log_error "concord -t -c rejected staged config: $out"
-		rm -f "$new_file"
-		return 1
+	if [ "$core" = "mihomo" ]; then
+		out=$("$core_bin" -d "$home_dir" -t -f "$new_file" 2>&1)
+		rc=$?
+		if [ "$rc" -ne 0 ]; then
+			log_error "mihomo -t -f rejected staged config: $out"
+			rm -f "$new_file"
+			return 1
+		fi
+		if [ -n "$out" ]; then
+			log_warn "mihomo -t -f output: $out"
+		fi
+	else
+		# Contract: validate with `concord -t -c <file>` and never pass the home
+		# directory flag to a validation run.
+		out=$("$core_bin" -t -c "$new_file" 2>&1)
+		rc=$?
+		if [ "$rc" -ne 0 ]; then
+			log_error "concord -t -c rejected staged config: $out"
+			rm -f "$new_file"
+			return 1
+		fi
+		if [ -n "$out" ]; then
+			log_warn "concord -t -c warnings: $out"
+		fi
 	fi
-	if [ -n "$out" ]; then
-		log_warn "concord -t -c warnings: $out"
+
+	if [ "$core" = "mihomo" ] && is_enabled_value "$tailscale_enabled"; then
+		log_warn "mesh.tailscale is Concord-exclusive and disabled when global.core=mihomo"
 	fi
 
 	chmod 600 "$new_file" 2>/dev/null || true
@@ -772,6 +813,41 @@ compile_config() {
 	fi
 	chmod 600 "$run_dir/config.yaml" 2>/dev/null || true
 	return 0
+}
+
+reload_mihomo_api() {
+	local cfg_path="$1"
+	local host port addr body code
+	addr="${api_listen:-127.0.0.1:9090}"
+	port="${addr##*:}"
+	host="${addr%:*}"
+	case "$host" in
+		''|0.0.0.0|'[::]'|'::') host='127.0.0.1' ;;
+	esac
+	if ! command -v curl >/dev/null 2>&1; then
+		log_error "curl is required to hot-reload mihomo via PUT /configs?force=true"
+		return 1
+	fi
+	body="{\"path\":\"$cfg_path\"}"
+	if [ -n "$api_secret" ]; then
+		code=$(curl -sS -o /dev/null -w '%{http_code}' -X PUT \
+			-H "Authorization: Bearer $api_secret" \
+			-H 'Content-Type: application/json' \
+			--data "$body" \
+			"http://${host}:${port}/configs?force=true" 2>/dev/null)
+	else
+		code=$(curl -sS -o /dev/null -w '%{http_code}' -X PUT \
+			-H 'Content-Type: application/json' \
+			--data "$body" \
+			"http://${host}:${port}/configs?force=true" 2>/dev/null)
+	fi
+	case "$code" in
+		200|204) return 0 ;;
+		*)
+			log_error "mihomo hot-reload PUT /configs?force=true failed (HTTP ${code:-err})"
+			return 1
+			;;
+	esac
 }
 
 apply_network_rules() {
@@ -787,8 +863,9 @@ apply_network_rules() {
 register_daemons() {
 	local tap_listen upstream tap_ring leases hosts
 
-	# Start both `chord-helper daemon ...` and
-	# `concord run -d <home_dir> -c <run_dir>/config.yaml` under procd.
+	# Start both `chord-helper daemon ...` and the selected core
+	# (`concord run -d <home_dir> -c <run_dir>/config.yaml` or
+	# `mihomo -d <home_dir> -f <run_dir>/config.yaml`) under procd.
 
 	if is_enabled_value "$ipv6_dns"; then
 		tap_listen="[::]:$tap_port"
@@ -813,12 +890,18 @@ register_daemons() {
 	procd_set_param stderr 1
 	procd_close_instance
 
-	procd_open_instance concord
-	procd_set_param command "$CONCORD" run -d "$home_dir" -c "$run_dir/config.yaml"
+	procd_open_instance "$core_proc"
+	if [ "$core" = "mihomo" ]; then
+		procd_set_param command "$core_bin" -d "$home_dir" -f "$run_dir/config.yaml"
+	else
+		procd_set_param command "$core_bin" run -d "$home_dir" -c "$run_dir/config.yaml"
+	fi
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
 	procd_set_param stderr 1
-	procd_set_param env RUST_LOG="$log_level"
+	if [ "$core" = "concord" ]; then
+		procd_set_param env RUST_LOG="$log_level"
+	fi
 	procd_close_instance
 }
 
@@ -835,8 +918,8 @@ start_service() {
 		log_error "missing executable $HELPER"
 		return 1
 	}
-	[ -x "$CONCORD" ] || {
-		log_error "missing executable $CONCORD"
+	[ -x "$core_bin" ] || {
+		log_error "missing executable $core_bin (global.core=$core)"
 		return 1
 	}
 
@@ -905,7 +988,7 @@ reload_service() {
 	fi
 
 	if helper_runtime_changed; then
-		if [ -n "$(pidof concord 2>/dev/null)" ] || [ -n "$(pidof chord-helper 2>/dev/null)" ]; then
+		if [ -n "$(pidof "$core_proc" 2>/dev/null)" ] || [ -n "$(pidof chord-helper 2>/dev/null)" ]; then
 			log_info "chord-helper runtime parameters changed; restarting service"
 			restart_service_for_helper_change
 			return $?
@@ -933,17 +1016,22 @@ reload_service() {
 
 	apply_network_rules
 
-	pids="$(pidof concord 2>/dev/null)"
+	pids="$(pidof "$core_proc" 2>/dev/null)"
 	if [ -z "$pids" ]; then
-		log_error "concord is not running, cannot send SIGHUP"
+		log_error "$core_proc is not running, cannot reload config"
 		return 1
 	fi
-	# Hot reload contract: invalid configs never reach here, so SIGHUP is safe.
-	if ! kill -HUP $pids 2>/dev/null; then
-		log_error "failed to send SIGHUP to concord ($pids)"
-		return 1
+	if [ "$core" = "mihomo" ]; then
+		reload_mihomo_api "$run_dir/config.yaml" || return 1
+		log_info "reloaded mihomo config via HTTP controller (pid $pids)"
+	else
+		# Hot reload contract: invalid configs never reach here, so SIGHUP is safe.
+		if ! kill -HUP $pids 2>/dev/null; then
+			log_error "failed to send SIGHUP to concord ($pids)"
+			return 1
+		fi
+		log_info "reloaded config via SIGHUP (pid $pids)"
 	fi
-	log_info "reloaded config via SIGHUP (pid $pids)"
 	return 0
 }
 

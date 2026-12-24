@@ -332,13 +332,22 @@ pub fn matcher_matches_name(m: &DomainMatcher, name: &str) -> bool {
     }
 }
 
-pub fn block_action_to_rcode(action: &str) -> &'static str {
+pub fn block_action_to_rcode_for_core(action: &str, core: &str) -> &'static str {
+    let nxdomain = if core.trim().eq_ignore_ascii_case("mihomo") {
+        "rcode://nxdomain"
+    } else {
+        "rcode://name_error"
+    };
     match action.trim().to_ascii_lowercase().as_str() {
         "refused" => "rcode://refused",
         "nodata" | "success" | "null" | "zero" => "rcode://success",
-        "nxdomain" | "name_error" | "name-error" => "rcode://name_error",
-        _ => "rcode://name_error",
+        "nxdomain" | "name_error" | "name-error" => nxdomain,
+        _ => nxdomain,
     }
+}
+
+pub fn block_action_to_rcode(action: &str) -> &'static str {
+    block_action_to_rcode_for_core(action, "concord")
 }
 
 pub fn resolve_default_proxy_group(
@@ -1055,7 +1064,7 @@ pub fn compile_dns(
     }
     if policy.is_empty() {
         let grouped = group_sourced_overrides(&sourced_overrides);
-        let rcode = block_action_to_rcode(&cfg.adblock.block_action);
+        let rcode = block_action_to_rcode_for_core(&cfg.adblock.block_action, &cfg.global.core);
 
         let insert_server_key =
             |policy: &mut Mapping,
@@ -1555,6 +1564,14 @@ dns:
                 JsonValue::String("https://1.1.1.1/dns-query#Proxy".into()),
                 JsonValue::String("https://8.8.8.8/dns-query#Proxy".into()),
             ]))
+        );
+        assert_eq!(
+            block_action_to_rcode_for_core("nxdomain", "concord"),
+            "rcode://name_error"
+        );
+        assert_eq!(
+            block_action_to_rcode_for_core("nxdomain", "mihomo"),
+            "rcode://nxdomain"
         );
         assert!(!dns_map.contains_key(Value::String("respect-rules".into())));
         // Chord always pins concord DNS listener to loopback core_dns_port so LAN

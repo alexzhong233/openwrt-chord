@@ -998,6 +998,13 @@ fn prepare_isolated_home(home: &Path, source_home: &Path) -> Result<(), String> 
     Ok(())
 }
 
+fn is_mihomo_bin(bin_path: &str) -> bool {
+    Path::new(bin_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("mihomo"))
+}
+
 fn start_isolated(
     cfg: &AuditConfig,
     nodes: &[NodeDef],
@@ -1005,8 +1012,10 @@ fn start_isolated(
     runtime: &YamlValue,
 ) -> Result<(IsolatedGuard, HashMap<String, u16>), String> {
     let bin = Path::new(&cfg.concord_bin);
+    let mihomo = is_mihomo_bin(&cfg.concord_bin);
+    let core_label = if mihomo { "mihomo" } else { "concord" };
     if !bin.is_file() {
-        return Err(format!("concord binary not found at {}", cfg.concord_bin));
+        return Err(format!("{core_label} binary not found at {}", cfg.concord_bin));
     }
     let (yaml, ports) = build_isolated_yaml(
         runtime,
@@ -1034,17 +1043,22 @@ fn start_isolated(
     let log_err = log_file
         .try_clone()
         .map_err(|e| format!("unable to clone isolated log handle: {e}"))?;
-    let child = Command::new(&cfg.concord_bin)
-        .arg("run")
-        .arg("-d")
-        .arg(&home)
-        .arg("-c")
-        .arg(&config_path)
+    let mut cmd = Command::new(&cfg.concord_bin);
+    if mihomo {
+        cmd.arg("-d").arg(&home).arg("-f").arg(&config_path);
+    } else {
+        cmd.arg("run")
+            .arg("-d")
+            .arg(&home)
+            .arg("-c")
+            .arg(&config_path);
+    }
+    let child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::from(log_file))
         .stderr(Stdio::from(log_err))
         .spawn()
-        .map_err(|e| format!("unable to spawn isolated concord: {e}"))?;
+        .map_err(|e| format!("unable to spawn isolated {core_label}: {e}"))?;
     let mut guard = IsolatedGuard {
         child: Some(child),
         home,
@@ -1064,12 +1078,12 @@ fn start_isolated(
                 Ok(Some(status)) => {
                     let tail = guard.log_tail();
                     return Err(format!(
-                        "isolated concord exited early ({status}): {}",
+                        "isolated {core_label} exited early ({status}): {}",
                         truncate_chars(&tail, 240)
                     ));
                 }
                 Ok(None) => {}
-                Err(e) => return Err(format!("unable to poll isolated concord: {e}")),
+                Err(e) => return Err(format!("unable to poll isolated {core_label}: {e}")),
             }
         }
         if http_get_json(&ctrl_url, 1, None).is_ok() {
@@ -1081,7 +1095,7 @@ fn start_isolated(
     if !api_ready {
         let tail = guard.log_tail();
         return Err(format!(
-            "isolated concord controller did not become ready: {}",
+            "isolated {core_label} controller did not become ready: {}",
             truncate_chars(&tail, 200)
         ));
     }

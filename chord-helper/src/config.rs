@@ -60,6 +60,7 @@ pub struct SourcedOverride {
 #[derive(Debug, Clone)]
 pub struct GlobalConfig {
     pub enabled: bool,
+    pub core: String,
     pub profile: String,
     pub log_level: String,
     pub api_listen: String,
@@ -70,6 +71,19 @@ pub struct GlobalConfig {
     pub run_dir: String,
     pub routing_mark: String,
     pub github_mirror: String,
+}
+
+impl GlobalConfig {
+    pub fn normalize_core(raw: &str) -> &'static str {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "mihomo" | "clash-meta" | "clash.meta" => "mihomo",
+            _ => "concord",
+        }
+    }
+
+    pub fn is_mihomo(&self) -> bool {
+        Self::normalize_core(&self.core) == "mihomo"
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -198,6 +212,7 @@ impl Default for GlobalConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            core: "concord".into(),
             profile: String::new(),
             log_level: "warning".into(),
             api_listen: "0.0.0.0:9090".into(),
@@ -1008,6 +1023,9 @@ fn parse_global(opts: &Map<String, JsonValue>) -> GlobalConfig {
     let d = GlobalConfig::default();
     GlobalConfig {
         enabled: get_bool_or(opts, &["enabled"], d.enabled),
+        core: GlobalConfig::normalize_core(
+            &get_str(opts, &["core"]).unwrap_or(d.core),
+        ).into(),
         profile: get_str(opts, &["profile"]).unwrap_or(d.profile),
         log_level: get_str(opts, &["log_level"]).unwrap_or(d.log_level),
         api_listen: get_str(opts, &["api_listen"]).unwrap_or(d.api_listen),
